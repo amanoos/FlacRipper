@@ -6,7 +6,11 @@
 //! "verified" except a result that is tied to a matched checksum.
 
 mod checksum;
+mod compare;
+mod entry;
 mod ids;
 
 pub use checksum::{checksum, ChecksumError, ChecksumStream, TrackChecksum, TrackPosition};
+pub use compare::{compare_track, CompareError, TrackResult};
+pub use entry::{Chunk, DatabaseEntry, EntryError, TrackEntry};
 pub use ids::{DiscIds, IdError};

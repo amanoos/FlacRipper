@@ -193,7 +193,7 @@ Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a):
   - Files: `crates/accuraterip/{Cargo.toml,src/{lib,ids}.rs,tests/ids.rs}`
 - [x] **A2: v1/v2 checksums, streaming** (S) — first/last-track skip rules, 1-based position, wrap-around.
   - Files: `crates/accuraterip/src/checksum.rs`, `tests/checksum.rs`
-- [ ] **A3: entry parser and comparison** (M) — dBAR chunks, truncation, results per track.
+- [x] **A3: entry parser and comparison** (M) — dBAR chunks, truncation, results per track.
   - Files: `crates/accuraterip/src/{entry,compare}.rs`, `tests/`
 - [ ] **A4: rip log schema 1.2 `accuraterip` block** (M) — ids, checksums, result `not_looked_up`; validator; Markdown.
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
