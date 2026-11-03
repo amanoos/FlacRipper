@@ -1,0 +1,202 @@
+//! Human-readable rendering of a rip log.
+
+use std::fmt::Write as _;
+
+use crate::log::RipLog;
+
+pub fn render_rip_markdown(log: &RipLog) -> String {
+    let mut out = String::new();
+    let t = &log.track;
+    let r = &log.result;
+    let c = &r.counts;
+
+    let _ = writeln!(out, "# Secure rip log\n");
+    let _ = writeln!(out, "- **Generated:** {} (UTC)", log.generated_utc);
+    let _ = writeln!(
+        out,
+        "- **Tool:** {} {} ({}, {}{})",
+        log.tool.name,
+        log.tool.version,
+        log.tool.rustc,
+        log.tool.target,
+        log.tool
+            .git_commit
+            .as_ref()
+            .map(|c| format!(", commit {c}"))
+            .unwrap_or_default()
+    );
+    let _ = writeln!(
+        out,
+        "- **System:** Windows {} ({}), elevated: {}",
+        log.system.windows_version.as_deref().unwrap_or("unknown"),
+        log.system.architecture,
+        if log.system.elevated { "yes" } else { "no" }
+    );
+    if let Some(label) = &log.media_label {
+        let _ = writeln!(out, "- **Media:** {label}");
+    }
+    match &log.stop_reason {
+        None => {
+            let _ = writeln!(out, "- **Run:** completed");
+        }
+        Some(why) => {
+            let _ = writeln!(
+                out,
+                "- **Run:** {} ({why}); this log and the output file are partial",
+                log.run_status
+            );
+        }
+    }
+
+    let _ = writeln!(out, "\n## Result\n");
+    let _ = writeln!(out, "**Track {}: {}**\n", t.number, r.status);
+    let _ = writeln!(out, "{}\n", r.status_meaning);
+    let _ = writeln!(
+        out,
+        "- Database verification: {} ({})",
+        log.external_verification.evidence.as_str(),
+        log.external_verification.source
+    );
+
+    let _ = writeln!(out, "\n## Sectors\n");
+    let _ = writeln!(
+        out,
+        "Track {}: LBA {}..{} ({} sectors)\n",
+        t.number, t.first_lba, t.last_lba, t.sectors
+    );
+    let _ = writeln!(out, "| Outcome | Sectors |\n|---|---|");
+    for (name, n) in [
+        ("Verified by the first two reads", c.verified_clean),
+        ("Verified after extra reads", c.verified_after_retries),
+        ("Inconsistent (reads disagree)", c.inconsistent),
+        ("Unconfirmed (read once, then failed)", c.unconfirmed),
+        ("Unreadable", c.unreadable),
+    ] {
+        let _ = writeln!(out, "| {name} | {n} |");
+    }
+    let _ = writeln!(out, "| **Expected** | {} |", c.expected);
+
+    if !r.issues.is_empty() {
+        let _ = writeln!(out, "\n## Sectors that needed attention\n");
+        let _ = writeln!(
+            out,
+            "| LBA | Outcome | Reads | Failed reads | Values seen (digest x count) | Written as |\n|---|---|---|---|---|---|"
+        );
+        for i in &r.issues {
+            let values = i
+                .values
+                .iter()
+                .map(|v| format!("{} x{}", &v.digest[..8], v.count))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} |",
+                i.lba,
+                i.outcome,
+                i.reads,
+                i.failed_reads,
+                if values.is_empty() {
+                    "none".into()
+                } else {
+                    values
+                },
+                if i.written_as_silence {
+                    "silence"
+                } else {
+                    "audio"
+                }
+            );
+        }
+    }
+
+    if !r.read_problems.is_empty() {
+        let _ = writeln!(out, "\n## Read problems\n");
+        for p in &r.read_problems {
+            let _ = writeln!(out, "- LBA {}: {}", p.lba, p.message);
+        }
+        if r.read_problem_total as usize > r.read_problems.len() {
+            let _ = writeln!(out, "- ... {} in total", r.read_problem_total);
+        }
+    }
+
+    let s = &log.settings;
+    let _ = writeln!(out, "\n## How it was read\n");
+    let _ = writeln!(
+        out,
+        "- A sector is accepted when one value is read at least {} times and more often than any other, up to {} reads per sector.",
+        s.min_matches, s.max_reads_per_sector
+    );
+    let _ = writeln!(
+        out,
+        "- The drive cache is flushed by reading {} sectors at LBA {} between the passes and before each retry ({} flush read(s), {} failed).",
+        s.flush_sectors, s.flush_lba, r.flush_reads, r.flush_failures
+    );
+    let _ = writeln!(out, "- Chunk size: {} sectors.", s.chunk_sectors);
+    let _ = writeln!(
+        out,
+        "- C2 error pointers were not used, and no database was consulted."
+    );
+
+    let _ = writeln!(out, "\n## Offset\n");
+    let _ = writeln!(
+        out,
+        "- Applied: {} samples ({}). Validated for this physical drive: {}.",
+        log.offset.samples,
+        log.offset.source,
+        if log.offset.validated_for_physical_drive {
+            "yes"
+        } else {
+            "no"
+        }
+    );
+    let _ = writeln!(out, "- {}", log.offset.note);
+    if let Some(pre) = t.pre_emphasis {
+        let _ = writeln!(
+            out,
+            "- Pre-emphasis flag in the TOC: {} (recorded only; no de-emphasis was applied).",
+            if pre { "set" } else { "not set" }
+        );
+    }
+
+    let _ = writeln!(out, "\n## Output\n");
+    let o = &log.output;
+    let _ = writeln!(out, "- File: {}", o.file);
+    let _ = writeln!(out, "- Size: {} bytes", o.bytes);
+    let _ = writeln!(out, "- SHA-256: {}", o.sha256);
+    let _ = writeln!(out, "- CRC-32: {}", o.crc32);
+    let _ = writeln!(out, "- Scope: {}", o.scope);
+
+    let d = &log.drive;
+    let _ = writeln!(out, "\n## Drive\n");
+    match &d.identity.value {
+        Some(id) => {
+            let _ = writeln!(
+                out,
+                "- {} {}, firmware revision {} (SCSI INQUIRY, {})",
+                id.vendor.trim(),
+                id.product.trim(),
+                id.revision.trim(),
+                d.identity.evidence.as_str()
+            );
+        }
+        None => {
+            let _ = writeln!(out, "- Identity unknown: {}", d.identity.source);
+        }
+    }
+    if let Some(w) = &d.windows_driver.value {
+        let _ = writeln!(
+            out,
+            "- Windows driver {} (reported by Windows, separate from the firmware revision)",
+            w.version.as_deref().unwrap_or("unknown")
+        );
+    }
+
+    if !log.notes.is_empty() {
+        let _ = writeln!(out, "\n## Notes\n");
+        for n in &log.notes {
+            let _ = writeln!(out, "- {n}");
+        }
+    }
+    out
+}

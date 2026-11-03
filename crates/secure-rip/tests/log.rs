@@ -1,0 +1,349 @@
+//! The rip log: contents, validation and Markdown rendering.
+
+use cd_extraction::PcmHasher;
+use drive_characterization::{SystemInfo, ToolInfo};
+use drive_discovery::{parse_inquiry, DriveInfo};
+use mmc_transport::{BusType, WindowsDeviceInfo};
+use secure_rip::{
+    digest, render_rip_markdown, to_json, validate_rip_log_json, Counts, LbaRange, OffsetApplied,
+    RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome, SecureReadResult, Stop,
+    TrackInfo, ValueSeen, FLUSH_SECTORS,
+};
+use serde_json::Value;
+
+const INQUIRY: &[u8] = include_bytes!("../../../tests/fixtures/inquiry/synthetic_cd_dvd_rom.bin");
+
+fn drive() -> DriveInfo {
+    DriveInfo::from_parts(
+        'G',
+        Ok(parse_inquiry(INQUIRY).unwrap()),
+        Ok(WindowsDeviceInfo {
+            letter: 'G',
+            instance_id: Some("SCSI\\CDROM&VEN_TEST\\0".into()),
+            friendly_name: Some("Test drive".into()),
+            bus_type: BusType::Sata,
+            driver_version: Some("10.0.26100.9711".into()),
+            driver_provider: Some("Microsoft".into()),
+            driver_date: Some("2006-06-21".into()),
+        }),
+    )
+}
+
+fn sums(fill: u8) -> cd_extraction::PcmChecksums {
+    let mut h = PcmHasher::new();
+    h.update(&[fill; 64]);
+    h.finish()
+}
+
+fn clean_result() -> SecureReadResult {
+    SecureReadResult {
+        range: LbaRange {
+            first: 43435,
+            sectors: 100,
+        },
+        policy: RetryPolicy::default(),
+        counts: Counts {
+            expected: 100,
+            verified_clean: 100,
+            ..Counts::default()
+        },
+        issues: vec![],
+        read_problems: vec![],
+        read_problem_total: 0,
+        flush_region: secure_rip::choose_flush_region(43435, 100, 267415).unwrap(),
+        flush_reads: 1,
+        flush_failures: 0,
+        checksums: sums(1),
+        bytes_written: 100 * 2352,
+        stopped: None,
+    }
+}
+
+fn degraded_result() -> SecureReadResult {
+    let good = digest(&[1u8; 2352]);
+    let bad = digest(&[2u8; 2352]);
+    SecureReadResult {
+        counts: Counts {
+            expected: 100,
+            verified_clean: 96,
+            verified_after_retries: 1,
+            inconsistent: 1,
+            unconfirmed: 1,
+            unreadable: 1,
+        },
+        issues: vec![
+            SectorIssue {
+                lba: 43500,
+                outcome: SectorOutcome::Unreadable,
+                reads: 8,
+                failed_reads: 8,
+                values: vec![],
+                written_as_silence: true,
+            },
+            SectorIssue {
+                lba: 43450,
+                outcome: SectorOutcome::Verified,
+                reads: 3,
+                failed_reads: 0,
+                values: vec![
+                    ValueSeen {
+                        digest: good,
+                        count: 2,
+                    },
+                    ValueSeen {
+                        digest: bad,
+                        count: 1,
+                    },
+                ],
+                written_as_silence: false,
+            },
+            SectorIssue {
+                lba: 43460,
+                outcome: SectorOutcome::Inconsistent,
+                reads: 8,
+                failed_reads: 0,
+                values: vec![
+                    ValueSeen {
+                        digest: good,
+                        count: 4,
+                    },
+                    ValueSeen {
+                        digest: bad,
+                        count: 4,
+                    },
+                ],
+                written_as_silence: false,
+            },
+            SectorIssue {
+                lba: 43470,
+                outcome: SectorOutcome::Unconfirmed,
+                reads: 8,
+                failed_reads: 7,
+                values: vec![ValueSeen {
+                    digest: good,
+                    count: 1,
+                }],
+                written_as_silence: true,
+            },
+        ],
+        read_problems: vec![secure_rip::ReadProblem {
+            lba: 43500,
+            message: "READ CD failed at LBA 43500: MEDIUM ERROR, ASC/ASCQ 11/00".into(),
+        }],
+        read_problem_total: 9,
+        flush_failures: 1,
+        flush_reads: 12,
+        ..clean_result()
+    }
+}
+
+fn log_for(result: &SecureReadResult, offset: OffsetApplied) -> RipLog {
+    RipLog::build(RipLogInput {
+        tool: ToolInfo {
+            name: "discovery".into(),
+            version: "0.1.0".into(),
+            rustc: "rustc 1.99.1".into(),
+            git_commit: Some("abc1234".into()),
+            target: "x86_64-pc-windows-msvc".into(),
+        },
+        system: SystemInfo {
+            windows_version: Some("10.0.26300".into()),
+            architecture: "x86_64".into(),
+            elevated: false,
+        },
+        generated_utc: "2026-11-03T12:00:00Z".into(),
+        media_label: Some("Synthetic test disc".into()),
+        drive: drive(),
+        track: TrackInfo {
+            number: 2,
+            first_lba: 43435,
+            sectors: 100,
+            last_lba: 43534,
+            pre_emphasis: Some(false),
+        },
+        offset,
+        output_file: "track02.pcm".into(),
+        result,
+    })
+}
+
+fn json_of(log: &RipLog) -> Value {
+    serde_json::from_str(&to_json(log)).unwrap()
+}
+
+fn assert_golden(name: &str, actual: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("missing golden file {}", path.display()));
+    assert_eq!(
+        expected.replace("\r\n", "\n"),
+        actual,
+        "differs from {name}; rerun with UPDATE_GOLDEN=1 to accept"
+    );
+}
+
+#[test]
+fn a_clean_rip_logs_secure_with_the_limits_of_that_claim() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    assert_eq!(log.run_status, "completed");
+    assert_eq!(log.result.status, "secure");
+    assert!(log.result.status_meaning.contains("not a database check"));
+    assert!(log.result.issues.is_empty());
+    assert_eq!(log.output.bytes, 100 * 2352);
+    assert_eq!(log.output.sha256, sums(1).sha256_hex());
+    assert_eq!(log.output.crc32.len(), 8);
+    assert_eq!(log.settings.flush_sectors, FLUSH_SECTORS);
+    assert_eq!(log.external_verification.evidence.as_str(), "not_tested");
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+}
+
+#[test]
+fn a_degraded_rip_lists_every_problem_sector_sorted_by_lba() {
+    let log = log_for(&degraded_result(), OffsetApplied::none());
+    assert_eq!(log.result.status, "incomplete");
+    let lbas: Vec<u32> = log.result.issues.iter().map(|i| i.lba).collect();
+    assert_eq!(lbas, vec![43450, 43460, 43470, 43500]);
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+    assert!(log.notes.iter().any(|n| n.contains("flush")));
+    assert!(log.notes.iter().any(|n| n.contains("silence")));
+    assert!(log.notes.iter().any(|n| n.contains("9 read problems")));
+}
+
+#[test]
+fn a_cancelled_run_is_marked_partial_and_still_validates() {
+    let mut result = clean_result();
+    result.stopped = Some(Stop::Cancelled);
+    result.counts = Counts {
+        expected: 100,
+        verified_clean: 40,
+        ..Counts::default()
+    };
+    result.bytes_written = 40 * 2352;
+    let log = log_for(&result, OffsetApplied::none());
+    assert_eq!(log.run_status, "cancelled");
+    assert_eq!(log.result.status, "incomplete");
+    assert!(log.notes.iter().any(|n| n.contains("partial")));
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+}
+
+#[test]
+fn a_user_supplied_offset_is_recorded_as_unvalidated() {
+    let log = log_for(&clean_result(), OffsetApplied::user_supplied(6));
+    assert_eq!(log.offset.samples, 6);
+    assert!(!log.offset.validated_for_physical_drive);
+    assert!(log.output.scope.contains("6 samples"));
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+}
+
+fn mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&log_for(&degraded_result(), OffsetApplied::none()));
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_missing_key() {
+    let errors = mutated(|v| {
+        v.as_object_mut().unwrap().remove("offset");
+    });
+    assert!(errors.iter().any(|e| e.contains("offset")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_validated_offset() {
+    let errors = mutated(|v| v["offset"]["validated_for_physical_drive"] = true.into());
+    assert!(errors
+        .iter()
+        .any(|e| e.contains("validated_for_physical_drive")));
+}
+
+#[test]
+fn the_validator_rejects_a_database_check_claimed_as_confirmed() {
+    let errors = mutated(|v| v["external_verification"]["evidence"] = "confirmed".into());
+    assert!(errors.iter().any(|e| e.contains("external_verification")));
+}
+
+#[test]
+fn the_validator_rejects_a_status_that_is_not_one_of_the_four() {
+    for claim in ["verified", "accurate", "perfect"] {
+        let errors = mutated(|v| v["result"]["status"] = claim.into());
+        assert!(
+            errors.iter().any(|e| e.contains("$.result.status")),
+            "{claim}"
+        );
+    }
+}
+
+#[test]
+fn the_validator_rejects_a_secure_status_over_problem_counts() {
+    let errors = mutated(|v| v["result"]["status"] = "secure".into());
+    assert!(
+        errors.iter().any(|e| e.contains("contradicts")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_counts_that_do_not_add_up_in_a_completed_run() {
+    let errors = mutated(|v| v["result"]["counts"]["verified_clean"] = 90.into());
+    assert!(
+        errors.iter().any(|e| e.contains("accounted for")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_an_issue_list_that_disagrees_with_the_counts() {
+    let errors = mutated(|v| {
+        v["result"]["issues"].as_array_mut().unwrap().pop();
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("do not match")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_an_issue_outside_the_track() {
+    let errors = mutated(|v| v["result"]["issues"][0]["lba"] = 1.into());
+    assert!(
+        errors.iter().any(|e| e.contains("outside the track")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_non_object_and_an_unknown_schema_version() {
+    assert!(validate_rip_log_json(&Value::Null).is_err());
+    let errors = mutated(|v| v["schema_version"] = "9.9".into());
+    assert!(errors.iter().any(|e| e.contains("schema_version")));
+}
+
+#[test]
+fn clean_log_matches_the_golden_file() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    assert_golden("rip_log_clean.md", &render_rip_markdown(&log));
+}
+
+#[test]
+fn degraded_log_matches_the_golden_file() {
+    let log = log_for(&degraded_result(), OffsetApplied::user_supplied(6));
+    assert_golden("rip_log_degraded.md", &render_rip_markdown(&log));
+}
+
+#[test]
+fn the_markdown_never_calls_a_track_verified_or_accurate() {
+    for result in [clean_result(), degraded_result()] {
+        let text = render_rip_markdown(&log_for(&result, OffsetApplied::none())).to_lowercase();
+        assert!(!text.contains("accuraterip verified"), "{text}");
+        assert!(!text.contains("status: verified"), "{text}");
+        assert!(text.contains("database verification: not_tested"), "{text}");
+    }
+}

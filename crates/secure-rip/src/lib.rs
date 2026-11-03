@@ -6,6 +6,9 @@ pub mod classify;
 pub mod compare;
 pub mod engine;
 pub mod flush;
+pub mod log;
+pub mod markdown;
+pub mod validate;
 
 pub use classify::{classify, Counts, TrackStatus};
 pub use compare::{digest, Digest, Observed, SectorOutcome, SectorReads, SECTOR_BYTES};
@@ -14,3 +17,9 @@ pub use engine::{
     SecureReadResult, Stop, ValueSeen,
 };
 pub use flush::{choose_flush_region, FlushRegion, FLUSH_SECTORS};
+pub use log::{
+    status_meaning, to_json, OffsetApplied, OutputInfo, RipLog, RipLogInput, TrackInfo,
+    SCHEMA_VERSION,
+};
+pub use markdown::render_rip_markdown;
+pub use validate::validate_rip_log_json;

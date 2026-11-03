@@ -151,7 +151,7 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **R2: Secure read engine** (M) — `secure_read` over a `Transport`: chunk pass, flushed second pass, per-sector retries, cancel keeps partial.
   - Accept: fake-transport scenarios (clean, one-off mismatch recovers, never agrees, always errors, cancel, stale-cache fake that only works with the flush; the same fake without the flush must fail the check).
   - Files: `crates/secure-rip/src/engine.rs`, `tests/engine.rs`
-- [ ] **R3: Rip log** (M) — `RipLog` JSON (schema 1.0) with evidence states, validator, Markdown renderer, golden file, `docs/rip-log-schema.md`.
+- [x] **R3: Rip log** (M) — `RipLog` JSON (schema 1.0) with evidence states, validator, Markdown renderer, golden file, `docs/rip-log-schema.md`.
   - Accept: validator rejects missing fields and any "verified"/"accurate" claim; counts add up; golden matches.
   - Files: `crates/secure-rip/src/log.rs`, `validate.rs`, `markdown.rs`, `tests/`
 - [ ] **R4: `discovery rip` command** (M) — track range from TOC, optional `--offset` (recorded unvalidated), `.partial` then rename, no overwrite, progress, Ctrl-C (130), exit codes, report files.

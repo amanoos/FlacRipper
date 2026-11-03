@@ -277,7 +277,11 @@ name = "secure-rip"
 version = "0.1.0"
 dependencies = [
  "cd-extraction",
+ "drive-characterization",
+ "drive-discovery",
  "mmc-transport",
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror",
 ]
