@@ -7,8 +7,12 @@ license.workspace = true
 
 [dependencies]
 mmc-transport = { version = "0.1.0", path = "../mmc-transport" }
+serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [features]
 # Enables tests that need a real optical drive and disc (run with -- --ignored).
 hardware = []
+
+[dev-dependencies]
+serde_json = "1.0.154"

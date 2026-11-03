@@ -29,7 +29,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 ---
 ## Phase 1 — Discovery
 
-- [ ] **T4: Enumerate drives, identity, Windows driver info → `probe`** (M)
+- [x] **T4: Enumerate drives, identity, Windows driver info → `probe`** (M)
   - Enumerate CD/DVD devices (letter, instance path, bus/transport); INQUIRY → `DriveIdentity`; `DEVPKEY_Device_DriverVersion` etc. → `WindowsDriverInfo`, kept separate; `Evidence`/`Evidenced<T>` introduced (placement per plan).
   - Accept: probe lists DUD1N with INQUIRY revision and driver `10.0.26100.9711` in separate labeled fields; multiple/zero drives handled; drive removal mid-scan doesn't panic; INQUIRY parser rejects truncated input.
   - Verify: Test (INQUIRY fixtures, malformed input); HW `probe_identifies_drive`.

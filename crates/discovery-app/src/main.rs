@@ -20,9 +20,9 @@ struct Cli {
 enum Cmd {
     /// Identify a drive and show what it reports about itself.
     Probe {
-        /// Drive letter of the optical drive, for example G:
+        /// Drive letter of the optical drive, for example G: (default: probe every optical drive)
         #[arg(long, value_parser = probe::parse_drive)]
-        drive: char,
+        drive: Option<char>,
     },
 }
 

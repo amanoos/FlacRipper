@@ -1,4 +1,5 @@
 use mmc_transport::{CancelToken, Cdb, Command, CommandFailure, Transport, TransportError};
+use serde::{Serialize, Serializer};
 use thiserror::Error;
 
 const INQUIRY_LEN: usize = 36;
@@ -7,14 +8,21 @@ const INQUIRY_TIMEOUT_MS: u32 = 5_000;
 const PERIPHERAL_CD_DVD: u8 = 0x05;
 
 /// Standard INQUIRY data: the drive's own identity, not the Windows driver's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Inquiry {
     pub peripheral_device_type: u8,
     pub vendor: String,
     pub product: String,
     /// Product revision level as reported by the device (firmware identifier).
     pub revision: String,
+    /// The response bytes exactly as received, kept for audit and serialized as hex.
+    #[serde(serialize_with = "serialize_hex")]
     pub raw: Vec<u8>,
+}
+
+fn serialize_hex<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    s.serialize_str(&hex)
 }
 
 impl Inquiry {

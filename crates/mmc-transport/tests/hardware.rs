@@ -96,3 +96,24 @@ fn cancelling_from_another_thread_stops_a_command_loop_promptly() {
     assert!(matches!(outcome, TransportError::Cancelled), "{outcome:?}");
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+#[ignore = "needs an optical drive"]
+fn optical_drive_letters_include_the_test_drive() {
+    assert!(mmc_transport::optical_drive_letters().contains(&drive().to_ascii_uppercase()));
+}
+
+#[test]
+#[ignore = "needs an optical drive"]
+fn windows_device_info_reports_bus_instance_and_driver() {
+    let info = mmc_transport::windows_device_info(drive()).expect("query Windows device info");
+    assert_eq!(info.letter, drive().to_ascii_uppercase());
+    assert_ne!(info.bus_type, mmc_transport::BusType::Unknown);
+    let instance = info.instance_id.expect("instance id");
+    assert!(instance.to_uppercase().contains("CDROM"), "{instance}");
+    let version = info.driver_version.expect("driver version");
+    assert!(version.split('.').count() >= 3, "version was {version}");
+    if let Ok(expected) = std::env::var("FLAC_EXPECT_DRIVER_VERSION") {
+        assert_eq!(version, expected);
+    }
+}

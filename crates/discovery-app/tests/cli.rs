@@ -29,7 +29,13 @@ fn probe_with_an_invalid_drive_is_a_usage_error() {
 }
 
 #[test]
-fn probe_without_a_drive_is_a_usage_error() {
-    let out = discovery().arg("probe").output().expect("run discovery");
-    assert_eq!(out.status.code(), Some(2));
+fn probe_drive_is_optional_and_documented_as_probing_every_drive() {
+    let out = discovery()
+        .args(["probe", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--drive"), "help was: {text}");
+    assert!(text.contains("every optical drive"), "help was: {text}");
 }

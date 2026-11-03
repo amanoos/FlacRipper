@@ -91,7 +91,7 @@ impl Drop for AlignedBuf {
 }
 
 /// Owned Win32 handle closed on drop.
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 
 // SAFETY: a Win32 file/event handle may be used from any thread.
 unsafe impl Send for Handle {}
