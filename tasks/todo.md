@@ -188,7 +188,7 @@ Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (t
 
 Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a): build Part A (IDs, checksums, entry parsing, comparison, log block, offline commands) now; Part B (database lookup) is held until the owner has AccurateRip permission. Questions 2 and 4 accepted as drafted by proceeding; Question 3 (an EAC or CUETools log of a real disc as external test vector) is still open, so the checksum code is checked against hand-computed values and the published disc-ID vectors only. Algorithm facts (not code) taken from the cdtoc crate docs and the public accuraterip-checksum tool.
 
-- [ ] **A1: `accuraterip` crate: disc IDs** (S) — id1, id2, CDDB id, file name and path from the TOC; discs with data tracks are refused with a reason.
+- [x] **A1: `accuraterip` crate: disc IDs** (S) — id1, id2, CDDB id, file name and path from the TOC; discs with data tracks are refused with a reason.
   - Accept: the five published cdtoc vectors; edge cases.
   - Files: `crates/accuraterip/{Cargo.toml,src/{lib,ids}.rs,tests/ids.rs}`
 - [ ] **A2: v1/v2 checksums, streaming** (S) — first/last-track skip rules, 1-based position, wrap-around.

@@ -1,0 +1,10 @@
+[package]
+name = "accuraterip"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+drive-discovery = { version = "0.1.0", path = "../drive-discovery" }
+thiserror = "2.0.21"
