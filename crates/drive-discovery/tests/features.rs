@@ -156,3 +156,45 @@ fn empty_code_zero_descriptors_are_not_mislabelled_as_the_profile_list() {
     let real = parse_configuration(CONFIG).unwrap();
     assert_eq!(real.features[0].name(), "Profile List");
 }
+
+/// CONFIG plus a Drive Serial Number feature (0x0108) carrying 16 bytes of "serial".
+fn config_with_serial() -> Vec<u8> {
+    let mut d = CONFIG.to_vec();
+    d.extend_from_slice(&[0x01, 0x08, 0x01, 0x10]);
+    d.extend_from_slice(b"SERIALNUMBER0123");
+    let declared = (d.len() - 4) as u32;
+    d[..4].copy_from_slice(&declared.to_be_bytes());
+    d
+}
+
+#[test]
+fn the_serial_number_is_zeroed_in_the_parsed_feature_and_in_the_raw_bytes() {
+    let original = config_with_serial();
+    let mut cfg = parse_configuration(&original).unwrap();
+    let serial = cfg.features.iter().find(|f| f.code == 0x0108).unwrap();
+    assert_eq!(serial.data, b"SERIALNUMBER0123");
+
+    assert!(cfg.redact_serial_number());
+
+    let serial = cfg.features.iter().find(|f| f.code == 0x0108).unwrap();
+    assert_eq!(serial.data, vec![0u8; 16]);
+    assert_eq!(cfg.raw.len(), original.len(), "layout must not change");
+    assert!(!String::from_utf8_lossy(&cfg.raw).contains("SERIAL"));
+    let json = serde_json::to_string(&cfg).unwrap();
+    assert!(
+        !json.contains("53455249414c"),
+        "hex of the serial leaked: {json}"
+    );
+    // Everything else is untouched.
+    let plain = parse_configuration(CONFIG).unwrap();
+    assert_eq!(cfg.features[..3], plain.features[..3]);
+    assert_eq!(cfg.current_profile, plain.current_profile);
+}
+
+#[test]
+fn redacting_a_configuration_without_a_serial_number_changes_nothing() {
+    let mut cfg = parse_configuration(CONFIG).unwrap();
+    let before = cfg.clone();
+    assert!(!cfg.redact_serial_number());
+    assert_eq!(cfg, before);
+}

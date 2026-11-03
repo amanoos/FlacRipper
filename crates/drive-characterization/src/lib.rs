@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Turning discovery results into an honest, evidence-labelled report (JSON and Markdown).
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod markdown;
+mod report;
+mod time;
+mod validate;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use markdown::render_markdown;
+pub use report::{to_json, NotTested, Report, ReportInput, SystemInfo, ToolInfo, SCHEMA_VERSION};
+pub use time::{compact_utc, format_utc};
+pub use validate::validate_report_json;

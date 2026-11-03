@@ -1,0 +1,126 @@
+use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo};
+use serde::Serialize;
+
+/// Bump the major number for a breaking change to the JSON layout, the minor for additions.
+pub const SCHEMA_VERSION: &str = "1.0";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToolInfo {
+    pub name: String,
+    pub version: String,
+    pub rustc: String,
+    pub git_commit: Option<String>,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SystemInfo {
+    pub windows_version: Option<String>,
+    pub architecture: String,
+    pub elevated: bool,
+}
+
+/// A behaviour test that has not produced a result, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotTested {
+    pub id: String,
+    pub reason: String,
+}
+
+/// Everything the report is built from. The caller supplies the clock and environment so the
+/// same input always gives the same report.
+pub struct ReportInput {
+    pub tool: ToolInfo,
+    pub system: SystemInfo,
+    /// UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub generated_utc: String,
+    /// Free text describing the disc used, supplied by the person running the tests.
+    pub media_label: Option<String>,
+    pub drive: DriveInfo,
+    pub capabilities: Capabilities,
+    pub disc: DiscInfo,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub schema_version: String,
+    pub tool: ToolInfo,
+    pub generated_utc: String,
+    pub system: SystemInfo,
+    pub media_label: Option<String>,
+    pub drive: DriveInfo,
+    pub capabilities: Capabilities,
+    pub disc: DiscInfo,
+    /// Every command that failed, repeated here so failures are easy to find.
+    pub command_failures: Vec<CommandRecord>,
+    pub not_tested: Vec<NotTested>,
+    /// Data removed from the report on purpose.
+    pub redactions: Vec<String>,
+}
+
+impl Report {
+    pub fn build(mut input: ReportInput) -> Self {
+        let mut redactions = Vec::new();
+        if let Some(config) = input.capabilities.configuration.value.as_mut() {
+            if config.redact_serial_number() {
+                redactions.push(
+                    "drive serial number (GET CONFIGURATION feature 0x0108) zeroed in the \
+                     feature data and in the raw bytes"
+                        .to_string(),
+                );
+            }
+        }
+
+        let command_failures = input
+            .capabilities
+            .command_log
+            .iter()
+            .chain(input.disc.command_log.iter())
+            .filter(|r| r.is_failure())
+            .cloned()
+            .collect();
+
+        Self {
+            schema_version: SCHEMA_VERSION.to_string(),
+            tool: input.tool,
+            generated_utc: input.generated_utc,
+            system: input.system,
+            media_label: input.media_label,
+            drive: input.drive,
+            capabilities: input.capabilities,
+            disc: input.disc,
+            command_failures,
+            not_tested: default_not_tested(),
+            redactions,
+        }
+    }
+}
+
+/// Behaviour tests this version of the tool does not run. Each is removed from here when the
+/// test that covers it exists.
+fn default_not_tested() -> Vec<NotTested> {
+    const NOT_RUN: &str = "not run by this version of the tool";
+    [
+        "read_offset",
+        "audio_cache",
+        "c2_reliability",
+        "accurate_stream",
+        "repeat_read_consistency",
+        "boundary_overlap",
+        "pregap_htoa",
+        "lead_in_out_overread",
+    ]
+    .into_iter()
+    .map(|id| NotTested {
+        id: id.to_string(),
+        reason: NOT_RUN.to_string(),
+    })
+    .collect()
+}
+
+/// Pretty-printed JSON with a trailing newline.
+pub fn to_json(report: &Report) -> String {
+    let mut text = serde_json::to_string_pretty(report).expect("report serializes to JSON");
+    text.push('\n');
+    text
+}

@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 
 use windows::core::{GUID, PCWSTR};
+use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
     SetupDiGetDeviceInterfaceDetailW, SetupDiGetDevicePropertyW, DIGCF_DEVICEINTERFACE,
@@ -24,6 +25,7 @@ use windows::Win32::System::Ioctl::{
     IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_NUMBER,
     STORAGE_PROPERTY_QUERY,
 };
+use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::IO::DeviceIoControl;
 
 use crate::spti::Handle;
@@ -129,6 +131,22 @@ pub(crate) fn utf16_to_string(buf: &[u16]) -> String {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub(crate) fn format_windows_version(major: u32, minor: u32, build: u32) -> String {
+    format!("{major}.{minor}.{build}")
+}
+
+/// The running Windows version as `major.minor.build`, for example `10.0.26300`.
+pub fn windows_version() -> Option<String> {
+    // SAFETY: OSVERSIONINFOW is plain old data; dwOSVersionInfoSize is set before the call.
+    let mut info: OSVERSIONINFOW = unsafe { zeroed() };
+    info.dwOSVersionInfoSize = size_of::<OSVERSIONINFOW>() as u32;
+    // SAFETY: `info` is a valid, writable OSVERSIONINFOW with its size field set.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    status.is_ok().then(|| {
+        format_windows_version(info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber)
+    })
 }
 
 /// Letters of all currently mounted optical (CD/DVD) drives, in alphabetical order.
@@ -452,5 +470,11 @@ mod tests {
         let buf: Vec<u16> = "10.0.26100.9711\0garbage".encode_utf16().collect();
         assert_eq!(utf16_to_string(&buf), "10.0.26100.9711");
         assert_eq!(utf16_to_string(&[]), "");
+    }
+
+    #[test]
+    fn windows_version_is_major_minor_build() {
+        assert_eq!(format_windows_version(10, 0, 26300), "10.0.26300");
+        assert_eq!(format_windows_version(6, 1, 7601), "6.1.7601");
     }
 }

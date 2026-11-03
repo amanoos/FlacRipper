@@ -61,7 +61,7 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 - Real Ctrl-C verified end to end (exit code 130, process ends 0.14 s later, partial file checksummed).
 
 ## Open questions
-- Drive serial number (feature 0x0108) arrives inside GET CONFIGURATION raw bytes on the DUD1N. Decide in T10 whether reports redact it (SPEC says ask first before reading serial data). Do not commit raw dumps containing it.
+- Drive serial number (feature 0x0108) arrives inside GET CONFIGURATION raw bytes on the DUD1N. Decided in T10: reports always redact it (zeroed in the feature data and raw bytes, listed under `redactions`), with no option to include it. Do not commit raw dumps made outside the report writer.
 - Offset snapshot source and licensing (T12 resolves; may need your decision).
 - Whether the DUD1N exposes enough via SPTI to run the cache test meaningfully (T14 resolves empirically).
 - T13 adds an HTTP client dependency — needs your OK when reached.

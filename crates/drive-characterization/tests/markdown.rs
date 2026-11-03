@@ -1,0 +1,112 @@
+mod common;
+
+use common::*;
+use drive_characterization::{render_markdown, Report};
+use mmc_transport::{Reply, Sense};
+
+#[test]
+fn healthy_report_matches_the_golden_file() {
+    assert_golden("report_healthy.md", &render_markdown(&healthy_report()));
+}
+
+#[test]
+fn degraded_report_matches_the_golden_file() {
+    let report = Report::build(input_with(
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(illegal_request()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ],
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+        ],
+    ));
+    assert_golden("report_degraded.md", &render_markdown(&report));
+}
+
+#[test]
+fn firmware_revision_and_windows_driver_are_never_conflated() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("firmware revision (SCSI INQUIRY)"), "{md}");
+    assert!(md.contains("Windows driver"), "{md}");
+    assert!(md.contains("separate from the firmware revision"), "{md}");
+}
+
+#[test]
+fn no_capability_is_called_confirmed_when_nothing_was_tested() {
+    let md = render_markdown(&healthy_report()).to_lowercase();
+    assert!(!md.contains("confirmed"), "{md}");
+    assert!(md.contains("no behaviour test has run"), "{md}");
+}
+
+#[test]
+fn the_untested_list_is_part_of_the_report() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("## Not tested"), "{md}");
+    for id in [
+        "audio_cache",
+        "c2_reliability",
+        "accurate_stream",
+        "read_offset",
+    ] {
+        assert!(md.contains(id), "{id} missing: {md}");
+    }
+}
+
+#[test]
+fn failed_commands_and_unknown_facts_show_their_reasons() {
+    let report = Report::build(input_with(
+        vec![
+            Reply::Data(vec![]),
+            Reply::Data(CAPACITY.to_vec()),
+            Reply::CheckCondition(illegal_request()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ],
+        healthy_disc_replies(),
+    ));
+    let md = render_markdown(&report);
+    assert!(
+        md.contains("unknown (GET CONFIGURATION failed: ILLEGAL REQUEST"),
+        "{md}"
+    );
+    assert!(md.contains("## Commands that failed"), "{md}");
+}
+
+fn degraded_report() -> Report {
+    Report::build(input_with(
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(illegal_request()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ],
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+        ],
+    ))
+}
+
+#[test]
+fn the_summary_names_what_could_not_be_read_instead_of_claiming_it_was() {
+    let md = render_markdown(&degraded_report());
+    assert!(
+        md.contains("Could not be read: advertised features, table of contents"),
+        "{md}"
+    );
+    assert!(
+        md.contains("Read from the drive or Windows: drive identity, Windows driver, CD capabilities, media state"),
+        "{md}"
+    );
+    assert!(!md.contains("table of contents were read"), "{md}");
+}
+
+#[test]
+fn a_fully_readable_drive_lists_everything_as_read_and_nothing_as_unreadable() {
+    let md = render_markdown(&healthy_report());
+    assert!(
+        md.contains("Read from the drive or Windows: drive identity, Windows driver, advertised features, CD capabilities, media state, table of contents"),
+        "{md}"
+    );
+    assert!(!md.contains("Could not be read"), "{md}");
+}

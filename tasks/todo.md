@@ -77,7 +77,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 ---
 ## Phase 3 — Characterization & report
 
-- [ ] **T10: Report model, JSON schema, Markdown writer → `report` (identity + TOC)** (M)
+- [x] **T10: Report model, JSON schema, Markdown writer → `report` (identity + TOC)** (M)
   - `schema_version: "1.0"`, tool/library versions, Windows version, command failures, `not_tested` list; JSON + Markdown writers; `docs/drive-capability-report-schema.md`.
   - Accept: schema round-trip; Markdown golden-file test; `Unknown` never serializes as false; `report` writes both files to `reports/`.
   - Verify: Test; HW `report_smoke`.

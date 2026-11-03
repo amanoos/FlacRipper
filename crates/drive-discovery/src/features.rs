@@ -8,6 +8,7 @@ use crate::inquiry::{serialize_hex, ParseError};
 const HEADER_LEN: usize = 8;
 const FEATURE_PROFILE_LIST: u16 = 0x0000;
 const FEATURE_CD_READ: u16 = 0x001E;
+const FEATURE_DRIVE_SERIAL_NUMBER: u16 = 0x0108;
 const MODE_PAGE_CD_CAPABILITIES: u8 = 0x2A;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -66,6 +67,25 @@ pub struct Configuration {
 impl Configuration {
     pub fn current_profile_name(&self) -> String {
         profile_name(self.current_profile)
+    }
+
+    /// Zero the drive serial number (feature 0x0108) in the parsed feature and in the raw bytes,
+    /// keeping the layout intact. Returns whether such a feature was present.
+    pub fn redact_serial_number(&mut self) -> bool {
+        let mut found = false;
+        let mut pos = HEADER_LEN;
+        for feature in &mut self.features {
+            let body = pos + 4..pos + 4 + feature.data.len();
+            if feature.code == FEATURE_DRIVE_SERIAL_NUMBER {
+                feature.data.fill(0);
+                if let Some(raw) = self.raw.get_mut(body.clone()) {
+                    raw.fill(0);
+                }
+                found = true;
+            }
+            pos = body.end;
+        }
+        found
     }
 
     /// `None` if the drive did not list the CD Read feature at all.

@@ -1,0 +1,205 @@
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use drive_characterization::{
+    compact_utc, format_utc, render_markdown, to_json, Report, ReportInput, SystemInfo, ToolInfo,
+};
+use drive_discovery::{probe_capabilities, probe_disc, read_inquiry, DriveInfo};
+use mmc_transport::{
+    cancel_on_ctrl_c, is_elevated, windows_device_info, windows_version, CancelToken, SptiTransport,
+};
+
+/// Which build produced a report, recorded at compile time by `build.rs`.
+pub fn tool_info() -> ToolInfo {
+    let commit = env!("DISCOVERY_GIT_COMMIT");
+    ToolInfo {
+        name: "discovery".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        rustc: env!("DISCOVERY_RUSTC_VERSION").to_string(),
+        git_commit: (!commit.is_empty()).then(|| commit.to_string()),
+        target: env!("DISCOVERY_TARGET").to_string(),
+    }
+}
+
+/// `(json name, markdown name)` for a report generated at `unix_secs`.
+pub fn report_file_names(unix_secs: u64) -> (String, String) {
+    let stem = format!("drive-report-{}", compact_utc(unix_secs));
+    (format!("{stem}.json"), format!("{stem}.md"))
+}
+
+/// Write the JSON and Markdown reports into `dir`. Existing files are never replaced.
+pub fn write_report(dir: &Path, report: &Report, unix_secs: u64) -> io::Result<(PathBuf, PathBuf)> {
+    fs::create_dir_all(dir)?;
+    let (json_name, md_name) = report_file_names(unix_secs);
+    let (json_path, md_path) = (dir.join(json_name), dir.join(md_name));
+    for path in [&json_path, &md_path] {
+        if path.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} already exists", path.display()),
+            ));
+        }
+    }
+    for (path, text) in [
+        (&json_path, to_json(report)),
+        (&md_path, render_markdown(report)),
+    ] {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        file.write_all(text.as_bytes())?;
+    }
+    Ok((json_path, md_path))
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Probe the drive and write `drive-report-<timestamp>.json` and `.md` into `out_dir`.
+pub fn run(drive: char, out_dir: &Path, media_label: Option<String>) -> Result<(), String> {
+    let windows = windows_device_info(drive).map_err(|e| e.to_string());
+    let transport = SptiTransport::open(drive).map_err(|e| e.to_string())?;
+    let cancel = CancelToken::new();
+    if let Err(e) = cancel_on_ctrl_c(&cancel) {
+        eprintln!("warning: Ctrl-C will not stop the probe cleanly: {e}");
+    }
+
+    eprintln!("Probing drive {drive}: (reading CD-Text can take several seconds)...");
+    let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
+    let capabilities = probe_capabilities(&transport, &cancel);
+    let disc = probe_disc(&transport, &cancel);
+
+    let now = unix_now();
+    let report = Report::build(ReportInput {
+        tool: tool_info(),
+        system: SystemInfo {
+            windows_version: windows_version(),
+            architecture: std::env::consts::ARCH.to_string(),
+            elevated: is_elevated(),
+        },
+        generated_utc: format_utc(now),
+        media_label,
+        drive: DriveInfo::from_parts(drive, inquiry, windows),
+        capabilities,
+        disc,
+    });
+
+    let (json_path, md_path) =
+        write_report(out_dir, &report, now).map_err(|e| format!("cannot write the report: {e}"))?;
+    println!("Wrote {}", json_path.display());
+    println!("Wrote {}", md_path.display());
+    println!(
+        "{} command(s) failed; {} behaviour test(s) not run (listed in the report).",
+        report.command_failures.len(),
+        report.not_tested.len()
+    );
+    for note in &report.redactions {
+        println!("Redacted: {note}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    fn scratch_dir() -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!("flacripper-report-test-{}-{n}", std::process::id()))
+    }
+
+    #[test]
+    fn report_files_are_named_by_utc_timestamp() {
+        let (json, md) = report_file_names(1_000_000_000);
+        assert_eq!(json, "drive-report-20010909T014640Z.json");
+        assert_eq!(md, "drive-report-20010909T014640Z.md");
+    }
+
+    #[test]
+    fn tool_info_identifies_the_build() {
+        let tool = tool_info();
+        assert_eq!(tool.name, "discovery");
+        assert!(!tool.version.is_empty());
+        assert!(tool.rustc.starts_with("rustc "), "{}", tool.rustc);
+        assert!(tool.target.contains("windows"), "{}", tool.target);
+    }
+
+    #[test]
+    fn writing_a_report_creates_valid_json_and_markdown_and_never_overwrites() {
+        use drive_characterization::validate_report_json;
+
+        let dir = scratch_dir();
+        let report = sample_report();
+        let (json_path, md_path) = write_report(&dir, &report, 1_000_000_000).unwrap();
+
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        assert_eq!(validate_report_json(&json), Ok(()));
+        let md = std::fs::read_to_string(&md_path).unwrap();
+        assert!(md.starts_with("# Optical drive capability report"));
+
+        // A second report with the same timestamp must not replace the first.
+        let err = write_report(&dir, &report, 1_000_000_000).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&md_path).unwrap(), md);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn sample_report() -> drive_characterization::Report {
+        use drive_discovery::{parse_inquiry, probe_capabilities, probe_disc, DriveInfo};
+        use mmc_transport::{BusType, CancelToken, FakeTransport, Reply, WindowsDeviceInfo};
+
+        let fake = FakeTransport::new();
+        fake.push(Reply::Data(vec![]));
+        fake.push(Reply::Data(vec![0, 0, 0xAF, 0xC7, 0, 0, 8, 0]));
+        fake.push(Reply::Data(
+            include_bytes!("../../../tests/fixtures/get_config/synthetic_cd_rom_dvd_rom.bin")
+                .to_vec(),
+        ));
+        fake.push(Reply::Data(
+            include_bytes!("../../../tests/fixtures/mode_sense/synthetic_page_2a.bin").to_vec(),
+        ));
+        fake.push(Reply::Data(
+            include_bytes!("../../../tests/fixtures/toc/synthetic_audio_3_tracks.bin").to_vec(),
+        ));
+        fake.push(Reply::Data(vec![0, 2, 0, 0]));
+        let cancel = CancelToken::new();
+        let capabilities = probe_capabilities(&fake, &cancel);
+        let disc = probe_disc(&fake, &cancel);
+        let windows = WindowsDeviceInfo {
+            letter: 'G',
+            instance_id: None,
+            friendly_name: None,
+            bus_type: BusType::Sata,
+            driver_version: Some("1.0".into()),
+            driver_provider: None,
+            driver_date: None,
+        };
+        let inquiry = parse_inquiry(include_bytes!(
+            "../../../tests/fixtures/inquiry/synthetic_cd_dvd_rom.bin"
+        ))
+        .unwrap();
+        drive_characterization::Report::build(drive_characterization::ReportInput {
+            tool: tool_info(),
+            system: drive_characterization::SystemInfo {
+                windows_version: None,
+                architecture: "x86_64".into(),
+                elevated: false,
+            },
+            generated_utc: drive_characterization::format_utc(1_000_000_000),
+            media_label: None,
+            drive: DriveInfo::from_parts('G', Ok(inquiry), Ok(windows)),
+            capabilities,
+            disc,
+        })
+    }
+}

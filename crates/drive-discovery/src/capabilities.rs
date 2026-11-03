@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use mmc_transport::{CancelToken, Cdb, Command, Response, Transport};
 use serde::Serialize;
 
@@ -50,6 +52,8 @@ pub enum CommandOutcome {
 pub struct CommandRecord {
     pub command: String,
     pub outcome: CommandOutcome,
+    /// Wall-clock time the command took, including a timeout or failure.
+    pub duration_ms: u64,
 }
 
 impl CommandRecord {
@@ -77,6 +81,7 @@ pub(crate) fn run<T: Transport + ?Sized>(
     alloc_len: usize,
 ) -> Result<Vec<u8>, String> {
     let cmd = Command::new(cdb, alloc_len, TIMEOUT_MS);
+    let started = Instant::now();
     let (outcome, result) = match transport.execute(&cmd, cancel) {
         Err(e) => {
             let message = e.to_string();
@@ -92,6 +97,7 @@ pub(crate) fn run<T: Transport + ?Sized>(
     log.push(CommandRecord {
         command: name.to_string(),
         outcome,
+        duration_ms: started.elapsed().as_millis() as u64,
     });
     result
 }
@@ -193,6 +199,7 @@ fn probe_media<T: Transport + ?Sized>(
 ) -> Evidenced<MediaState> {
     const SOURCE: &str = "TEST UNIT READY / READ CAPACITY(10)";
     let tur = Command::new(Cdb::test_unit_ready(), 0, TIMEOUT_MS);
+    let started = Instant::now();
     let state = match transport.execute(&tur, cancel) {
         Err(e) => {
             let reason = format!("TEST UNIT READY failed: {e}");
@@ -201,6 +208,7 @@ fn probe_media<T: Transport + ?Sized>(
                 outcome: CommandOutcome::TransportError {
                     message: e.to_string(),
                 },
+                duration_ms: started.elapsed().as_millis() as u64,
             });
             MediaState::Unknown { reason }
         }
@@ -210,6 +218,7 @@ fn probe_media<T: Transport + ?Sized>(
             log.push(CommandRecord {
                 command: "TEST UNIT READY".into(),
                 outcome,
+                duration_ms: started.elapsed().as_millis() as u64,
             });
             match (result, sense) {
                 (Ok(_), _) => MediaState::Present {

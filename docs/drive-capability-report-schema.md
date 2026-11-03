@@ -1,0 +1,76 @@
+# Drive capability report schema (version 1.0)
+
+`discovery report` writes two files per run into the output directory (default `reports/`):
+
+- `drive-report-<UTC timestamp>.json` — the machine-readable report described here.
+- `drive-report-<UTC timestamp>.md` — a human-readable rendering of the same data.
+
+Files are never overwritten. The code that defines the JSON is `crates/drive-characterization` (`Report`); the rules below are enforced by `validate_report_json`.
+
+## Principles
+- **Every fact says how we know it.** A fact is `{ "value", "evidence", "source" }`.
+- **Unknown stays unknown.** When `evidence` is `"unknown"`, `value` is `null` (or an object whose `state` is `"unknown"`). It is never `true` or `false`.
+- **Advertised is not measured.** Version 1.0 contains only facts the drive or Windows *reported*. Behaviour that has to be demonstrated by a test is listed under `not_tested` until a test produces a result.
+- **Nothing is hidden.** Failed commands are recorded with their SCSI sense data; data removed on purpose is listed under `redactions`.
+
+## Evidence states
+| State | Meaning |
+|---|---|
+| `confirmed` | Demonstrated by a test run against this physical drive |
+| `advertised` | Reported by the device or by Windows about itself; not independently tested |
+| `database` | Taken from a third-party reference (for example an offset database) |
+| `disproven` | A test showed the capability is absent or unreliable |
+| `unknown` | Could not be determined; `source` explains why |
+| `not_tested` | Deliberately not tested |
+
+## Top-level fields (all required)
+| Field | Type | Notes |
+|---|---|---|
+| `schema_version` | string | `"1.0"`. Major bump = breaking change, minor = additions |
+| `tool` | object | `name`, `version`, `rustc`, `git_commit` (nullable; `-dirty` suffix if the tree had uncommitted changes), `target` |
+| `generated_utc` | string | `YYYY-MM-DDTHH:MM:SSZ` |
+| `system` | object | `windows_version` (nullable, `major.minor.build`), `architecture`, `elevated` (bool) |
+| `media_label` | string or null | Free text supplied with `--media`; says which disc was used |
+| `drive` | object | Identity of the drive, see below |
+| `capabilities` | object | What the drive advertises, plus a log of every command |
+| `disc` | object | Table of contents and CD-Text |
+| `command_failures` | array | Every command that failed (also present in the logs) |
+| `not_tested` | array | `{ "id", "reason" }` for each behaviour test that has not run |
+| `redactions` | array of strings | Data removed from the report on purpose |
+
+## `drive`
+- `letter`, `instance_path` (nullable).
+- `identity` — fact; `value` is the SCSI INQUIRY: `vendor`, `product`, `revision` (the drive's **firmware** revision), `peripheral_device_type`, `raw` (hex).
+- `windows_driver` — fact; `value`: `name`, `version`, `provider`, `date`. This is the **Windows driver**, deliberately separate from `identity.revision`.
+- `transport` — fact; `value` is a label such as `"SATA"` or `"RAID (controller in RAID mode; physical link not reported)"`.
+
+## `capabilities`
+- `media` — fact; `value.state` is `present` (with `capacity`: `last_lba`, `block_len`, or `null`), `no_media`, `not_ready` or `unknown`.
+- `configuration` — fact; `value` (nullable) is the GET CONFIGURATION result: `current_profile`, `profiles`, `features` (`code`, `version`, `persistent`, `current`, `data` hex), `complete`, `raw` (hex).
+- `cd_capabilities` — fact; `value` (nullable): `audio_play`, `multi_session`, `cdda_commands_supported`, `cdda_stream_accurate`, `c2_pointers_supported`. These are **advertised** bits from MODE SENSE page 0x2A, not test results.
+- `command_log` — array of `{ command, outcome, duration_ms }`.
+
+## `disc`
+- `toc` — fact; `value` (nullable): `first_track`, `last_track`, `tracks` (`number`, `lba_start`, `length_sectors` or `null`, `is_audio`, `pre_emphasis`, `copy_permitted`, `four_channel`), `leadout_lba`, `complete`, `raw` (hex).
+- `cd_text` — fact; `value` is `null` both when the disc has none (`evidence: "advertised"`, source says so) and when the read failed (`evidence: "unknown"`).
+- `command_log` — as above.
+
+## Command outcomes
+`outcome.result` is one of:
+- `ok` — `bytes`.
+- `check_condition` — `key`, `asc`, `ascq`, `key_name`, `raw` (hex sense data).
+- `transport_error` — `message` (timeout, cancellation, I/O error, or a status without sense data).
+
+`duration_ms` is wall-clock time, including for failures. (On the reference DUD1N, reading CD-Text takes about 6.4 s while every other command takes milliseconds.)
+
+## Redaction
+The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the feature's `data` and in `raw`, keeping the byte layout, and a note is added to `redactions`. There is no option to include it in a report.
+
+## Validation rules (`validate_report_json`)
+1. Top level is an object containing every required field; `schema_version` is `"1.0"`.
+2. Every object with an `evidence` key has a valid state, a string `source`, and a `value` key.
+3. If `evidence` is `"unknown"`, `value` is `null` or has `state == "unknown"`.
+4. Every `raw` string is even-length hexadecimal.
+
+## Changing the schema
+Adding fields: bump the minor number. Renaming, removing or changing the meaning of a field: bump the major number and update this document, the validator and the golden Markdown files together. Ask first before doing either.

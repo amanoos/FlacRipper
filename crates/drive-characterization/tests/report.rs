@@ -1,0 +1,236 @@
+mod common;
+
+use common::*;
+use drive_characterization::{
+    compact_utc, format_utc, to_json, validate_report_json, Report, SCHEMA_VERSION,
+};
+use mmc_transport::{Reply, Sense};
+use serde_json::{json, Value};
+
+/// CONFIG plus a Drive Serial Number feature (0x0108) carrying 16 bytes of "serial".
+fn config_with_serial() -> Vec<u8> {
+    let mut d = CONFIG.to_vec();
+    d.extend_from_slice(&[0x01, 0x08, 0x01, 0x10]);
+    d.extend_from_slice(b"SERIALNUMBER0123");
+    let declared = (d.len() - 4) as u32;
+    d[..4].copy_from_slice(&declared.to_be_bytes());
+    d
+}
+
+fn as_json(report: &Report) -> Value {
+    serde_json::from_str(&to_json(report)).unwrap()
+}
+
+#[test]
+fn the_report_carries_version_tool_system_and_media_label() {
+    let report = healthy_report();
+    assert_eq!(report.schema_version, SCHEMA_VERSION);
+    assert_eq!(SCHEMA_VERSION, "1.0");
+    assert_eq!(report.tool.name, "discovery");
+    assert_eq!(report.system.windows_version.as_deref(), Some("10.0.26300"));
+    assert_eq!(report.generated_utc, "2026-11-02T21:30:00Z");
+    assert_eq!(report.media_label.as_deref(), Some("Synthetic test disc"));
+}
+
+#[test]
+fn identity_and_windows_driver_stay_separate_in_the_json() {
+    let json = as_json(&healthy_report());
+    assert_eq!(json["drive"]["identity"]["value"]["revision"], "T001");
+    assert_eq!(
+        json["drive"]["windows_driver"]["value"]["version"],
+        "10.0.26100.9711"
+    );
+    assert_eq!(json["drive"]["identity"]["evidence"], "advertised");
+}
+
+#[test]
+fn every_behaviour_test_that_has_not_run_is_listed_with_a_reason() {
+    let report = healthy_report();
+    let ids: Vec<&str> = report.not_tested.iter().map(|n| n.id.as_str()).collect();
+    for expected in [
+        "read_offset",
+        "audio_cache",
+        "c2_reliability",
+        "accurate_stream",
+        "repeat_read_consistency",
+        "boundary_overlap",
+        "pregap_htoa",
+        "lead_in_out_overread",
+    ] {
+        assert!(ids.contains(&expected), "{expected} missing from {ids:?}");
+    }
+    assert!(report.not_tested.iter().all(|n| !n.reason.is_empty()));
+}
+
+#[test]
+fn a_clean_run_has_no_failures_and_no_redactions() {
+    let report = healthy_report();
+    assert!(report.command_failures.is_empty());
+    assert!(report.redactions.is_empty());
+}
+
+#[test]
+fn failed_commands_are_collected_with_their_sense() {
+    let report = Report::build(input_with(
+        vec![
+            Reply::Data(vec![]),
+            Reply::Data(CAPACITY.to_vec()),
+            Reply::CheckCondition(illegal_request()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ],
+        healthy_disc_replies(),
+    ));
+    assert_eq!(report.command_failures.len(), 1);
+    assert_eq!(report.command_failures[0].command, "GET CONFIGURATION");
+    let json = as_json(&report);
+    assert_eq!(
+        json["command_failures"][0]["outcome"]["key_name"],
+        "ILLEGAL REQUEST"
+    );
+}
+
+#[test]
+fn the_drive_serial_number_is_redacted_everywhere_and_the_redaction_is_listed() {
+    let report = Report::build(input_with(
+        vec![
+            Reply::Data(vec![]),
+            Reply::Data(CAPACITY.to_vec()),
+            Reply::Data(config_with_serial()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ],
+        healthy_disc_replies(),
+    ));
+
+    let text = to_json(&report);
+    assert!(!text.contains("SERIAL"), "plain serial leaked");
+    assert!(!text.contains("53455249414c"), "hex serial leaked");
+    assert_eq!(report.redactions.len(), 1);
+    assert!(report.redactions[0].contains("serial number"));
+    // The rest of the configuration survives.
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json["capabilities"]["configuration"]["value"]["current_profile"],
+        8
+    );
+}
+
+#[test]
+fn the_json_validates_against_the_schema_rules_and_ends_with_a_newline() {
+    let text = to_json(&healthy_report());
+    assert!(text.ends_with("}\n"));
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn unknown_facts_never_serialize_as_false() {
+    let report = Report::build(input_with(
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(illegal_request()),
+            Reply::CheckCondition(illegal_request()),
+        ],
+        vec![
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+            Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()),
+        ],
+    ));
+    let json = as_json(&report);
+    assert_eq!(validate_report_json(&json), Ok(()));
+    let unknowns = count_unknowns(&json);
+    assert!(
+        unknowns >= 4,
+        "expected several unknown facts, got {unknowns}"
+    );
+}
+
+/// Walk the JSON; every fact whose evidence is "unknown" must carry no boolean value.
+fn count_unknowns(v: &Value) -> usize {
+    let mut n = 0;
+    match v {
+        Value::Object(map) => {
+            if map.get("evidence") == Some(&json!("unknown")) {
+                n += 1;
+                let value = &map["value"];
+                assert!(
+                    !value.is_boolean(),
+                    "unknown serialized as a boolean: {map:?}"
+                );
+            }
+            n += map.values().map(count_unknowns).sum::<usize>();
+        }
+        Value::Array(items) => n += items.iter().map(count_unknowns).sum::<usize>(),
+        _ => {}
+    }
+    n
+}
+
+fn errors_for(mutate: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut json = as_json(&healthy_report());
+    mutate(&mut json);
+    validate_report_json(&json).unwrap_err()
+}
+
+#[test]
+fn the_validator_rejects_a_missing_or_unsupported_schema_version() {
+    let errs = errors_for(|j| {
+        j.as_object_mut().unwrap().remove("schema_version");
+    });
+    assert!(
+        errs.iter().any(|e| e.contains("schema_version")),
+        "{errs:?}"
+    );
+
+    let errs = errors_for(|j| j["schema_version"] = json!("2.0"));
+    assert!(errs.iter().any(|e| e.contains("2.0")), "{errs:?}");
+}
+
+#[test]
+fn the_validator_rejects_missing_sections() {
+    for key in ["drive", "capabilities", "disc", "not_tested", "redactions"] {
+        let errs = errors_for(|j| {
+            j.as_object_mut().unwrap().remove(key);
+        });
+        assert!(errs.iter().any(|e| e.contains(key)), "{key}: {errs:?}");
+    }
+}
+
+#[test]
+fn the_validator_rejects_an_invalid_evidence_state() {
+    let errs = errors_for(|j| j["drive"]["identity"]["evidence"] = json!("probably"));
+    assert!(errs.iter().any(|e| e.contains("probably")), "{errs:?}");
+}
+
+#[test]
+fn the_validator_rejects_an_unknown_fact_that_claims_a_boolean() {
+    let errs = errors_for(|j| {
+        j["capabilities"]["cd_capabilities"]["evidence"] = json!("unknown");
+        j["capabilities"]["cd_capabilities"]["value"] = json!(false);
+    });
+    assert!(errs.iter().any(|e| e.contains("unknown")), "{errs:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_fact_without_a_source() {
+    let errs = errors_for(|j| {
+        j["drive"]["identity"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source");
+    });
+    assert!(errs.iter().any(|e| e.contains("source")), "{errs:?}");
+}
+
+#[test]
+fn the_validator_rejects_raw_bytes_that_are_not_hex() {
+    let errs = errors_for(|j| j["capabilities"]["configuration"]["value"]["raw"] = json!("xyz"));
+    assert!(errs.iter().any(|e| e.contains("hex")), "{errs:?}");
+}
+
+#[test]
+fn timestamps_format_as_utc() {
+    assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_utc(1_000_000_000), "2001-09-09T01:46:40Z");
+    assert_eq!(format_utc(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(compact_utc(1_000_000_000), "20010909T014640Z");
+}

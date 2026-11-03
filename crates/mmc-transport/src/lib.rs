@@ -27,4 +27,6 @@ pub use sense::{Sense, SenseError};
 pub use spti::{device_path, is_elevated, SptiTransport};
 pub use transport::{Command, CommandFailure, Response, Transport, TransportError};
 #[cfg(windows)]
-pub use windows_info::{optical_drive_letters, windows_device_info, BusType, WindowsDeviceInfo};
+pub use windows_info::{
+    optical_drive_letters, windows_device_info, windows_version, BusType, WindowsDeviceInfo,
+};

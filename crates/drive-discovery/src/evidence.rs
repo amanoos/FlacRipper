@@ -35,3 +35,17 @@ impl<T> Evidenced<T> {
         }
     }
 }
+
+impl Evidence {
+    /// The lowercase name used in JSON and reports.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Evidence::Confirmed => "confirmed",
+            Evidence::Advertised => "advertised",
+            Evidence::Database => "database",
+            Evidence::Disproven => "disproven",
+            Evidence::Unknown => "unknown",
+            Evidence::NotTested => "not_tested",
+        }
+    }
+}

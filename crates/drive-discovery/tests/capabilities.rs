@@ -163,3 +163,19 @@ fn serializes_with_snake_case_states() {
         "check_condition"
     );
 }
+
+#[test]
+fn every_logged_command_records_how_long_it_took() {
+    let fake = FakeTransport::new();
+    fake.push(Reply::Data(vec![]));
+    fake.push(Reply::Data(CAPACITY.to_vec()));
+    fake.push(Reply::Data(CONFIG.to_vec()));
+    fake.push(Reply::Data(PAGE_2A.to_vec()));
+    let caps = probe_capabilities(&fake, &CancelToken::new());
+    let json = serde_json::to_value(&caps).unwrap();
+    let log = json["command_log"].as_array().unwrap();
+    assert_eq!(log.len(), 4);
+    for record in log {
+        assert!(record["duration_ms"].is_u64(), "record was {record}");
+    }
+}

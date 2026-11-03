@@ -173,6 +173,7 @@ version = "0.1.0"
 dependencies = [
  "cd-extraction",
  "clap",
+ "drive-characterization",
  "drive-discovery",
  "mmc-transport",
  "serde_json",
@@ -181,6 +182,12 @@ dependencies = [
 [[package]]
 name = "drive-characterization"
 version = "0.1.0"
+dependencies = [
+ "drive-discovery",
+ "mmc-transport",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "drive-discovery"

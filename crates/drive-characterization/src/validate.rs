@@ -1,0 +1,110 @@
+//! Structural checks for a report's JSON, as documented in docs/drive-capability-report-schema.md.
+
+use serde_json::Value;
+
+use crate::report::SCHEMA_VERSION;
+
+const REQUIRED_KEYS: [&str; 11] = [
+    "schema_version",
+    "tool",
+    "generated_utc",
+    "system",
+    "media_label",
+    "drive",
+    "capabilities",
+    "disc",
+    "command_failures",
+    "not_tested",
+    "redactions",
+];
+
+const EVIDENCE_STATES: [&str; 6] = [
+    "confirmed",
+    "advertised",
+    "database",
+    "disproven",
+    "unknown",
+    "not_tested",
+];
+
+/// Check a parsed report against the schema rules. Returns every problem found.
+pub fn validate_report_json(report: &Value) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    let Some(map) = report.as_object() else {
+        return Err(vec!["report must be a JSON object".to_string()]);
+    };
+
+    for key in REQUIRED_KEYS {
+        if !map.contains_key(key) {
+            errors.push(format!("missing required key {key}"));
+        }
+    }
+    if let Some(version) = map.get("schema_version") {
+        if version != SCHEMA_VERSION {
+            errors.push(format!(
+                "schema_version {version} is not supported (expected \"{SCHEMA_VERSION}\")"
+            ));
+        }
+    }
+
+    walk(report, "$", &mut errors);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn walk(value: &Value, path: &str, errors: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(evidence) = map.get("evidence") {
+                check_fact(map, evidence, path, errors);
+            }
+            if let Some(Value::String(raw)) = map.get("raw") {
+                let is_hex = raw.len() % 2 == 0 && raw.bytes().all(|b| b.is_ascii_hexdigit());
+                if !is_hex {
+                    errors.push(format!("{path}.raw is not hex"));
+                }
+            }
+            for (key, child) in map {
+                walk(child, &format!("{path}.{key}"), errors);
+            }
+        }
+        Value::Array(items) => {
+            for (i, child) in items.iter().enumerate() {
+                walk(child, &format!("{path}[{i}]"), errors);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_fact(
+    map: &serde_json::Map<String, Value>,
+    evidence: &Value,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    let state = evidence.as_str().filter(|s| EVIDENCE_STATES.contains(s));
+    let Some(state) = state else {
+        errors.push(format!("{path}: invalid evidence state {evidence}"));
+        return;
+    };
+    if !map.get("source").is_some_and(Value::is_string) {
+        errors.push(format!("{path}: fact has no source"));
+    }
+    let Some(value) = map.get("value") else {
+        errors.push(format!("{path}: fact has no value"));
+        return;
+    };
+    // "Unknown" must stay unknown: no value, or an explicit unknown state, never true/false.
+    if state == "unknown" {
+        let explicit_unknown = value.get("state").and_then(Value::as_str) == Some("unknown");
+        if !value.is_null() && !explicit_unknown {
+            errors.push(format!(
+                "{path}: unknown fact must not carry a value ({value})"
+            ));
+        }
+    }
+}

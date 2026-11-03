@@ -74,3 +74,23 @@ fn read_test_help_documents_output_and_overwrite() {
     assert!(text.contains("--overwrite"), "help was: {text}");
     assert!(text.contains("--out"), "help was: {text}");
 }
+
+#[test]
+fn report_requires_a_drive() {
+    let out = discovery().arg("report").output().expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--drive"), "stderr was: {err}");
+}
+
+#[test]
+fn report_help_documents_media_label_and_output_directory() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--media"), "help was: {text}");
+    assert!(text.contains("--out"), "help was: {text}");
+}
