@@ -77,3 +77,18 @@ fn unscripted_command_is_an_error_not_a_panic() {
         .unwrap_err();
     assert!(matches!(err, TransportError::Io(_)));
 }
+
+#[test]
+fn executed_cdbs_are_recorded_in_order_with_their_full_bytes() {
+    let fake = FakeTransport::new();
+    fake.push(Reply::Data(vec![0; 36]));
+    fake.push(Reply::Data(vec![]));
+    let token = CancelToken::new();
+    fake.execute(&inquiry_cmd(), &token).unwrap();
+    let read = Command::new(Cdb::read_cd(100, 26, false), 26 * 2352, 1000);
+    fake.execute(&read, &token).unwrap();
+    assert_eq!(
+        fake.executed_cdbs(),
+        vec![Cdb::inquiry(36), Cdb::read_cd(100, 26, false)]
+    );
+}

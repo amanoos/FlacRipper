@@ -59,7 +59,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test.
   - Deps: T1 · Files: `crates/cd-extraction/src/{lib,units,offset}.rs`, `docs/offset-convention.md`
 
-- [ ] **T8: Read track → raw PCM + checksums → `read-test`** (M)
+- [x] **T8: Read track → raw PCM + checksums → `read-test`** (M)
   - READ CD (CD-DA, user data only, C2 off) via `read_sectors`/`read_track`; CRC32 + SHA-256 with recorded scope; writes `.pcm`.
   - Accept: PCM length == sectors×2352; checksum known-answer tests pass; `read-test --track 1` outputs checksums with type+scope; no DSP; fallback path reports if READ CD rejected.
   - Verify: Test (fake); HW `read_track1`.

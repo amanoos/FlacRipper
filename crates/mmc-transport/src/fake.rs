@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use crate::allowlist;
 use crate::cancel::CancelToken;
+use crate::cdb::Cdb;
 use crate::sense::Sense;
 use crate::transport::{Command, Response, Transport, TransportError, STATUS_CHECK_CONDITION};
 
@@ -18,6 +19,7 @@ pub enum Reply {
 struct State {
     script: VecDeque<Reply>,
     executed: Vec<u8>,
+    cdbs: Vec<Cdb>,
 }
 
 /// In-memory transport that replays scripted replies, for tests that must not touch hardware.
@@ -35,6 +37,11 @@ impl FakeTransport {
         self.state.lock().unwrap().script.push_back(reply);
     }
 
+    /// The full CDBs that actually reached the "device", in order.
+    pub fn executed_cdbs(&self) -> Vec<Cdb> {
+        self.state.lock().unwrap().cdbs.clone()
+    }
+
     /// Opcodes of the commands that actually reached the "device", in order.
     pub fn executed_opcodes(&self) -> Vec<u8> {
         self.state.lock().unwrap().executed.clone()
@@ -49,6 +56,7 @@ impl Transport for FakeTransport {
         }
         let mut state = self.state.lock().unwrap();
         state.executed.push(cmd.cdb.opcode());
+        state.cdbs.push(cmd.cdb.clone());
         match state.script.pop_front() {
             Some(Reply::Data(mut data)) => {
                 data.truncate(cmd.alloc_len);

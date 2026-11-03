@@ -1,0 +1,241 @@
+use std::fmt;
+use std::fs::OpenOptions;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cd_extraction::{read_range, ReadOptions, ReadSummary};
+use drive_discovery::{probe_disc, Toc};
+use mmc_transport::{CancelToken, SptiTransport};
+
+const SECTORS_PER_SECOND: f64 = 75.0;
+
+/// Why `read-test` stopped. Usage problems are the caller's to fix; device problems are not.
+#[derive(Debug)]
+pub enum Failure {
+    Usage(String),
+    Device(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Failure::Usage(m) | Failure::Device(m) => f.write_str(m),
+        }
+    }
+}
+
+/// First sector and length of an audio track, or the reason it cannot be read as audio.
+pub fn select_track(toc: &Toc, number: u8) -> Result<(u32, u32), String> {
+    let track = toc
+        .tracks
+        .iter()
+        .find(|t| t.number == number)
+        .ok_or_else(|| {
+            format!(
+                "no track {number} on this disc (tracks {}-{})",
+                toc.first_track, toc.last_track
+            )
+        })?;
+    if !track.is_audio {
+        return Err(format!("track {number} is a data track, not audio"));
+    }
+    let sectors = track.length_sectors.ok_or_else(|| {
+        format!("the length of track {number} is unknown (no lead-out in the TOC)")
+    })?;
+    Ok((track.lba_start, sectors))
+}
+
+pub fn pcm_path(dir: &Path, track: u8) -> PathBuf {
+    dir.join(format!("track{track:02}.pcm"))
+}
+
+pub fn render_summary(track: u8, s: &ReadSummary, path: &Path, elapsed: Duration) -> String {
+    let audio_seconds = f64::from(s.sectors) / SECTORS_PER_SECOND;
+    let speed = if elapsed.as_secs_f64() > 0.0 {
+        audio_seconds / elapsed.as_secs_f64()
+    } else {
+        0.0
+    };
+    let last = (s.first_lba + s.sectors).saturating_sub(1);
+    format!(
+        "Track {track}: LBA {}..{last} ({} sectors, {} bytes)\n\
+         Output: {}\n\
+         Checksums ({}):\n  CRC32:   {:08X}\n  SHA-256: {}\n\
+         Read in {:.1} s ({speed:.1}x real time)\n",
+        s.first_lba,
+        s.sectors,
+        s.bytes,
+        path.display(),
+        s.scope(),
+        s.checksums.crc32,
+        s.checksums.sha256_hex(),
+        elapsed.as_secs_f64(),
+    )
+}
+
+/// Read one audio track to a raw PCM file and print its checksums.
+pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<(), Failure> {
+    let device = |e: &dyn fmt::Display| Failure::Device(e.to_string());
+    let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
+    let cancel = CancelToken::new();
+
+    let disc = probe_disc(&transport, &cancel);
+    let toc = disc.toc.value.as_ref().ok_or_else(|| {
+        Failure::Device(format!(
+            "cannot read the table of contents: {}",
+            disc.toc.source
+        ))
+    })?;
+    let (first_lba, sectors) = select_track(toc, track).map_err(Failure::Usage)?;
+
+    std::fs::create_dir_all(out_dir).map_err(|e| device(&e))?;
+    let path = pcm_path(out_dir, track);
+    let mut options = OpenOptions::new();
+    options.write(true);
+    if overwrite {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    let file = options.open(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => Failure::Usage(format!(
+            "{} already exists; pass --overwrite to replace it",
+            path.display()
+        )),
+        _ => Failure::Device(format!("cannot create {}: {e}", path.display())),
+    })?;
+    let mut out = BufWriter::new(file);
+
+    let started = Instant::now();
+    let mut next_report = 10u32;
+    let result = read_range(
+        &transport,
+        &cancel,
+        first_lba,
+        sectors,
+        &ReadOptions::default(),
+        &mut |chunk| out.write_all(chunk),
+        &mut |done, total| {
+            let percent = (u64::from(done) * 100 / u64::from(total.max(1))) as u32;
+            if percent >= next_report {
+                eprintln!("  {percent}% ({done}/{total} sectors)");
+                next_report = percent / 10 * 10 + 10;
+            }
+        },
+    );
+    let flushed = out.flush();
+
+    match result {
+        Ok(summary) => {
+            flushed.map_err(|e| device(&e))?;
+            print!(
+                "{}",
+                render_summary(track, &summary, &path, started.elapsed())
+            );
+            Ok(())
+        }
+        Err(e) => Err(Failure::Device(format!(
+            "{e}\npartial output kept at {}",
+            path.display()
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use cd_extraction::{PcmChecksums, ReadSummary};
+    use drive_discovery::parse_toc;
+
+    use super::*;
+
+    const AUDIO: &[u8] = include_bytes!("../../../tests/fixtures/toc/synthetic_audio_3_tracks.bin");
+    const MIXED: &[u8] = include_bytes!("../../../tests/fixtures/toc/synthetic_mixed_mode.bin");
+
+    #[test]
+    fn selecting_an_audio_track_gives_its_first_sector_and_length() {
+        let toc = parse_toc(AUDIO).unwrap();
+        assert_eq!(select_track(&toc, 1), Ok((0, 15000)));
+        assert_eq!(select_track(&toc, 2), Ok((15000, 15000)));
+        assert_eq!(select_track(&toc, 3), Ok((30000, 15000)));
+    }
+
+    #[test]
+    fn a_track_that_is_not_on_the_disc_is_rejected_with_the_valid_range() {
+        let toc = parse_toc(AUDIO).unwrap();
+        let err = select_track(&toc, 9).unwrap_err();
+        assert!(err.contains("track 9"), "{err}");
+        assert!(err.contains("1-3"), "{err}");
+    }
+
+    #[test]
+    fn a_data_track_is_not_read_as_audio() {
+        let toc = parse_toc(MIXED).unwrap();
+        assert!(select_track(&toc, 1).is_ok());
+        let err = select_track(&toc, 2).unwrap_err();
+        assert!(err.contains("data track"), "{err}");
+    }
+
+    #[test]
+    fn a_track_with_unknown_length_is_rejected_instead_of_guessed() {
+        let toc = parse_toc(&AUDIO[..28]).unwrap(); // no lead-out
+        let err = select_track(&toc, 3).unwrap_err();
+        assert!(err.contains("length"), "{err}");
+        assert!(select_track(&toc, 2).is_ok());
+    }
+
+    #[test]
+    fn output_files_are_named_by_two_digit_track_number() {
+        assert_eq!(
+            pcm_path(Path::new("reports"), 1),
+            Path::new("reports").join("track01.pcm")
+        );
+        assert_eq!(
+            pcm_path(Path::new("out"), 12),
+            Path::new("out").join("track12.pcm")
+        );
+    }
+
+    fn summary() -> ReadSummary {
+        ReadSummary {
+            first_lba: 15000,
+            sectors: 15000,
+            bytes: 15000 * 2352,
+            checksums: PcmChecksums {
+                crc32: 0xABCD,
+                sha256: [0xAB; 32],
+            },
+        }
+    }
+
+    #[test]
+    fn summary_quotes_checksums_with_their_scope_and_the_output_path() {
+        let text = render_summary(
+            3,
+            &summary(),
+            Path::new("reports/track03.pcm"),
+            Duration::from_secs(10),
+        );
+        assert!(text.contains("Track 3"), "{text}");
+        assert!(text.contains("LBA 15000..29999"), "{text}");
+        assert!(text.contains("15000 sectors"), "{text}");
+        assert!(text.contains("35280000 bytes"), "{text}");
+        assert!(text.contains("CRC32:   0000ABCD"), "{text}");
+        assert!(
+            text.contains(&format!("SHA-256: {}", "ab".repeat(32))),
+            "{text}"
+        );
+        assert!(text.contains("no offset correction"), "{text}");
+        assert!(text.contains("track03.pcm"), "{text}");
+    }
+
+    #[test]
+    fn summary_reports_speed_as_a_multiple_of_real_time() {
+        // 15000 sectors = 200 s of audio, read in 10 s.
+        let text = render_summary(3, &summary(), Path::new("x.pcm"), Duration::from_secs(10));
+        assert!(text.contains("20.0x"), "{text}");
+    }
+}

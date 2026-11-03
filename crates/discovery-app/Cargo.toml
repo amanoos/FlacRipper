@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+cd-extraction = { version = "0.1.0", path = "../cd-extraction" }
 clap = { version = "4.6.7", features = ["derive"] }
 drive-discovery = { version = "0.1.0", path = "../drive-discovery" }
 mmc-transport = { version = "0.1.0", path = "../mmc-transport" }

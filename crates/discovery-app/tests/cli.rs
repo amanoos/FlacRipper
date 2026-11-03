@@ -39,3 +39,38 @@ fn probe_drive_is_optional_and_documented_as_probing_every_drive() {
     assert!(text.contains("--drive"), "help was: {text}");
     assert!(text.contains("every optical drive"), "help was: {text}");
 }
+
+#[test]
+fn read_test_requires_a_drive_and_a_track() {
+    let out = discovery()
+        .arg("read-test")
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--track"), "stderr was: {err}");
+    assert!(err.contains("--drive"), "stderr was: {err}");
+}
+
+#[test]
+fn read_test_rejects_track_zero_and_numbers_above_99() {
+    for bad in ["0", "100"] {
+        let out = discovery()
+            .args(["read-test", "--drive", "G", "--track", bad])
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "track {bad}");
+    }
+}
+
+#[test]
+fn read_test_help_documents_output_and_overwrite() {
+    let out = discovery()
+        .args(["read-test", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--overwrite"), "help was: {text}");
+    assert!(text.contains("--out"), "help was: {text}");
+}
