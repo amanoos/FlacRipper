@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+thiserror = "2.0.21"
 
 [features]
 # Enables tests that need a real optical drive and disc (run with -- --ignored).

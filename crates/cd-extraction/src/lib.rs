@@ -1,14 +1,13 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Reading CD audio: sector and sample arithmetic, and the read-offset contract.
+//!
+//! A *frame* is one stereo sample pair (4 bytes, what AccurateRip calls a "sample"); a CDDA
+//! sector holds 588 of them. The offset convention is documented in `docs/offset-convention.md`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod offset;
+mod units;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use offset::{plan_read, DatabaseConvention, ReadPlan, SampleOffset, Unavailable};
+pub use units::{
+    frame_to_lba, frames_to_bytes, lba_to_frame, lba_to_msf, msf_to_lba, Msf, BYTES_PER_FRAME,
+    BYTES_PER_SECTOR, FRAMES_PER_SECTOR,
+};

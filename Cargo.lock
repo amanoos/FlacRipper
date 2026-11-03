@@ -55,6 +55,9 @@ dependencies = [
 [[package]]
 name = "cd-extraction"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "clap"

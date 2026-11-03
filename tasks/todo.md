@@ -53,7 +53,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 ---
 ## Phase 2 — Extraction
 
-- [ ] **T7: Offset convention + sector math (pure)** (S) — *parallel with T4–T6*
+- [x] **T7: Offset convention + sector math (pure)** (S) — *parallel with T4–T6*
   - `docs/offset-convention.md`; LBA↔MSF↔sample conversions; offset window shifting; single DB-sign translation function.
   - Accept: ramp-signal property tests prove exact alignment for ±2000 samples, >1 sector, track edges; out-of-range reads yield `Unavailable`, never zero-fill.
   - Verify: Test.
