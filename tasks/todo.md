@@ -170,10 +170,10 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 
 Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (two new pure-Rust dependencies); log schema 1.1 with an optional `flac` block; PCM kept by default, `--delete-pcm` opt-in; default level 5; minimal tags (TRACKNUMBER, ENCODER, COMMENT).
 
-- [ ] **F1: `flac-output` crate: encode + decode-back** (M) — `encode_and_verify(pcm, out, opts)`: writes `.partial`, decodes with claxon, compares SHA-256/length/STREAMINFO MD5, renames only on success.
+- [x] **F1: `flac-output` crate: encode + decode-back** (M) — `encode_and_verify(pcm, out, opts)`: writes `.partial`, decodes with claxon, compares SHA-256/length/STREAMINFO MD5, renames only on success.
   - Accept: round trips (silence, sine, square, noise, 1 sample, 1 sector, odd block lengths) byte-identical; odd-length PCM and missing file rejected.
   - Files: `crates/flac-output/{Cargo.toml,src/{lib,encode,verify,error}.rs,tests/roundtrip.rs}`
-- [ ] **F2: Tags and corruption detection** (S) — Vorbis comments; flipped byte / truncated file / altered decoder output (mutation) all fail and leave no final `.flac`.
+- [x] **F2: Tags and corruption detection** (S) — Vorbis comments; flipped byte / truncated file / altered decoder output (mutation) all fail and leave no final `.flac`.
   - Files: `crates/flac-output/src/tags.rs`, `tests/{tags,corruption}.rs`
 - [ ] **F3: Rip log schema 1.1** (S) — optional `flac` block, validator rules, Markdown, docs.
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`

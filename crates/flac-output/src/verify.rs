@@ -27,7 +27,7 @@ pub fn decode_digest(flac: &Path) -> Result<Decoded, FlacError> {
             decoder: DECODER.to_string(),
         }),
         Err(claxon::Error::Unsupported(_)) => Ok(Decoded {
-            digest: flac_codec_digest(flac)?,
+            digest: flac_codec_digest_guarded(flac)?,
             decoder: format!("{ENCODER} (the independent decoder does not support this stream)"),
         }),
         Err(e) => Err(FlacError::Decode(e.to_string())),
@@ -60,6 +60,16 @@ fn claxon_digest(flac: &Path) -> Result<PcmDigest, claxon::Error> {
     Ok(PcmDigest {
         bytes,
         sha256: hex(&hasher.finalize()),
+    })
+}
+
+/// The fallback decoder panics (integer overflow in a debug build) on some damaged streams
+/// instead of returning an error; a panic here must be a failed check, never a crash.
+fn flac_codec_digest_guarded(flac: &Path) -> Result<PcmDigest, FlacError> {
+    std::panic::catch_unwind(|| flac_codec_digest(flac)).unwrap_or_else(|_| {
+        Err(FlacError::Decode(
+            "the decoder gave up on a damaged stream".into(),
+        ))
     })
 }
 
