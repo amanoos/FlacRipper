@@ -3,11 +3,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cd_extraction::{probe_c2, ReadOptions};
+use cd_extraction::{probe_c2, probe_edge_read, ReadOptions};
 use drive_characterization::{
-    choose_cache_regions, compact_utc, find_offset, format_utc, render_markdown, run_cache_test,
-    run_repeat_read, to_json, CachePlan, CacheTestResult, OffsetSnapshot, RepeatReadResult, Report,
-    ReportInput, SystemInfo, ToolInfo,
+    choose_cache_regions, choose_overlap_positions, compact_utc, find_offset, format_utc,
+    render_markdown, run_cache_test, run_overlap_test, run_repeat_read, to_json, CachePlan,
+    CacheTestResult, OffsetSnapshot, OverlapPlan, OverlapTestResult, RepeatReadResult, Report,
+    ReportInput, SystemInfo, ToolInfo, EDGE_PROBE_SECTORS, PREGAP_PROBE_LBA,
 };
 use drive_discovery::{
     probe_capabilities, probe_disc, read_inquiry, DriveInfo, Evidence, Evidenced,
@@ -126,6 +127,56 @@ pub fn c2_probe_lba(toc: &drive_discovery::Toc) -> Option<u32> {
     toc.audio_tracks().next().map(|t| t.lba_start + 200)
 }
 
+/// Positions for the overlap test, spread over the disc from the first audio track.
+pub fn overlap_plan_for(toc: &drive_discovery::Toc, repeats: u32) -> Result<OverlapPlan, String> {
+    let first_audio = toc
+        .audio_tracks()
+        .next()
+        .ok_or("the disc has no audio track to run the overlap test on")?;
+    let leadout = toc
+        .leadout_lba
+        .ok_or("the table of contents has no lead-out, so the disc size is unknown")?;
+    Ok(OverlapPlan {
+        positions: choose_overlap_positions(leadout, first_audio.lba_start)?,
+        repeats,
+    })
+}
+
+/// Run the overlap test. If it cannot be planned the result is `Unknown` with the reason, so the
+/// report is still written.
+fn overlap_finding(
+    transport: &SptiTransport,
+    cancel: &CancelToken,
+    disc: &drive_discovery::DiscInfo,
+    repeats: u32,
+    media_label: Option<&str>,
+) -> Evidenced<Option<OverlapTestResult>> {
+    let unknown = |reason: String| Evidenced::new(None, Evidence::Unknown, reason);
+    let Some(toc) = disc.toc.value.as_ref() else {
+        return unknown(format!(
+            "overlap test not run: the table of contents is unknown ({})",
+            disc.toc.source
+        ));
+    };
+    let plan = match overlap_plan_for(toc, repeats) {
+        Ok(plan) => plan,
+        Err(e) => return unknown(format!("overlap test not run: {e}")),
+    };
+    eprintln!(
+        "Overlap test: {} comparisons at {} positions...",
+        plan.positions.len() as u32 * plan.repeats * 3,
+        plan.positions.len()
+    );
+    run_overlap_test(
+        transport,
+        cancel,
+        &plan,
+        &ReadOptions::default(),
+        media_label,
+        &mut |done, total| eprintln!("  comparison {done} of {total}"),
+    )
+}
+
 /// Where to read for the cache test: near the start of the first audio track, with a flush
 /// region far away on the same disc.
 pub fn cache_plan_for(toc: &drive_discovery::Toc, trials: u32) -> Result<CachePlan, String> {
@@ -185,13 +236,22 @@ pub fn load_offsets(path: Option<&Path>) -> Result<OffsetSnapshot, String> {
     OffsetSnapshot::from_json(&text).map_err(|e| format!("offsets file {}: {e}", path.display()))
 }
 
+/// The optional tests a report can include besides the always-run identity, feature and C2 probes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExtraTests {
+    pub repeat: Option<RepeatPlan>,
+    pub cache_trials: Option<u32>,
+    pub overlap_repeats: Option<u32>,
+    /// Do not read before LBA 0 or past the lead-out.
+    pub skip_edge_probes: bool,
+}
+
 pub fn run(
     drive: char,
     out_dir: &Path,
     offsets: &OffsetSnapshot,
     media_label: Option<String>,
-    repeat: Option<RepeatPlan>,
-    cache_trials: Option<u32>,
+    tests: &ExtraTests,
 ) -> Result<(), String> {
     let windows = windows_device_info(drive).map_err(|e| e.to_string());
     let transport = SptiTransport::open(drive).map_err(|e| e.to_string())?;
@@ -205,9 +265,11 @@ pub fn run(
     let read_offset = Some(find_offset(offsets, inquiry.as_ref().ok()));
     let capabilities = probe_capabilities(&transport, &cancel);
     let disc = probe_disc(&transport, &cancel);
-    let repeat_read = repeat
+    let repeat_read = tests
+        .repeat
         .map(|plan| repeat_read_finding(&transport, &cancel, &disc, plan, media_label.as_deref()));
-    let cache_test = cache_trials
+    let cache_test = tests
+        .cache_trials
         .map(|trials| cache_finding(&transport, &cancel, &disc, trials, media_label.as_deref()));
     // One small read asking for C2 pointers: it shows whether the drive returns them at all.
     let c2_probe = disc
@@ -216,6 +278,20 @@ pub fn run(
         .as_ref()
         .and_then(c2_probe_lba)
         .map(|lba| probe_c2(&transport, &cancel, lba));
+    let overlap_test = tests.overlap_repeats.map(|repeats| {
+        overlap_finding(&transport, &cancel, &disc, repeats, media_label.as_deref())
+    });
+    let toc = disc.toc.value.as_ref();
+    let (pregap_probe, lead_out_probe) = if tests.skip_edge_probes || toc.is_none() {
+        (None, None)
+    } else {
+        eprintln!("Edge probes: reading before LBA 0 and past the lead-out...");
+        let pregap = probe_edge_read(&transport, &cancel, PREGAP_PROBE_LBA, EDGE_PROBE_SECTORS);
+        let lead_out = toc
+            .and_then(|t| t.leadout_lba)
+            .map(|lba| probe_edge_read(&transport, &cancel, i64::from(lba), EDGE_PROBE_SECTORS));
+        (Some(pregap), lead_out)
+    };
 
     let now = unix_now();
     let report = Report::build(ReportInput {
@@ -233,6 +309,9 @@ pub fn run(
         repeat_read,
         cache_test,
         c2_probe,
+        overlap_test,
+        pregap_probe,
+        lead_out_probe,
         read_offset,
     });
 
@@ -352,6 +431,9 @@ mod tests {
             repeat_read: None,
             cache_test: None,
             c2_probe: None,
+            overlap_test: None,
+            pregap_probe: None,
+            lead_out_probe: None,
             read_offset: None,
         })
     }
@@ -441,5 +523,26 @@ mod tests {
             data_only[4 + track * 8 + 1] = 0x14;
         }
         assert_eq!(c2_probe_lba(&toc(&data_only)), None);
+    }
+
+    #[test]
+    fn the_overlap_plan_spreads_three_positions_and_carries_the_repeat_count() {
+        let plan = overlap_plan_for(&toc(TOC_AUDIO), 4).unwrap();
+        assert_eq!(plan.positions.len(), 3);
+        assert_eq!(plan.repeats, 4);
+        assert_eq!(plan.positions[0].lba, 200);
+    }
+
+    #[test]
+    fn a_toc_without_a_lead_out_or_audio_cannot_plan_an_overlap_test() {
+        let err = overlap_plan_for(&toc(&TOC_AUDIO[..28]), 3).unwrap_err();
+        assert!(err.contains("lead-out"), "{err}");
+
+        let mut data_only = TOC_AUDIO.to_vec();
+        for track in 0..4 {
+            data_only[4 + track * 8 + 1] = 0x14;
+        }
+        let err = overlap_plan_for(&toc(&data_only), 3).unwrap_err();
+        assert!(err.contains("audio track"), "{err}");
     }
 }

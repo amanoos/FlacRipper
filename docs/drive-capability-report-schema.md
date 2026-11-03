@@ -105,3 +105,14 @@ Both are always present (they are derived from what the drive advertises) and ne
 **`accurate_stream`** — `value`: `advertised` (MODE SENSE page 0x2A, nullable), `advertised_source`, `tested` (false), `conclusion` (`"not demonstrated"`), `reason`. `evidence` is `"unknown"`: the claim is recorded but demonstrating it needs the overlapping-read test.
 
 New keys under `findings` are additive and do not change `schema_version`; readers must ignore keys they do not know.
+
+## `findings.boundary_overlap`, `findings.pregap_htoa`, `findings.lead_out_overread`, and the revised `accurate_stream` (added in 1.1)
+**`boundary_overlap`** (nullable: `null` if not run) — the overlap test: for several positions on the disc, reads that must agree sample for sample are compared. Kinds: `overlap` (two reads offset by half a window), `chunk_boundaries` (the same range split into 26-sector and 13-sector commands) and `after_seek` (the same window before and after a seek elsewhere). `value`: `comparisons` (`kind`, `position_lba`, `first_lba`, `sectors`, `matched`, `first_mismatch_lba`, `shift_frames`: the number of frames the second read was shifted if it is the same audio late or early), `compared`, `mismatched`, `repeats`, `media_label`, `notes`. `evidence` is `"confirmed"` (the comparison was measured); read `mismatched` for the outcome.
+
+**`accurate_stream`** now uses the overlap result: any disagreement makes it `"disproven"` (one counter-example refutes a sample-exact stream); agreement at every tested position leaves it `"unknown"` with `tested: true` and the conclusion `no disagreement found ...; not proof`, because agreement cannot prove the stream is accurate everywhere.
+
+**`pregap_htoa`** (always present) — a read of 24 sectors at LBA -150 (the pregap before track 1). `value`: `first_audio_track_lba`, `htoa_candidate` (the first audio track starts after LBA 0, so audio may be hidden before it), `read` (`lba`, `sectors`, `outcome` = `delivered`/`rejected`/`failed`, `all_zero`, `detail`), `notes`. `evidence`: `"confirmed"` if the drive returned data, `"disproven"` if it refused, `"unknown"` if the probe failed, `"not_tested"` if it did not run.
+
+**`lead_out_overread`** (always present) — a read of 24 sectors at the lead-out. Same `read` record and evidence mapping. A drive that refuses cannot reach the last samples of the disc when its read offset is positive.
+
+`not_tested` no longer lists `lead_in_out_overread`; it lists `lead_in_overread` (never attempted: audio before the pregap cannot be addressed with READ CD) instead.

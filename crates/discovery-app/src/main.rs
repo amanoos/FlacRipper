@@ -53,6 +53,13 @@ enum Cmd {
         /// Also run the audio cache test with this many trials (3 to 20; each takes a few seconds)
         #[arg(long, value_parser = clap::value_parser!(u32).range(3..=20))]
         cache_trials: Option<u32>,
+        /// Also run the overlap test: reads that overlap, split commands differently, or follow
+        /// a seek must agree sample for sample (1 to 10 repeats; each takes a few seconds)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=10))]
+        overlap_repeats: Option<u32>,
+        /// Do not read before LBA 0 (the pregap) or past the lead-out
+        #[arg(long)]
+        skip_edge_probes: bool,
     },
     /// Read one audio track to a raw PCM file and print its checksums.
     ReadTest {
@@ -103,6 +110,8 @@ fn main() -> ExitCode {
             repeat_sectors,
             offsets_file,
             cache_trials,
+            overlap_repeats,
+            skip_edge_probes,
         } => {
             let offsets = match report_cmd::load_offsets(offsets_file.as_deref()) {
                 Ok(offsets) => offsets,
@@ -116,7 +125,13 @@ fn main() -> ExitCode {
                 passes: repeat_passes,
                 sectors: repeat_sectors,
             });
-            match report_cmd::run(drive, &out, &offsets, media, repeat, cache_trials) {
+            let tests = report_cmd::ExtraTests {
+                repeat,
+                cache_trials,
+                overlap_repeats,
+                skip_edge_probes,
+            };
+            match report_cmd::run(drive, &out, &offsets, media, &tests) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");

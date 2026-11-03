@@ -2,8 +2,10 @@
 
 mod c2;
 mod cache;
+mod edges;
 mod markdown;
 mod offset;
+mod overlap;
 mod repeat;
 mod report;
 mod stream;
@@ -15,8 +17,16 @@ pub use cache::{
     assess_cache, choose_cache_regions, run_cache_test, CacheAssessment, CachePlan,
     CacheTestResult, CacheTrial, CacheTrialRecord, CacheVerdict,
 };
+pub use edges::{
+    assess_lead_out, assess_pregap, EdgeReadRecord, LeadOutFinding, PregapFinding,
+    EDGE_PROBE_SECTORS, PREGAP_PROBE_LBA,
+};
 pub use markdown::render_markdown;
 pub use offset::{find_offset, OffsetEntry, OffsetFinding, OffsetSnapshot};
+pub use overlap::{
+    choose_overlap_positions, run_overlap_test, OverlapComparison, OverlapPlan, OverlapPosition,
+    OverlapTestResult,
+};
 pub use repeat::{run_repeat_read, RepeatReadResult};
 pub use report::{
     to_json, Findings, NotTested, Report, ReportInput, SystemInfo, ToolInfo, SCHEMA_VERSION,

@@ -55,7 +55,7 @@ fn every_behaviour_test_that_has_not_run_is_listed_with_a_reason() {
         "repeat_read_consistency",
         "boundary_overlap",
         "pregap_htoa",
-        "lead_in_out_overread",
+        "lead_in_overread",
     ] {
         assert!(ids.contains(&expected), "{expected} missing from {ids:?}");
     }
@@ -459,4 +459,112 @@ fn no_not_tested_reason_contains_a_line_break_or_runs_of_spaces() {
         assert!(!n.reason.contains('\n'), "{}: {:?}", n.id, n.reason);
         assert!(!n.reason.contains("  "), "{}: {:?}", n.id, n.reason);
     }
+}
+
+fn overlap_fact(
+    mismatched: u32,
+) -> drive_discovery::Evidenced<Option<drive_characterization::OverlapTestResult>> {
+    use drive_characterization::{OverlapComparison, OverlapTestResult};
+    let comparisons: Vec<OverlapComparison> = (0..9u32)
+        .map(|i| OverlapComparison {
+            kind: ["overlap", "chunk_boundaries", "after_seek"][(i % 3) as usize].into(),
+            position_lba: 1000,
+            first_lba: 1000,
+            sectors: 26,
+            matched: i >= mismatched,
+            first_mismatch_lba: (i < mismatched).then_some(1013),
+            shift_frames: None,
+        })
+        .collect();
+    drive_discovery::Evidenced::new(
+        Some(OverlapTestResult {
+            compared: 9,
+            mismatched,
+            comparisons,
+            repeats: 1,
+            media_label: Some("Synthetic test disc".into()),
+            notes: vec![],
+        }),
+        drive_discovery::Evidence::Confirmed,
+        format!("9 comparisons at 3 positions: {mismatched} disagreed"),
+    )
+}
+
+#[test]
+fn an_overlap_result_is_a_finding_and_feeds_the_accurate_stream_verdict() {
+    let mut input = healthy_input();
+    input.overlap_test = Some(overlap_fact(0));
+    let report = Report::build(input);
+    let json = as_json(&report);
+    assert_eq!(json["findings"]["boundary_overlap"]["value"]["compared"], 9);
+    assert_eq!(
+        json["findings"]["boundary_overlap"]["value"]["mismatched"],
+        0
+    );
+    assert_eq!(json["findings"]["accurate_stream"]["evidence"], "unknown");
+    assert_eq!(json["findings"]["accurate_stream"]["value"]["tested"], true);
+    assert!(!report.not_tested.iter().any(|n| n.id == "boundary_overlap"));
+    assert_eq!(validate_report_json(&json), Ok(()));
+
+    let mut input = healthy_input();
+    input.overlap_test = Some(overlap_fact(2));
+    let json = as_json(&Report::build(input));
+    assert_eq!(json["findings"]["accurate_stream"]["evidence"], "disproven");
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn edge_probes_become_findings_and_leave_the_not_tested_list() {
+    let mut input = healthy_input();
+    input.pregap_probe = Some(cd_extraction::EdgeRead::Delivered {
+        sectors: 24,
+        all_zero: true,
+    });
+    input.lead_out_probe = Some(cd_extraction::EdgeRead::Rejected {
+        key_name: "ILLEGAL REQUEST".into(),
+        asc: 0x21,
+        ascq: 0,
+    });
+    let report = Report::build(input);
+    let json = as_json(&report);
+    assert_eq!(json["findings"]["pregap_htoa"]["evidence"], "confirmed");
+    assert_eq!(
+        json["findings"]["pregap_htoa"]["value"]["read"]["lba"],
+        -150
+    );
+    assert_eq!(
+        json["findings"]["lead_out_overread"]["evidence"],
+        "disproven"
+    );
+    let ids: Vec<&str> = report.not_tested.iter().map(|n| n.id.as_str()).collect();
+    assert!(!ids.contains(&"pregap_htoa"), "{ids:?}");
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn without_edge_probes_the_findings_say_not_tested_and_the_tests_stay_listed() {
+    let report = healthy_report();
+    let json = as_json(&report);
+    assert_eq!(json["findings"]["pregap_htoa"]["evidence"], "not_tested");
+    assert_eq!(
+        json["findings"]["lead_out_overread"]["evidence"],
+        "not_tested"
+    );
+    let ids: Vec<&str> = report.not_tested.iter().map(|n| n.id.as_str()).collect();
+    assert!(ids.contains(&"pregap_htoa") && ids.contains(&"boundary_overlap"));
+}
+
+#[test]
+fn lead_in_overread_is_listed_as_never_attempted_with_the_reason() {
+    let report = healthy_report();
+    let entry = report
+        .not_tested
+        .iter()
+        .find(|n| n.id == "lead_in_overread")
+        .expect("lead_in_overread listed");
+    assert!(entry.reason.contains("not attempted"), "{}", entry.reason);
+    assert!(!report
+        .not_tested
+        .iter()
+        .any(|n| n.id == "lead_in_out_overread"));
 }

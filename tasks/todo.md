@@ -114,7 +114,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test; report inspection.
   - Deps: T5, T11 · Files: `crates/drive-characterization/src/{c2,accurate_stream}.rs`
 
-- [ ] **T16: Boundary/overlap, pregap/HTOA, lead-in/out probes** (M)
+- [x] **T16: Boundary/overlap, pregap/HTOA, lead-in/out probes** (M)
   - Overlapping-read boundary check (Should); HTOA/pregap access (Should); lead-out overread (Could, safe-guarded). Unsupported/failed/skipped listed explicitly.
   - Accept: each probe returns result or explicit `NotTested/Unsupported`; none can crash or hang; lead-out probe skippable via flag.
   - Verify: Test (fake); HW run logged in report.

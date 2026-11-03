@@ -105,6 +105,14 @@ Evidence: unknown (source: an advertisement is not a demonstration; no test of s
 - Conclusion: not demonstrated
 - Reason: The drive's claim is recorded but not tested. Demonstrating an accurate stream needs the overlapping-read test (reads that overlap at command boundaries must agree sample for sample), which has not run.
 
+## Pregap and hidden track one audio
+
+not run (the pregap probe was not run)
+
+## Lead-out overread
+
+not run (the lead-out probe was not run)
+
 ## Audio cache
 
 Evidence: confirmed (source: repeated reads were served faster in 3 of 3 trials (median speed-up 20.0x): the drive caches audio)
@@ -140,7 +148,7 @@ Media: Synthetic test disc
 - `repeat_read_consistency`: not run by this version of the tool
 - `boundary_overlap`: not run by this version of the tool
 - `pregap_htoa`: not run by this version of the tool
-- `lead_in_out_overread`: not run by this version of the tool
+- `lead_in_overread`: lead-in overread is not attempted: audio before the pregap cannot be addressed with READ CD; reads past the lead-out are reported under findings.lead_out_overread
 
 ## Redactions
 

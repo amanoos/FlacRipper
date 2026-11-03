@@ -110,3 +110,23 @@ fn the_c2_probe_completes_and_reports_how_the_drive_answered() {
         "the probe should get a definite answer from the drive: {outcome:?}"
     );
 }
+
+#[test]
+#[ignore = "needs a drive with an audio CD"]
+fn the_edge_probes_get_a_definite_answer_from_the_drive() {
+    use cd_extraction::{probe_edge_read, EdgeRead};
+
+    let t = open();
+    let c = CancelToken::new();
+    let pregap = probe_edge_read(&t, &c, -150, 24);
+    let lead_out = probe_edge_read(&t, &c, 267_415, 24);
+    println!("pregap (LBA -150): {pregap:?}");
+    println!("lead-out (LBA 267415): {lead_out:?}");
+    // Delivering the data or refusing it are both answers; a timeout or odd response is not.
+    for (name, outcome) in [("pregap", &pregap), ("lead-out", &lead_out)] {
+        assert!(
+            !matches!(outcome, EdgeRead::Failed(_)),
+            "{name} probe got no definite answer: {outcome:?}"
+        );
+    }
+}

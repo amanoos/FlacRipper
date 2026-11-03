@@ -200,3 +200,25 @@ fn the_cache_test_needs_between_three_and_twenty_trials() {
         assert_eq!(out.status.code(), Some(2), "--cache-trials {bad}");
     }
 }
+
+#[test]
+fn report_help_documents_the_edge_and_overlap_options() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--skip-edge-probes"), "help was: {text}");
+    assert!(text.contains("--overlap-repeats"), "help was: {text}");
+}
+
+#[test]
+fn the_overlap_test_needs_between_one_and_ten_repeats() {
+    for bad in ["0", "11"] {
+        let out = discovery()
+            .args(["report", "--drive", "G", "--overlap-repeats", bad])
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "--overlap-repeats {bad}");
+    }
+}

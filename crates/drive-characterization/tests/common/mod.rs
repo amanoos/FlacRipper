@@ -106,6 +106,9 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         repeat_read: None,
         cache_test: None,
         c2_probe: None,
+        overlap_test: None,
+        pregap_probe: None,
+        lead_out_probe: None,
         read_offset: Some(find_offset(
             &OffsetSnapshot::bundled(),
             Some(&parse_inquiry(INQUIRY).unwrap()),
@@ -241,4 +244,39 @@ pub fn input_with_cache(
     let mut input = healthy_input();
     input.cache_test = Some(fact);
     input
+}
+
+/// An overlap-test fact with `mismatched` of 9 comparisons disagreeing at LBA 1013.
+pub fn overlap_fact(
+    mismatched: u32,
+) -> drive_discovery::Evidenced<Option<drive_characterization::OverlapTestResult>> {
+    use drive_characterization::{OverlapComparison, OverlapTestResult};
+    let comparisons: Vec<OverlapComparison> = (0..9u32)
+        .map(|i| OverlapComparison {
+            kind: ["overlap", "chunk_boundaries", "after_seek"][(i % 3) as usize].into(),
+            position_lba: 1000,
+            first_lba: 1000,
+            sectors: 26,
+            matched: i >= mismatched,
+            first_mismatch_lba: (i < mismatched).then_some(1013),
+            shift_frames: (i < mismatched).then_some(3),
+        })
+        .collect();
+    let notes = if mismatched > 0 {
+        vec!["overlap comparison at LBA 1000: the second read's audio was shifted by 3 frame(s) relative to the first".to_string()]
+    } else {
+        vec![]
+    };
+    drive_discovery::Evidenced::new(
+        Some(OverlapTestResult {
+            compared: 9,
+            mismatched,
+            comparisons,
+            repeats: 1,
+            media_label: Some("Synthetic test disc".into()),
+            notes,
+        }),
+        drive_discovery::Evidence::Confirmed,
+        format!("9 comparisons at 3 positions: {mismatched} disagreed"),
+    )
 }

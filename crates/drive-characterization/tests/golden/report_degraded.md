@@ -93,6 +93,14 @@ Evidence: unknown (source: an advertisement is not a demonstration; no test of s
 - Conclusion: not demonstrated
 - Reason: The drive's claim is recorded but not tested. Demonstrating an accurate stream needs the overlapping-read test (reads that overlap at command boundaries must agree sample for sample), which has not run.
 
+## Pregap and hidden track one audio
+
+unknown (the table of contents is unknown, so the pregap probe could not be placed)
+
+## Lead-out overread
+
+unknown (the table of contents is unknown, so the lead-out probe could not be placed)
+
 ## Commands
 
 | Command | Result | Time (ms) |
@@ -119,7 +127,7 @@ Evidence: unknown (source: an advertisement is not a demonstration; no test of s
 - `repeat_read_consistency`: not run by this version of the tool
 - `boundary_overlap`: not run by this version of the tool
 - `pregap_htoa`: not run by this version of the tool
-- `lead_in_out_overread`: not run by this version of the tool
+- `lead_in_overread`: lead-in overread is not attempted: audio before the pregap cannot be addressed with READ CD; reads past the lead-out are reported under findings.lead_out_overread
 
 ## Redactions
 

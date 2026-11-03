@@ -5,12 +5,14 @@
 
 mod c2;
 mod checksum;
+mod edge;
 mod offset;
 mod read;
 mod units;
 
 pub use c2::{probe_c2, C2Outcome, C2_BYTES_PER_SECTOR, C2_PROBE_SECTORS};
 pub use checksum::{PcmChecksums, PcmHasher};
+pub use edge::{probe_edge_read, EdgeRead};
 pub use offset::{plan_read, DatabaseConvention, ReadPlan, SampleOffset, Unavailable};
 pub use read::{read_range, ReadError, ReadFailure, ReadOptions, ReadSummary};
 pub use units::{

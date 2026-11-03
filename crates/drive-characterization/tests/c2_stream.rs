@@ -1,5 +1,7 @@
 use cd_extraction::C2Outcome;
-use drive_characterization::{assess_accurate_stream, assess_c2};
+use drive_characterization::{
+    assess_accurate_stream, assess_c2, OverlapComparison, OverlapTestResult,
+};
 use drive_discovery::{probe_capabilities, Capabilities, Evidence};
 use mmc_transport::{CancelToken, FakeTransport, Reply};
 
@@ -195,7 +197,7 @@ fn the_c2_assessment_serializes_with_plain_fields() {
 
 #[test]
 fn accurate_stream_is_advertised_but_not_demonstrated() {
-    let fact = assess_accurate_stream(&healthy());
+    let fact = assess_accurate_stream(&healthy(), None);
     assert_eq!(fact.evidence, Evidence::Unknown);
     let a = fact.value.unwrap();
     assert_eq!(a.advertised, Some(true));
@@ -208,22 +210,83 @@ fn accurate_stream_is_advertised_but_not_demonstrated() {
 fn a_drive_that_does_not_advertise_it_is_recorded_as_such_without_a_verdict() {
     let mut page = PAGE_2A.to_vec();
     page[PAGE_BYTE_5] &= !0x02;
-    let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), Some(page)));
+    let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), Some(page)), None);
     assert_eq!(fact.evidence, Evidence::Unknown);
     assert_eq!(fact.value.unwrap().advertised, Some(false));
 }
 
 #[test]
 fn an_unreadable_mode_page_leaves_the_advertisement_unknown() {
-    let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), None));
+    let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), None), None);
     assert_eq!(fact.value.unwrap().advertised, None);
 }
 
 #[test]
 fn accurate_stream_is_never_confirmed_without_a_test() {
     for page in [Some(PAGE_2A.to_vec()), None] {
-        let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), page));
+        let fact = assess_accurate_stream(&caps_from(Some(CONFIG.to_vec()), page), None);
         assert_ne!(fact.evidence, Evidence::Confirmed);
         assert_eq!(fact.value.unwrap().conclusion, "not demonstrated");
+    }
+}
+
+fn overlap_result(mismatched: u32) -> OverlapTestResult {
+    let comparisons: Vec<OverlapComparison> = (0..9)
+        .map(|i| OverlapComparison {
+            kind: "after_seek".into(),
+            position_lba: 1000 + i,
+            first_lba: 1000 + i,
+            sectors: 26,
+            matched: i >= mismatched,
+            first_mismatch_lba: (i < mismatched).then_some(1000 + i),
+            shift_frames: None,
+        })
+        .collect();
+    OverlapTestResult {
+        compared: comparisons.len() as u32,
+        mismatched,
+        comparisons,
+        repeats: 3,
+        media_label: None,
+        notes: vec![],
+    }
+}
+
+#[test]
+fn agreement_at_every_tested_boundary_is_consistent_with_an_accurate_stream_but_not_proof() {
+    let fact = assess_accurate_stream(&healthy(), Some(&overlap_result(0)));
+    assert_eq!(
+        fact.evidence,
+        Evidence::Unknown,
+        "agreement cannot prove it"
+    );
+    let a = fact.value.unwrap();
+    assert!(a.tested);
+    assert!(a.conclusion.contains("no disagreement"), "{}", a.conclusion);
+    assert!(a.conclusion.contains("9 comparisons"), "{}", a.conclusion);
+    assert!(a.reason.contains("does not prove"), "{}", a.reason);
+}
+
+#[test]
+fn a_single_disagreement_disproves_a_sample_exact_stream() {
+    let fact = assess_accurate_stream(&healthy(), Some(&overlap_result(1)));
+    assert_eq!(fact.evidence, Evidence::Disproven);
+    let a = fact.value.unwrap();
+    assert!(a.tested);
+    assert!(a.conclusion.contains("disproven"), "{}", a.conclusion);
+    assert!(a.conclusion.contains("1 of 9"), "{}", a.conclusion);
+    // The drive still advertises it; that claim is recorded, not hidden.
+    assert_eq!(a.advertised, Some(true));
+}
+
+#[test]
+fn accurate_stream_is_never_confirmed_even_with_a_perfect_overlap_result() {
+    for mismatched in [0, 1, 9] {
+        let fact = assess_accurate_stream(&healthy(), Some(&overlap_result(mismatched)));
+        assert_ne!(
+            fact.evidence,
+            Evidence::Confirmed,
+            "{mismatched} mismatches"
+        );
     }
 }

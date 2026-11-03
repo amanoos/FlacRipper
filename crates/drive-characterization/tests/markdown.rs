@@ -197,3 +197,75 @@ fn the_accurate_stream_section_says_not_demonstrated() {
     assert!(md.contains("Conclusion: not demonstrated"), "{md}");
     assert!(md.contains("overlapping-read"), "{md}");
 }
+
+#[test]
+fn an_overlap_result_has_its_own_section_with_the_counts() {
+    let mut input = healthy_input();
+    input.overlap_test = Some(overlap_fact(0));
+    let md = render_markdown(&Report::build(input));
+    assert!(md.contains("## Boundary and overlap reads"), "{md}");
+    assert!(md.contains("9 comparisons: 0 disagreed"), "{md}");
+    assert!(md.contains("does not prove"), "{md}");
+    assert!(md.contains("Tested: yes"), "{md}");
+}
+
+#[test]
+fn disagreements_are_listed_with_their_kind_location_and_shift() {
+    let mut input = healthy_input();
+    input.overlap_test = Some(overlap_fact(2));
+    let md = render_markdown(&Report::build(input));
+    assert!(md.contains("9 comparisons: 2 disagreed"), "{md}");
+    assert!(
+        md.contains("| overlap | 1000 | 1013 | shifted by 3 frame(s) |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("Conclusion: disproven at the tested positions"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_report_without_an_overlap_test_has_no_such_section() {
+    assert!(!render_markdown(&healthy_report()).contains("## Boundary and overlap reads"));
+}
+
+#[test]
+fn the_edge_sections_say_not_run_when_the_probes_did_not_run() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("## Pregap and hidden track one audio"), "{md}");
+    assert!(md.contains("## Lead-out overread"), "{md}");
+    assert!(
+        md.contains("not run (the pregap probe was not run)"),
+        "{md}"
+    );
+    assert!(
+        md.contains("not run (the lead-out probe was not run)"),
+        "{md}"
+    );
+}
+
+#[test]
+fn edge_probe_results_are_described_with_what_they_mean() {
+    let mut input = healthy_input();
+    input.pregap_probe = Some(cd_extraction::EdgeRead::Delivered {
+        sectors: 24,
+        all_zero: true,
+    });
+    input.lead_out_probe = Some(cd_extraction::EdgeRead::Rejected {
+        key_name: "ILLEGAL REQUEST".into(),
+        asc: 0x21,
+        ascq: 0,
+    });
+    let md = render_markdown(&Report::build(input));
+    assert!(
+        md.contains("- Read at LBA -150: delivered (24 sectors, silence)"),
+        "{md}"
+    );
+    assert!(md.contains("- Hidden track one audio possible: no"), "{md}");
+    assert!(
+        md.contains("- Read at LBA 45000: rejected (ILLEGAL REQUEST, ASC/ASCQ 21/00)"),
+        "{md}"
+    );
+    assert!(md.contains("positive read offset"), "{md}");
+}

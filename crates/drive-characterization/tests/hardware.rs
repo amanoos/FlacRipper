@@ -97,3 +97,35 @@ fn the_cache_test_completes_and_keeps_its_raw_timings() {
         .iter()
         .all(|t| t.cold_ms > 0.0 && t.rewarm_ms > 0.0));
 }
+
+#[test]
+#[ignore = "needs a drive with a clean audio CD (takes about 30 seconds)"]
+fn the_overlap_test_completes_and_reports_every_comparison() {
+    use drive_characterization::{choose_overlap_positions, run_overlap_test, OverlapPlan};
+
+    let t = open();
+    let plan = OverlapPlan {
+        positions: choose_overlap_positions(267_415, 0).expect("positions"),
+        repeats: 3,
+    };
+    let fact = run_overlap_test(
+        &t,
+        &CancelToken::new(),
+        &plan,
+        &ReadOptions::default(),
+        Some("hardware test: clean reference disc"),
+        &mut |_, _| {},
+    );
+    let result = fact
+        .value
+        .unwrap_or_else(|| panic!("overlap test failed: {}", fact.source));
+    println!("{}", fact.source);
+    for c in result.comparisons.iter().filter(|c| !c.matched) {
+        println!(
+            "DISAGREED: {} at LBA {} first differing LBA {:?} shift {:?}",
+            c.kind, c.position_lba, c.first_mismatch_lba, c.shift_frames
+        );
+    }
+    assert_eq!(result.compared, 3 * 3 * 3);
+    // A disagreement is a finding the result records, not a failure of this smoke test.
+}

@@ -1,11 +1,13 @@
-use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidenced};
+use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidence, Evidenced};
 use serde::Serialize;
 
-use cd_extraction::C2Outcome;
+use cd_extraction::{C2Outcome, EdgeRead};
 
 use crate::c2::{assess_c2, C2Assessment};
 use crate::cache::CacheTestResult;
+use crate::edges::{assess_lead_out, assess_pregap, LeadOutFinding, PregapFinding};
 use crate::offset::OffsetFinding;
+use crate::overlap::OverlapTestResult;
 use crate::repeat::RepeatReadResult;
 use crate::stream::{assess_accurate_stream, AccurateStreamAssessment};
 
@@ -55,6 +57,12 @@ pub struct ReportInput {
     pub cache_test: Option<Evidenced<Option<CacheTestResult>>>,
     /// What a probe read asking for C2 error pointers returned, if one was run.
     pub c2_probe: Option<C2Outcome>,
+    /// Result of the overlap test, if it was run.
+    pub overlap_test: Option<Evidenced<Option<OverlapTestResult>>>,
+    /// A read before LBA 0, if the edge probes were run.
+    pub pregap_probe: Option<EdgeRead>,
+    /// A read at the lead-out, if the edge probes were run.
+    pub lead_out_probe: Option<EdgeRead>,
 }
 
 /// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
@@ -69,6 +77,12 @@ pub struct Findings {
     pub c2_reliability: Evidenced<Option<C2Assessment>>,
     /// The drive's Accurate Stream claim and why it is not yet demonstrated.
     pub accurate_stream: Evidenced<Option<AccurateStreamAssessment>>,
+    /// Whether reads that overlap or follow a seek agree sample for sample.
+    pub boundary_overlap: Option<Evidenced<Option<OverlapTestResult>>>,
+    /// Whether the pregap before track 1 can be read, and whether audio may be hidden there.
+    pub pregap_htoa: Evidenced<Option<PregapFinding>>,
+    /// Whether the drive can read past the lead-out.
+    pub lead_out_overread: Evidenced<Option<LeadOutFinding>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,13 +126,30 @@ impl Report {
             .collect();
 
         let c2_reliability = assess_c2(&input.capabilities, input.c2_probe.as_ref());
-        let accurate_stream = assess_accurate_stream(&input.capabilities);
+        let accurate_stream = assess_accurate_stream(
+            &input.capabilities,
+            input.overlap_test.as_ref().and_then(|f| f.value.as_ref()),
+        );
+        let pregap_htoa = match input.disc.toc.value.as_ref() {
+            Some(toc) => assess_pregap(toc, input.pregap_probe.as_ref()),
+            None => toc_unknown::<PregapFinding>("pregap probe"),
+        };
+        let lead_out_overread = match input.disc.toc.value.as_ref() {
+            Some(toc) => assess_lead_out(toc, input.lead_out_probe.as_ref()),
+            None => toc_unknown::<LeadOutFinding>("lead-out probe"),
+        };
         let mut not_tested = default_not_tested();
         if input.repeat_read.is_some() {
             not_tested.retain(|n| n.id != "repeat_read_consistency");
         }
         if input.cache_test.is_some() {
             not_tested.retain(|n| n.id != "audio_cache");
+        }
+        if input.overlap_test.is_some() {
+            not_tested.retain(|n| n.id != "boundary_overlap");
+        }
+        if input.pregap_probe.is_some() {
+            not_tested.retain(|n| n.id != "pregap_htoa");
         }
 
         Self {
@@ -137,11 +168,23 @@ impl Report {
                 audio_cache: input.cache_test,
                 c2_reliability,
                 accurate_stream,
+                boundary_overlap: input.overlap_test,
+                pregap_htoa,
+                lead_out_overread,
             },
             not_tested,
             redactions,
         }
     }
+}
+
+/// A finding that could not be placed because the table of contents is unknown.
+fn toc_unknown<T>(what: &str) -> Evidenced<Option<T>> {
+    Evidenced::new(
+        None,
+        Evidence::Unknown,
+        format!("the table of contents is unknown, so the {what} could not be placed"),
+    )
 }
 
 /// Behaviour tests this version of the tool does not run. Each is removed from here when the
@@ -151,6 +194,9 @@ fn default_not_tested() -> Vec<NotTested> {
     const C2: &str =
         "C2 reliability needs a disc with known read errors; this report only records \
                       what the drive advertises and whether it returns C2 data";
+    const LEAD_IN: &str = "lead-in overread is not attempted: audio before the pregap cannot be \
+                           addressed with READ CD; reads past the lead-out are reported under \
+                           findings.lead_out_overread";
     const STREAM: &str = "stream accuracy needs the overlapping-read test, which has not run";
     const OFFSET: &str = "the offset of this physical drive has not been measured; the offset \
                           lookup only reports the value published for the drive model";
@@ -162,7 +208,7 @@ fn default_not_tested() -> Vec<NotTested> {
         ("repeat_read_consistency", NOT_RUN),
         ("boundary_overlap", NOT_RUN),
         ("pregap_htoa", NOT_RUN),
-        ("lead_in_out_overread", NOT_RUN),
+        ("lead_in_overread", LEAD_IN),
     ]
     .into_iter()
     .map(|(id, reason)| NotTested {

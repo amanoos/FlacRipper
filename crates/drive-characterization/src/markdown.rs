@@ -76,6 +76,9 @@ pub fn render_markdown(report: &Report) -> String {
     read_offset(&mut out, report);
     c2_section(&mut out, report);
     stream_section(&mut out, report);
+    overlap_section(&mut out, report);
+    pregap_section(&mut out, report);
+    lead_out_section(&mut out, report);
     repeat_read(&mut out, report);
     audio_cache(&mut out, report);
     commands(&mut out, report);
@@ -702,6 +705,127 @@ fn stream_section(out: &mut String, r: &Report) {
             ));
         }
         None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+/// `unknown (reason)` for a fact that could not be determined, or `not run (...)` for a test that
+/// did not run.
+fn not_run_or_unknown<T>(fact: &Evidenced<T>) -> String {
+    if fact.evidence == Evidence::NotTested {
+        format!("not run ({})", fact.source)
+    } else {
+        unknown_line(fact)
+    }
+}
+
+fn edge_read_line(read: &crate::edges::EdgeReadRecord) -> String {
+    let detail = match read.outcome.as_str() {
+        "delivered" => format!(
+            "{} sectors, {}",
+            read.sectors,
+            if read.all_zero == Some(true) {
+                "silence"
+            } else {
+                "audio"
+            }
+        ),
+        _ => read.detail.clone().unwrap_or_default(),
+    };
+    format!("- Read at LBA {}: {} ({detail})\n", read.lba, read.outcome)
+}
+
+fn overlap_section(out: &mut String, r: &Report) {
+    let Some(fact) = &r.findings.boundary_overlap else {
+        return;
+    };
+    out.push_str("## Boundary and overlap reads\n\n");
+    match &fact.value {
+        Some(res) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!(
+                "Media: {}\n\n",
+                res.media_label.as_deref().unwrap_or("not labelled")
+            ));
+            out.push_str(&format!(
+                "- Result: {} comparisons: {} disagreed\n",
+                res.compared, res.mismatched
+            ));
+            if res.mismatched > 0 {
+                out.push_str(
+                    "\n| Kind | Position LBA | First differing LBA | Detail |\n|---|---|---|---|\n",
+                );
+                for c in res.comparisons.iter().filter(|c| !c.matched) {
+                    let detail = match c.shift_frames {
+                        Some(k) => format!("shifted by {k} frame(s)"),
+                        None => "audio differed".to_string(),
+                    };
+                    out.push_str(&format!(
+                        "| {} | {} | {} | {detail} |\n",
+                        c.kind,
+                        c.position_lba,
+                        c.first_mismatch_lba.unwrap_or(c.first_lba)
+                    ));
+                }
+                out.push('\n');
+            }
+            for note in &res.notes {
+                out.push_str(&format!("- Note: {note}\n"));
+            }
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+fn pregap_section(out: &mut String, r: &Report) {
+    let fact = &r.findings.pregap_htoa;
+    out.push_str("## Pregap and hidden track one audio\n\n");
+    match &fact.value {
+        Some(f) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            if let Some(read) = &f.read {
+                out.push_str(&edge_read_line(read));
+            }
+            out.push_str(&format!(
+                "- Hidden track one audio possible: {}\n",
+                yes_no(f.htoa_candidate)
+            ));
+            for note in &f.notes {
+                out.push_str(&format!("- Note: {note}\n"));
+            }
+        }
+        None => out.push_str(&format!("{}\n", not_run_or_unknown(fact))),
+    }
+    out.push('\n');
+}
+
+fn lead_out_section(out: &mut String, r: &Report) {
+    let fact = &r.findings.lead_out_overread;
+    out.push_str("## Lead-out overread\n\n");
+    match &fact.value {
+        Some(f) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            if let Some(read) = &f.read {
+                out.push_str(&edge_read_line(read));
+            }
+            for note in &f.notes {
+                out.push_str(&format!("- Note: {note}\n"));
+            }
+        }
+        None => out.push_str(&format!("{}\n", not_run_or_unknown(fact))),
     }
     out.push('\n');
 }
