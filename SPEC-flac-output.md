@@ -90,3 +90,7 @@ pub fn encode_and_verify(pcm: &Path, out: &Path, opts: &EncodeOptions) -> Result
 3. **PCM after success:** keep by default, delete only with `--delete-pcm` (recommended)?
 4. **Level:** default compression level 5 (recommended) or 8?
 5. **Tags:** is the minimal set (TRACKNUMBER, ENCODER, COMMENT) enough for now, with album/artist tags left to the later metadata module?
+
+## Decisions and changes after approval
+- **Decoder fallback (found in F1, 2026-11-03):** claxon cannot decode "unencoded binary" residual partitions, valid FLAC that flac-codec writes for incompressible audio (a full-scale square wave triggered it). Rather than fail such tracks, the check decodes with claxon first and falls back to flac-codec's own decoder only when claxon reports an unsupported feature. The report names the decoder that was used, so the weaker, non-independent check is always visible. Tests cover both paths.
+- **STREAMINFO MD5 not compared:** the spec listed an MD5 comparison; it would need a third direct dependency (`md5`, already pulled in by flac-codec). The SHA-256 and length comparison of the fully decoded audio is the stronger check, so MD5 is skipped and no dependency was added.
