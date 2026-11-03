@@ -77,7 +77,7 @@ The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the fe
 ## Validation rules (`validate_report_json`)
 1. Top level is an object containing every required field (`findings` only from 1.1); `schema_version` is `"1.0"` or `"1.1"`.
 2. Every object with an `evidence` key has a valid state, a string `source`, and a `value` key.
-3. If `evidence` is `"unknown"`, `value` is `null` or has `state == "unknown"`.
+3. If `evidence` is `"unknown"`, `value` is `null` or an object (never a boolean, number or string).
 4. Every `raw` string is even-length hexadecimal.
 
 ## Changing the schema
@@ -87,3 +87,12 @@ Adding fields: bump the minor number. Renaming, removing or changing the meaning
 The published read-offset correction for this drive **model**, looked up by `vendor - product` in a dated list. `evidence` is `"database"` when an entry was found and `"unknown"` when there is no entry or the drive identity could not be read (never zero). `value` (nullable): `correction_samples`, `submissions`, `agreement_percent`, `drive_entry`, `snapshot_date`, `convention`, `validated_for_physical_drive`, `note`.
 
 `validated_for_physical_drive` is always `false` for a database value. The validator rejects a report where it is `true` unless the evidence is `"confirmed"`. The offset of the physical drive itself remains listed under `not_tested` as `read_offset` until it is measured.
+
+## `findings.audio_cache` (added in 1.1)
+Whether the drive answers repeated reads from a buffer. Each trial primes a small target region, re-reads it at once, reads a nearby region to flush the buffer, then re-reads the target. A re-read that is at least 4x **and** 20 ms faster counts as a speed-up; the flush region sits next to the target so head travel is comparable (comparing against a read with a long seek would mistake seek time for a cache).
+
+- `evidence` is `"confirmed"` only when `verdict` is `"cache_detected"` (a speed-up in at least 60% of at least 3 trials). `"no_effect_observed"` and `"inconclusive"` are `"unknown"`: not seeing a speed-up cannot prove there is no cache.
+- `value` (nullable) keeps the raw measurements even when the evidence is `"unknown"`: `target_lba`, `target_sectors`, `flush_lba`, `flush_sectors`, `trials` (`cold_ms` = re-read after the flush, `rewarm_ms` = immediate re-read, `speedup`, `counted_as_cached`, `data_matched`), `verdict`, `cached_trials`, `confidence`, `median_speedup`, `media_label`, `notes`.
+- READ CD has no forced-unit-access bit, so bypassing the cache is not tested (stated in `notes`).
+
+**Validation rule 3 (revised in 1.1):** an `"unknown"` fact has `value` of `null` or an object (such as the raw measurements above). It is never a boolean, number or string.

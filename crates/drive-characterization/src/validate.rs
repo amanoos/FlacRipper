@@ -123,13 +123,11 @@ fn check_fact(
         errors.push(format!("{path}: fact has no value"));
         return;
     };
-    // "Unknown" must stay unknown: no value, or an explicit unknown state, never true/false.
-    if state == "unknown" {
-        let explicit_unknown = value.get("state").and_then(Value::as_str) == Some("unknown");
-        if !value.is_null() && !explicit_unknown {
-            errors.push(format!(
-                "{path}: unknown fact must not carry a value ({value})"
-            ));
-        }
+    // "Unknown" must stay unknown: no value, or an object (an explicit unknown state or the raw
+    // measurements of a test that was inconclusive), never a true/false, number or string.
+    if state == "unknown" && !value.is_null() && !value.is_object() {
+        errors.push(format!(
+            "{path}: unknown fact must not carry a value ({value})"
+        ));
     }
 }

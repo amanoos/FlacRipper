@@ -50,6 +50,9 @@ enum Cmd {
         /// A drive-offset list (JSON) to use instead of the single-entry list built into the tool
         #[arg(long)]
         offsets_file: Option<PathBuf>,
+        /// Also run the audio cache test with this many trials (3 to 20; each takes a few seconds)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(3..=20))]
+        cache_trials: Option<u32>,
     },
     /// Read one audio track to a raw PCM file and print its checksums.
     ReadTest {
@@ -99,6 +102,7 @@ fn main() -> ExitCode {
             repeat_passes,
             repeat_sectors,
             offsets_file,
+            cache_trials,
         } => {
             let offsets = match report_cmd::load_offsets(offsets_file.as_deref()) {
                 Ok(offsets) => offsets,
@@ -112,7 +116,7 @@ fn main() -> ExitCode {
                 passes: repeat_passes,
                 sectors: repeat_sectors,
             });
-            match report_cmd::run(drive, &out, &offsets, media, repeat) {
+            match report_cmd::run(drive, &out, &offsets, media, repeat, cache_trials) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");

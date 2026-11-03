@@ -344,3 +344,51 @@ fn an_unreadable_identity_gives_an_unknown_offset_finding() {
     assert!(json["findings"]["read_offset_lookup"]["value"].is_null());
     assert_eq!(validate_report_json(&json), Ok(()));
 }
+
+#[test]
+fn a_detected_cache_is_a_confirmed_finding_and_leaves_the_not_tested_list() {
+    let report = Report::build(input_with_cache(cache_fact(true)));
+    let json = as_json(&report);
+    let finding = &json["findings"]["audio_cache"];
+    assert_eq!(finding["evidence"], "confirmed");
+    assert_eq!(finding["value"]["verdict"], "cache_detected");
+    assert_eq!(finding["value"]["trials"].as_array().unwrap().len(), 3);
+    assert!(!report.not_tested.iter().any(|n| n.id == "audio_cache"));
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn no_effect_observed_stays_unknown_but_keeps_the_raw_timings() {
+    let report = Report::build(input_with_cache(cache_fact(false)));
+    let json = as_json(&report);
+    let finding = &json["findings"]["audio_cache"];
+    assert_eq!(finding["evidence"], "unknown");
+    assert_eq!(finding["value"]["verdict"], "no_effect_observed");
+    assert!(finding["value"]["trials"][0]["cold_ms"].is_f64());
+    assert_eq!(
+        validate_report_json(&json),
+        Ok(()),
+        "a measurement object may accompany unknown"
+    );
+}
+
+#[test]
+fn an_unknown_fact_may_carry_a_measurement_object_but_never_a_scalar() {
+    for scalar in [json!(false), json!(true), json!(0), json!("none")] {
+        let errs = errors_for(|j| {
+            j["capabilities"]["cd_capabilities"]["evidence"] = json!("unknown");
+            j["capabilities"]["cd_capabilities"]["value"] = scalar.clone();
+        });
+        assert!(
+            errs.iter().any(|e| e.contains("unknown")),
+            "{scalar}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn without_a_cache_test_the_finding_is_null_and_the_test_is_listed_as_not_run() {
+    let report = healthy_report();
+    assert!(as_json(&report)["findings"]["audio_cache"].is_null());
+    assert!(report.not_tested.iter().any(|n| n.id == "audio_cache"));
+}

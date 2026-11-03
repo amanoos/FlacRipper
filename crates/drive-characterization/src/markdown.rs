@@ -75,6 +75,7 @@ pub fn render_markdown(report: &Report) -> String {
     media_and_disc(&mut out, report);
     read_offset(&mut out, report);
     repeat_read(&mut out, report);
+    audio_cache(&mut out, report);
     commands(&mut out, report);
     not_tested(&mut out, report);
     redactions(&mut out, report);
@@ -556,6 +557,74 @@ fn read_offset(out: &mut String, r: &Report) {
                 yes_no(f.validated_for_physical_drive)
             ));
             out.push_str(&format!("- Note: {}\n", f.note));
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+fn cache_verdict_text(r: &crate::cache::CacheTestResult) -> String {
+    use crate::cache::CacheVerdict;
+    match r.verdict {
+        CacheVerdict::CacheDetected => format!(
+            "cache detected (confidence: {}, {} of {} trials, median speed-up {}x)",
+            r.confidence,
+            r.cached_trials,
+            r.trials.len(),
+            r.median_speedup
+                .map_or("unknown".to_string(), |s| format!("{s:.1}"))
+        ),
+        CacheVerdict::NoEffectObserved => format!(
+            "no speed-up observed in {} trials (this does not prove the drive has no cache)",
+            r.trials.len()
+        ),
+        CacheVerdict::Inconclusive => format!(
+            "inconclusive ({} of {} trials showed a speed-up)",
+            r.cached_trials,
+            r.trials.len()
+        ),
+    }
+}
+
+fn audio_cache(out: &mut String, r: &Report) {
+    let Some(fact) = &r.findings.audio_cache else {
+        return;
+    };
+    out.push_str("## Audio cache\n\n");
+    match &fact.value {
+        Some(res) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!(
+                "Media: {}\n\n",
+                res.media_label.as_deref().unwrap_or("not labelled")
+            ));
+            out.push_str(&format!("- Verdict: {}\n", cache_verdict_text(res)));
+            out.push_str(&format!(
+                "- Regions: target LBA {} ({} sectors), flush LBA {} ({} sectors)\n\n",
+                res.target_lba, res.target_sectors, res.flush_lba, res.flush_sectors
+            ));
+            out.push_str(
+                "| Trial | Re-read after flush (ms) | Immediate re-read (ms) | Speed-up | Counted as cached | Same audio |\n\
+                 |---|---|---|---|---|---|\n",
+            );
+            for (i, t) in res.trials.iter().enumerate() {
+                out.push_str(&format!(
+                    "| {} | {:.1} | {:.1} | {:.1}x | {} | {} |\n",
+                    i + 1,
+                    t.cold_ms,
+                    t.rewarm_ms,
+                    t.speedup,
+                    yes_no(t.counted_as_cached),
+                    yes_no(t.data_matched)
+                ));
+            }
+            for note in &res.notes {
+                out.push_str(&format!("\n- Note: {note}\n"));
+            }
         }
         None => out.push_str(&format!("{}\n", unknown_line(fact))),
     }

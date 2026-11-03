@@ -102,7 +102,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (mock HTTP); manual run.
   - Deps: T12 · Files: `crates/drive-characterization/src/offset_online.rs`, `crates/discovery-app/src/main.rs`  ·  *Adds an HTTP dependency — ask first.*
 
-- [ ] **T14: Audio cache test** (M)
+- [x] **T14: Audio cache test** (M)
   - Repeatable procedure (read, flush via distant read, re-read; compare timing/behavior; FUA if supported); `Confirmed/Disproven/Unknown` with confidence and raw timings.
   - Accept: fake caching drive → Confirmed; fake non-caching → not Confirmed; inconclusive → Unknown; never claims "no cache" without evidence.
   - Verify: Test (fake scenarios); HW `cache_test` recorded in report.

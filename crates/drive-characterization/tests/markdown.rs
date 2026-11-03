@@ -147,3 +147,31 @@ fn the_offset_section_states_it_is_a_database_value_for_the_model() {
     assert!(md.contains("Validated for this physical drive: no"), "{md}");
     assert!(md.contains("not been measured"), "{md}");
 }
+
+#[test]
+fn a_detected_cache_matches_its_golden_file_and_lists_every_trial() {
+    let md = render_markdown(&Report::build(input_with_cache(cache_fact(true))));
+    assert!(md.contains("## Audio cache"), "{md}");
+    assert!(
+        md.contains("cache detected (confidence: high, 3 of 3 trials"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| 3 | 120.0 | 6.0 | 20.0x | yes | yes |"),
+        "{md}"
+    );
+    assert_golden("report_with_cache_detected.md", &md);
+}
+
+#[test]
+fn no_effect_is_described_as_not_proving_the_absence_of_a_cache() {
+    let md = render_markdown(&Report::build(input_with_cache(cache_fact(false))));
+    assert!(md.contains("no speed-up observed"), "{md}");
+    assert!(md.contains("does not prove"), "{md}");
+    assert!(md.contains("Evidence: unknown"), "{md}");
+}
+
+#[test]
+fn a_report_without_a_cache_test_has_no_audio_cache_section() {
+    assert!(!render_markdown(&healthy_report()).contains("## Audio cache"));
+}

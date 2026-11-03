@@ -179,3 +179,24 @@ fn an_invalid_offsets_file_is_rejected_before_the_drive_is_touched() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("not valid JSON"), "stderr was: {err}");
 }
+
+#[test]
+fn report_help_documents_the_cache_test_option() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--cache-trials"), "help was: {text}");
+}
+
+#[test]
+fn the_cache_test_needs_between_three_and_twenty_trials() {
+    for bad in ["0", "2", "21"] {
+        let out = discovery()
+            .args(["report", "--drive", "G", "--cache-trials", bad])
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "--cache-trials {bad}");
+    }
+}

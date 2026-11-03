@@ -11,6 +11,11 @@ use crate::transport::{Command, Response, Transport, TransportError, STATUS_CHEC
 #[derive(Debug)]
 pub enum Reply {
     Data(Vec<u8>),
+    /// Like [`Reply::Data`], but the "device" takes `delay` to answer (to simulate a slow read).
+    Slow {
+        delay: std::time::Duration,
+        data: Vec<u8>,
+    },
     CheckCondition(Sense),
     Error(TransportError),
 }
@@ -60,6 +65,16 @@ impl Transport for FakeTransport {
         match state.script.pop_front() {
             Some(Reply::Data(mut data)) => {
                 data.truncate(cmd.alloc_len);
+                Ok(Response {
+                    data,
+                    scsi_status: 0,
+                    sense: None,
+                })
+            }
+            Some(Reply::Slow { delay, mut data }) => {
+                data.truncate(cmd.alloc_len);
+                drop(state);
+                std::thread::sleep(delay);
                 Ok(Response {
                     data,
                     scsi_status: 0,

@@ -51,3 +51,42 @@ fn three_passes_over_the_first_500_sectors_of_a_clean_disc_are_identical() {
         result.mismatch_ranges
     );
 }
+
+#[test]
+#[ignore = "needs a drive with a clean audio CD (takes about 15 seconds)"]
+fn the_cache_test_completes_and_keeps_its_raw_timings() {
+    use drive_characterization::{choose_cache_regions, run_cache_test, CachePlan};
+
+    let t = open();
+    let plan = CachePlan {
+        trials: 3,
+        ..choose_cache_regions(267_415, 200).expect("plan")
+    };
+    let fact = run_cache_test(
+        &t,
+        &CancelToken::new(),
+        &plan,
+        &ReadOptions::default(),
+        Some("hardware test: clean reference disc"),
+        &mut |_, _| {},
+    );
+    let result = fact
+        .value
+        .unwrap_or_else(|| panic!("cache test failed: {}", fact.source));
+    for t in &result.trials {
+        println!(
+            "after flush {:.1} ms, immediate re-read {:.1} ms ({:.1}x)",
+            t.cold_ms, t.rewarm_ms, t.speedup
+        );
+    }
+    println!("verdict: {:?}; {}", result.verdict, fact.source);
+    assert_eq!(result.trials.len(), 3);
+    assert!(
+        result.trials.iter().all(|t| t.data_matched),
+        "the same sectors must read the same"
+    );
+    assert!(result
+        .trials
+        .iter()
+        .all(|t| t.cold_ms > 0.0 && t.rewarm_ms > 0.0));
+}

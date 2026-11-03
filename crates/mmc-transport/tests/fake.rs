@@ -92,3 +92,19 @@ fn executed_cdbs_are_recorded_in_order_with_their_full_bytes() {
         vec![Cdb::inquiry(36), Cdb::read_cd(100, 26, false)]
     );
 }
+
+#[test]
+fn a_slow_reply_takes_at_least_its_delay_and_still_returns_its_data() {
+    use std::time::{Duration, Instant};
+
+    let fake = FakeTransport::new();
+    fake.push(Reply::Slow {
+        delay: Duration::from_millis(40),
+        data: vec![7; 36],
+    });
+    let started = Instant::now();
+    let resp = fake.execute(&inquiry_cmd(), &CancelToken::new()).unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(40));
+    assert_eq!(resp.data, vec![7; 36]);
+    assert!(resp.is_good());
+}

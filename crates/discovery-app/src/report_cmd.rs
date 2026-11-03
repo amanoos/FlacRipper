@@ -5,8 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cd_extraction::ReadOptions;
 use drive_characterization::{
-    compact_utc, find_offset, format_utc, render_markdown, run_repeat_read, to_json,
-    OffsetSnapshot, RepeatReadResult, Report, ReportInput, SystemInfo, ToolInfo,
+    choose_cache_regions, compact_utc, find_offset, format_utc, render_markdown, run_cache_test,
+    run_repeat_read, to_json, CachePlan, CacheTestResult, OffsetSnapshot, RepeatReadResult, Report,
+    ReportInput, SystemInfo, ToolInfo,
 };
 use drive_discovery::{
     probe_capabilities, probe_disc, read_inquiry, DriveInfo, Evidence, Evidenced,
@@ -119,6 +120,55 @@ fn repeat_read_finding(
 }
 
 /// Probe the drive and write `drive-report-<timestamp>.json` and `.md` into `out_dir`.
+/// Where to read for the cache test: near the start of the first audio track, with a flush
+/// region far away on the same disc.
+pub fn cache_plan_for(toc: &drive_discovery::Toc, trials: u32) -> Result<CachePlan, String> {
+    let first_audio = toc
+        .audio_tracks()
+        .next()
+        .ok_or("the disc has no audio track to run the cache test on")?;
+    let leadout = toc
+        .leadout_lba
+        .ok_or("the table of contents has no lead-out, so the disc size is unknown")?;
+    let mut plan = choose_cache_regions(leadout, first_audio.lba_start + 200)?;
+    plan.trials = trials;
+    Ok(plan)
+}
+
+/// Run the cache test. If it cannot be planned the result is `Unknown` with the reason, so the
+/// report is still written.
+fn cache_finding(
+    transport: &SptiTransport,
+    cancel: &CancelToken,
+    disc: &drive_discovery::DiscInfo,
+    trials: u32,
+    media_label: Option<&str>,
+) -> Evidenced<Option<CacheTestResult>> {
+    let unknown = |reason: String| Evidenced::new(None, Evidence::Unknown, reason);
+    let Some(toc) = disc.toc.value.as_ref() else {
+        return unknown(format!(
+            "cache test not run: the table of contents is unknown ({})",
+            disc.toc.source
+        ));
+    };
+    let plan = match cache_plan_for(toc, trials) {
+        Ok(plan) => plan,
+        Err(e) => return unknown(format!("cache test not run: {e}")),
+    };
+    eprintln!(
+        "Cache test: {} trials (each flushes {} sectors, then reads {} sectors twice)...",
+        plan.trials, plan.flush_sectors, plan.target_sectors
+    );
+    run_cache_test(
+        transport,
+        cancel,
+        &plan,
+        &ReadOptions::default(),
+        media_label,
+        &mut |trial, total| eprintln!("  trial {trial} of {total}"),
+    )
+}
+
 /// The offset list to use: the one shipped with the tool, or a file the user supplies.
 pub fn load_offsets(path: Option<&Path>) -> Result<OffsetSnapshot, String> {
     let Some(path) = path else {
@@ -135,6 +185,7 @@ pub fn run(
     offsets: &OffsetSnapshot,
     media_label: Option<String>,
     repeat: Option<RepeatPlan>,
+    cache_trials: Option<u32>,
 ) -> Result<(), String> {
     let windows = windows_device_info(drive).map_err(|e| e.to_string());
     let transport = SptiTransport::open(drive).map_err(|e| e.to_string())?;
@@ -150,6 +201,8 @@ pub fn run(
     let disc = probe_disc(&transport, &cancel);
     let repeat_read = repeat
         .map(|plan| repeat_read_finding(&transport, &cancel, &disc, plan, media_label.as_deref()));
+    let cache_test = cache_trials
+        .map(|trials| cache_finding(&transport, &cancel, &disc, trials, media_label.as_deref()));
 
     let now = unix_now();
     let report = Report::build(ReportInput {
@@ -165,6 +218,7 @@ pub fn run(
         capabilities,
         disc,
         repeat_read,
+        cache_test,
         read_offset,
     });
 
@@ -282,6 +336,7 @@ mod tests {
             capabilities,
             disc,
             repeat_read: None,
+            cache_test: None,
             read_offset: None,
         })
     }
@@ -325,5 +380,37 @@ mod tests {
             "{err}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn toc(bytes: &[u8]) -> drive_discovery::Toc {
+        drive_discovery::parse_toc(bytes).unwrap()
+    }
+
+    const TOC_AUDIO: &[u8] =
+        include_bytes!("../../../tests/fixtures/toc/synthetic_audio_3_tracks.bin");
+
+    #[test]
+    fn the_cache_target_is_near_the_start_of_the_first_audio_track_with_the_flush_beside_it() {
+        let plan = cache_plan_for(&toc(TOC_AUDIO), 5).unwrap();
+        assert_eq!(plan.target_lba, 200);
+        assert_eq!(plan.trials, 5);
+        assert!(plan.flush_lba >= plan.target_lba + plan.target_sectors);
+        assert!(plan.flush_lba + plan.flush_sectors <= 45_000);
+    }
+
+    #[test]
+    fn a_toc_without_a_lead_out_cannot_plan_a_cache_test() {
+        let err = cache_plan_for(&toc(&TOC_AUDIO[..28]), 5).unwrap_err();
+        assert!(err.contains("lead-out"), "{err}");
+    }
+
+    #[test]
+    fn a_disc_without_audio_tracks_cannot_plan_a_cache_test() {
+        let mut data_only = TOC_AUDIO.to_vec();
+        for track in 0..4 {
+            data_only[4 + track * 8 + 1] = 0x14; // ADR 1, control 4 = data
+        }
+        let err = cache_plan_for(&toc(&data_only), 5).unwrap_err();
+        assert!(err.contains("audio track"), "{err}");
     }
 }

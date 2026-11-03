@@ -104,6 +104,7 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         capabilities,
         disc,
         repeat_read: None,
+        cache_test: None,
         read_offset: Some(find_offset(
             &OffsetSnapshot::bundled(),
             Some(&parse_inquiry(INQUIRY).unwrap()),
@@ -183,5 +184,59 @@ pub fn input_with_repeat(
 ) -> ReportInput {
     let mut input = healthy_input();
     input.repeat_read = Some(fact);
+    input
+}
+
+/// A cache-test fact with fixed timings (real ones vary run to run, so goldens need fixed ones).
+pub fn cache_fact(
+    detected: bool,
+) -> drive_discovery::Evidenced<Option<drive_characterization::CacheTestResult>> {
+    use drive_characterization::{CacheTestResult, CacheTrialRecord, CacheVerdict};
+    use drive_discovery::{Evidence, Evidenced};
+
+    let (cold, rewarm) = if detected {
+        (120.0, 6.0)
+    } else {
+        (100.0, 98.0)
+    };
+    let trial = CacheTrialRecord {
+        cold_ms: cold,
+        rewarm_ms: rewarm,
+        speedup: cold / rewarm,
+        counted_as_cached: detected,
+        data_matched: true,
+    };
+    let result = CacheTestResult {
+        target_lba: 200,
+        target_sectors: 52,
+        flush_lba: 452,
+        flush_sectors: 2_500,
+        trials: vec![trial.clone(), trial.clone(), trial],
+        verdict: if detected {
+            CacheVerdict::CacheDetected
+        } else {
+            CacheVerdict::NoEffectObserved
+        },
+        cached_trials: if detected { 3 } else { 0 },
+        confidence: if detected { "high" } else { "low" }.to_string(),
+        median_speedup: Some(cold / rewarm),
+        media_label: Some("Synthetic test disc".into()),
+        notes: vec![
+            "READ CD has no forced-unit-access bit, so bypassing the cache could not be tested."
+                .into(),
+        ],
+    };
+    if detected {
+        Evidenced::new(Some(result), Evidence::Confirmed, "repeated reads were served faster in 3 of 3 trials (median speed-up 20.0x): the drive caches audio")
+    } else {
+        Evidenced::new(Some(result), Evidence::Unknown, "no speed-up was observed in 3 trials; this does not prove the drive has no audio cache")
+    }
+}
+
+pub fn input_with_cache(
+    fact: drive_discovery::Evidenced<Option<drive_characterization::CacheTestResult>>,
+) -> ReportInput {
+    let mut input = healthy_input();
+    input.cache_test = Some(fact);
     input
 }

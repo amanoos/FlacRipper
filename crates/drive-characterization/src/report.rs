@@ -1,6 +1,7 @@
 use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidenced};
 use serde::Serialize;
 
+use crate::cache::CacheTestResult;
 use crate::offset::OffsetFinding;
 use crate::repeat::RepeatReadResult;
 
@@ -46,6 +47,8 @@ pub struct ReportInput {
     pub repeat_read: Option<Evidenced<Option<RepeatReadResult>>>,
     /// Result of the offset lookup, if it was attempted.
     pub read_offset: Option<Evidenced<Option<OffsetFinding>>>,
+    /// Result of the audio cache test, if it was run.
+    pub cache_test: Option<Evidenced<Option<CacheTestResult>>>,
 }
 
 /// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
@@ -54,6 +57,8 @@ pub struct Findings {
     pub repeat_read_consistency: Option<Evidenced<Option<RepeatReadResult>>>,
     /// The published offset for this drive model. Not a measurement of this physical drive.
     pub read_offset_lookup: Option<Evidenced<Option<OffsetFinding>>>,
+    /// Whether the drive serves repeated reads from a cache, as measured by timing.
+    pub audio_cache: Option<Evidenced<Option<CacheTestResult>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +105,9 @@ impl Report {
         if input.repeat_read.is_some() {
             not_tested.retain(|n| n.id != "repeat_read_consistency");
         }
+        if input.cache_test.is_some() {
+            not_tested.retain(|n| n.id != "audio_cache");
+        }
 
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
@@ -114,6 +122,7 @@ impl Report {
             findings: Findings {
                 repeat_read_consistency: input.repeat_read,
                 read_offset_lookup: input.read_offset,
+                audio_cache: input.cache_test,
             },
             not_tested,
             redactions,
