@@ -5,7 +5,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 ---
 ## Phase 0 — Foundation (Milestone 0)
 
-- [ ] **T1: Workspace scaffold** (S)
+- [x] **T1: Workspace scaffold** (S)
   - Cargo workspace with 5 empty crates (`mmc-transport`, `drive-discovery`, `cd-extraction`, `drive-characterization`, `discovery-app`), `rust-toolchain.toml` (stable), `.gitignore` (target, reports/), `tests/fixtures/`, `docs/`.
   - Accept: `discovery --help` runs; Test + Lint pass; `hardware` feature defined.
   - Verify: `cargo build --workspace && cargo run -p discovery-app -- --help`

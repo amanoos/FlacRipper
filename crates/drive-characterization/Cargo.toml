@@ -1,0 +1,12 @@
+[package]
+name = "drive-characterization"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[features]
+# Enables tests that need a real optical drive and disc (run with -- --ignored).
+hardware = []
