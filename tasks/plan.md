@@ -64,6 +64,7 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 - The first version of the cache test reported "cache detected, 5 of 5" on the DUD1N. That was a false positive: it compared a re-read against a read that included a full-stroke seek, and the re-reads still took 110-230 ms (disc speed, not buffer speed). T14 changed the method (flush region beside the target, speed-up must be at least 4x and 20 ms). Corrected result: immediate re-read about 110 ms vs about 140 ms after a flush, i.e. no speed-up observed; evidence stays Unknown.
 - READ TOC format 5 (CD-Text) takes about 6.4 s on the DUD1N even on a disc without CD-Text; every other command takes milliseconds. `read-test` therefore uses a TOC-only probe (T9). Report the timing in T10.
 - Intermittent CD-Text failure: in one of three full report runs READ TOC format 5 failed after about 8 s with an I/O device error (0x8007045D); the other two returned in about 6.4 s. The report recorded the failure and exited 1.
+- Re-read mismatch investigation (2026-11-03): 16 full-track passes (tracks 2 and 4, 8 passes each, about 440 000 sectors compared) and 100 more cache-test trials (5 runs of 20) were all identical. The earlier mismatch (about 1 in 140 short-read trials) did not reproduce, so it is neither explained nor ruled out; 100 trials at that rate would only expect about 0.7 events. Deliverable B treats any disagreement as real (see SPEC-secure-rip.md).
 - Real Ctrl-C verified end to end (exit code 130, process ends 0.14 s later, partial file checksummed).
 
 ## Open questions
@@ -75,3 +76,6 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 
 ## Review gates
 Checkpoints after T3, T6, T9, T16, T18 (see `tasks/todo.md`); human review at each before continuing.
+
+## Deliverable B
+- Scope (user, 2026-11-03): secure-read engine only, spec in `SPEC-secure-rip.md` (awaiting approval and four open questions). HTTP dependency approved for T13 (online offset refresh), still to be scheduled. Offset validation stays "pending media". FLAC library decided when the encoding module comes up.
