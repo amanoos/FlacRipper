@@ -26,6 +26,12 @@ pub struct OffsetSnapshot {
     pub source: String,
     pub snapshot_date: String,
     pub entries: Vec<OffsetEntry>,
+    /// Drives the list marks `[Purged]`: they were found not to have a constant offset.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purged: Vec<String>,
+    /// Drives the list gives conflicting offsets for. No offset is used for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous: Vec<String>,
 }
 
 fn normalize(s: &str) -> String {
@@ -70,6 +76,18 @@ impl OffsetSnapshot {
                 return Err(format!("duplicate entry for {:?}", entry.drive));
             }
         }
+        for (name, list) in [
+            ("purged", &snapshot.purged),
+            ("ambiguous", &snapshot.ambiguous),
+        ] {
+            for drive in list {
+                if seen.contains(&normalize(drive)) {
+                    return Err(format!(
+                        "{drive:?} is in the {name} list and also has an entry"
+                    ));
+                }
+            }
+        }
         Ok(snapshot)
     }
 
@@ -77,6 +95,11 @@ impl OffsetSnapshot {
     pub fn lookup(&self, vendor: &str, product: &str) -> Option<&OffsetEntry> {
         let wanted = normalize(&format!("{vendor} - {product}"));
         self.entries.iter().find(|e| normalize(&e.drive) == wanted)
+    }
+
+    fn listed_in(list: &[String], vendor: &str, product: &str) -> bool {
+        let wanted = normalize(&format!("{vendor} - {product}"));
+        list.iter().any(|d| normalize(d) == wanted)
     }
 }
 
@@ -132,6 +155,26 @@ pub fn find_offset(
             Evidence::Database,
             format!("{}; snapshot {}", snapshot.source, snapshot.snapshot_date),
         ),
+        None if OffsetSnapshot::listed_in(&snapshot.purged, &inquiry.vendor, &inquiry.product) => {
+            Evidenced::new(
+                None,
+                Evidence::Unknown,
+                format!(
+                    "\"{} - {}\" is marked [Purged] in the offset list (snapshot {}): it was                      found to have no constant offset, so none can be used until it is measured",
+                    inquiry.vendor, inquiry.product, snapshot.snapshot_date
+                ),
+            )
+        }
+        None if OffsetSnapshot::listed_in(&snapshot.ambiguous, &inquiry.vendor, &inquiry.product) => {
+            Evidenced::new(
+                None,
+                Evidence::Unknown,
+                format!(
+                    "the offset list (snapshot {}) has conflicting offsets for \"{} - {}\", so                      none is used until the offset is measured",
+                    snapshot.snapshot_date, inquiry.vendor, inquiry.product
+                ),
+            )
+        }
         None => Evidenced::new(
             None,
             Evidence::Unknown,

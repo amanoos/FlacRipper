@@ -163,3 +163,72 @@ fn the_finding_serializes_with_the_fields_the_schema_documents() {
     assert!(json["snapshot_date"].is_string());
     assert!(json["convention"].as_str().unwrap().contains("correction"));
 }
+
+const WITH_UNUSABLE_ROWS: &str = r#"{
+  "format": 1,
+  "source": "test list",
+  "snapshot_date": "2026-11-03",
+  "entries": [
+    { "drive": "ACME - CD 9000", "correction_samples": 6, "submissions": 31, "agreement_percent": 97 }
+  ],
+  "purged": ["ACME - CD 1234"],
+  "ambiguous": ["ACME - CD 5678"]
+}"#;
+
+fn acme(product: &str) -> Inquiry {
+    let mut data = INQUIRY.to_vec();
+    data[8..16].copy_from_slice(b"ACME    ");
+    let mut field = [b' '; 16];
+    field[..product.len()].copy_from_slice(product.as_bytes());
+    data[16..32].copy_from_slice(&field);
+    parse_inquiry(&data).unwrap()
+}
+
+#[test]
+fn a_drive_listed_as_purged_has_no_offset_and_the_reason_is_given() {
+    let snapshot = OffsetSnapshot::from_json(WITH_UNUSABLE_ROWS).unwrap();
+    let fact = find_offset(&snapshot, Some(&acme("CD 1234")));
+    assert_eq!(fact.value, None);
+    assert_eq!(fact.evidence, Evidence::Unknown);
+    assert!(fact.source.contains("Purged"), "{}", fact.source);
+    assert!(
+        fact.source.contains("no constant offset"),
+        "{}",
+        fact.source
+    );
+}
+
+#[test]
+fn a_drive_with_conflicting_rows_has_no_offset_and_the_reason_is_given() {
+    let snapshot = OffsetSnapshot::from_json(WITH_UNUSABLE_ROWS).unwrap();
+    let fact = find_offset(&snapshot, Some(&acme("CD 5678")));
+    assert_eq!(fact.value, None);
+    assert_eq!(fact.evidence, Evidence::Unknown);
+    assert!(fact.source.contains("conflicting"), "{}", fact.source);
+}
+
+#[test]
+fn a_listed_drive_still_resolves_beside_purged_and_ambiguous_ones() {
+    let snapshot = OffsetSnapshot::from_json(WITH_UNUSABLE_ROWS).unwrap();
+    let fact = find_offset(&snapshot, Some(&acme("CD 9000")));
+    assert_eq!(fact.value.unwrap().correction_samples, 6);
+}
+
+#[test]
+fn lists_without_the_purged_keys_still_load() {
+    let snapshot = OffsetSnapshot::from_json(CUSTOM).unwrap();
+    assert!(snapshot.purged.is_empty() && snapshot.ambiguous.is_empty());
+}
+
+#[test]
+fn a_drive_cannot_be_both_listed_and_purged_or_ambiguous() {
+    for key in ["purged", "ambiguous"] {
+        let json = format!(
+            r#"{{"format": 1, "source": "x", "snapshot_date": "d",
+                "entries": [{{"drive": "A - B", "correction_samples": 1, "submissions": 1, "agreement_percent": 100}}],
+                "{key}": ["a  -  b"]}}"#
+        );
+        let err = OffsetSnapshot::from_json(&json).unwrap_err();
+        assert!(err.contains(key) && err.contains("also"), "{err}");
+    }
+}
