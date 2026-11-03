@@ -396,3 +396,60 @@ fn the_flac_level_is_between_zero_and_eight() {
         .expect("run discovery");
     assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
 }
+
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("flacripper-cli-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn encode_makes_a_checked_flac_from_a_pcm_file_without_a_drive() {
+    let dir = scratch_dir("encode-ok");
+    let pcm: Vec<u8> = (0..2352 * 3).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(dir.join("t.pcm"), &pcm).unwrap();
+    let out = discovery()
+        .args(["encode", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+    assert!(dir.join("t.flac").exists());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("identical to the PCM"), "{text}");
+    assert!(text.contains("does not show"), "{text}");
+
+    // A second run refuses to replace the file, with the usage exit code.
+    let again = discovery()
+        .args(["encode", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(again.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encode_rejects_a_bad_level_a_missing_file_and_an_odd_length() {
+    let dir = scratch_dir("encode-bad");
+    std::fs::write(dir.join("odd.pcm"), [0u8; 5]).unwrap();
+    for args in [vec!["encode", "--pcm", "no-such-file.pcm"], vec!["encode"]] {
+        let out = discovery().args(&args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    let out = discovery()
+        .args(["encode", "--flac-level", "9", "--pcm"])
+        .arg(dir.join("odd.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let out = discovery()
+        .args(["encode", "--pcm"])
+        .arg(dir.join("odd.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!dir.join("odd.flac").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

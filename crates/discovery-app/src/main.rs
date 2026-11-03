@@ -1,3 +1,4 @@
+mod encode_cmd;
 mod probe;
 mod read_test;
 mod report_cmd;
@@ -91,6 +92,22 @@ enum Cmd {
         /// Free-text description of the disc, recorded with a repeat-read result
         #[arg(long)]
         media: Option<String>,
+    },
+    /// Make a FLAC file from a raw PCM file (16-bit stereo, 44.1 kHz, as `rip` writes) and check
+    /// it by decoding it again. Needs no drive.
+    Encode {
+        /// The PCM file to encode
+        #[arg(long)]
+        pcm: PathBuf,
+        /// The FLAC file to write (default: the PCM file's name with .flac)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Compression level, 0 (fastest) to 8 (smallest)
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u8).range(0..=8))]
+        flac_level: u8,
+        /// Replace an existing FLAC file instead of refusing
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Read one audio track securely (every sector read at least twice, cache flushed between
     /// the reads) and write raw PCM plus a rip log.
@@ -232,6 +249,26 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::Encode {
+            pcm,
+            out,
+            flac_level,
+            overwrite,
+        } => {
+            let args = encode_cmd::EncodeArgs {
+                pcm,
+                out,
+                level: flac_level,
+                overwrite,
+            };
+            match encode_cmd::run(&args) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::Rip {
             drive,
             track,
