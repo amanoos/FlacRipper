@@ -96,7 +96,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T4, T10 · Files: `crates/drive-characterization/src/offset.rs`, `crates/drive-characterization/data/offsets-<date>.json`
   - ⚠ If source/license unusable → stop and ask.
 
-- [ ] **T13: Optional online offset refresh (`--online-lookups`)** (S)
+- [x] **T13: Optional online offset refresh (`--online-lookups`)** (S)
   - Off by default; fetch/parse updated list; failures don't affect offline path.
   - Accept: default run makes zero network calls (test); refresh failure degrades to bundled snapshot with note.
   - Verify: Test (mock HTTP); manual run.
@@ -159,7 +159,7 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
   - Files: `crates/discovery-app/src/{main,rip_cmd}.rs`
 - [x] **R5: Hardware run and sign-off** (S) — rip tracks 2 and 4 twice on the DUD1N; SHA-256 identical across runs and equal to read-test hashes; status `secure`; sample log in `docs/samples/`; acceptance sheet against the spec's 7 criteria.
   - Files: `docs/acceptance-secure-rip.md`, `docs/samples/*`
-- [ ] **T13: Online offset refresh** (S, approved to add an HTTP dependency; schedule after R5 unless told otherwise) — `--online-lookups`; needs the AccurateRip terms checked first.
+- [x] **T13: Online offset refresh** — done 2026-11-03: `report --online-lookups` (new crate `offset-fetch`, `ureq` 3.5.1), fetch on demand only, the fetched list is never shipped (the page is copyrighted).
 
 ### Checkpoint 5 — secure-rip complete (gate)
 - [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [ ] Human reviews a real rip log · [ ] Human decides next module (flac-output, verification)

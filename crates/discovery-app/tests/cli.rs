@@ -281,3 +281,34 @@ fn rip_accepts_a_negative_offset_as_an_argument() {
         .expect("run discovery");
     assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
 }
+
+#[test]
+fn report_help_documents_online_lookups_and_that_nothing_is_fetched_without_it() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--online-lookups"), "help was: {text}");
+    assert!(text.contains("no network request"), "help was: {text}");
+    assert!(text.contains("copyrighted"), "help was: {text}");
+}
+
+#[test]
+fn online_lookups_cannot_be_combined_with_an_offsets_file() {
+    let out = discovery()
+        .args([
+            "report",
+            "--drive",
+            "G:",
+            "--online-lookups",
+            "--offsets-file",
+            "list.json",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot be used with"), "stderr was: {err}");
+}

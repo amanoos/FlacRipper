@@ -51,6 +51,12 @@ enum Cmd {
         /// A drive-offset list (JSON) to use instead of the single-entry list built into the tool
         #[arg(long)]
         offsets_file: Option<PathBuf>,
+        /// Fetch the published AccurateRip drive-offset list now (one HTTPS request to
+        /// accuraterip.com) and use it instead of the built-in single-entry list. The page is
+        /// copyrighted and states no licence, so the fetched list is only saved next to the
+        /// reports for your own use. Without this flag the tool makes no network request
+        #[arg(long, conflicts_with = "offsets_file")]
+        online_lookups: bool,
         /// Also run the audio cache test with this many trials (3 to 20; each takes a few seconds)
         #[arg(long, value_parser = clap::value_parser!(u32).range(3..=20))]
         cache_trials: Option<u32>,
@@ -135,15 +141,39 @@ fn main() -> ExitCode {
             repeat_passes,
             repeat_sectors,
             offsets_file,
+            online_lookups,
             cache_trials,
             overlap_repeats,
             skip_edge_probes,
         } => {
-            let offsets = match report_cmd::load_offsets(offsets_file.as_deref()) {
-                Ok(offsets) => offsets,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::from(EXIT_USAGE);
+            let offsets = if online_lookups {
+                eprintln!("Fetching the drive-offset list from accuraterip.com (one request)...");
+                match report_cmd::online_offsets(&out) {
+                    Ok((snapshot, saved)) => {
+                        eprintln!(
+                            "Fetched {} drives ({} purged, {} with conflicting rows); copy saved to {}",
+                            snapshot.entries.len(),
+                            snapshot.purged.len(),
+                            snapshot.ambiguous.len(),
+                            saved.display()
+                        );
+                        snapshot
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "warning: online offset lookup failed: {e}\nUsing the built-in \
+                             single-entry list instead."
+                        );
+                        drive_characterization::OffsetSnapshot::bundled()
+                    }
+                }
+            } else {
+                match report_cmd::load_offsets(offsets_file.as_deref()) {
+                    Ok(offsets) => offsets,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::from(EXIT_USAGE);
+                    }
                 }
             };
             let repeat = repeat_track.map(|track| report_cmd::RepeatPlan {

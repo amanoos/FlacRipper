@@ -68,11 +68,11 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 - Real Ctrl-C verified end to end (exit code 130, process ends 0.14 s later, partial file checksummed).
 
 ## Open questions
-- AccurateRip drive-offset list: the page states no license or terms and offers no download/API. T12 ships only the reference drive's single entry and supports a user-supplied list (`--offsets-file`). Decision needed from the owner before T13 (online refresh, which also adds an HTTP client dependency) and before bundling the full list.
+- AccurateRip drive-offset list: the page states no licence or terms (its footer is a copyright notice, "All Rights Reserved") and offers no download/API. T12 ships only the reference drive's single entry and supports a user-supplied list (`--offsets-file`). Decision needed from the owner before T13 (online refresh, which also adds an HTTP client dependency) and before bundling the full list.
 - Drive serial number (feature 0x0108) arrives inside GET CONFIGURATION raw bytes on the DUD1N. Decided in T10: reports always redact it (zeroed in the feature data and raw bytes, listed under `redactions`), with no option to include it. Do not commit raw dumps made outside the report writer.
 - Offset snapshot source and licensing (T12 resolves; may need your decision).
 - Whether the DUD1N exposes enough via SPTI to run the cache test meaningfully (T14 resolves empirically).
-- T13 adds an HTTP client dependency — needs your OK when reached.
+- T13 (HTTP client dependency): approved by the user 2026-11-03; done as fetch-on-demand, see `docs/offset-convention.md`.
 
 ## Review gates
 Checkpoints after T3, T6, T9, T16, T18 (see `tasks/todo.md`); human review at each before continuing.
@@ -80,3 +80,4 @@ Checkpoints after T3, T6, T9, T16, T18 (see `tasks/todo.md`); human review at ea
 ## Deliverable B
 - Scope (user, 2026-11-03): secure-read engine only, spec in `SPEC-secure-rip.md` (awaiting approval and four open questions). HTTP dependency approved for T13 (online offset refresh), still to be scheduled. Offset validation stays "pending media". FLAC library decided when the encoding module comes up.
 - secure-rip built and signed off 2026-11-03 (R1-R5, `docs/acceptance-secure-rip.md`): tracks 2 and 4 ripped twice on the DUD1N, status secure, SHA-256 identical across runs and equal to the read-test hashes. Real Ctrl-C for `rip` not re-run on hardware. Pending media: scratched disc, second drive, offset validation.
+- T13 done 2026-11-03: `report --online-lookups`; first real fetch parsed 4 692 drives, 7 purged, 9 with conflicting rows; DUD1N still +6 (6 submissions, 100%). The real page leaves some rows unclosed, which the synthetic test fixture now reproduces.

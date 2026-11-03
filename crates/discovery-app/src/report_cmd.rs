@@ -237,6 +237,44 @@ pub fn load_offsets(path: Option<&Path>) -> Result<OffsetSnapshot, String> {
     OffsetSnapshot::from_json(&text).map_err(|e| format!("offsets file {}: {e}", path.display()))
 }
 
+/// Fetch the published offset list and keep a copy in `out_dir`, for that person's own reuse
+/// with `--offsets-file`. Called only when the person passed `--online-lookups`.
+pub fn online_offsets_from(
+    url: &str,
+    limits: &offset_fetch::FetchLimits,
+    min_rows: usize,
+    out_dir: &Path,
+    unix_secs: u64,
+) -> Result<(OffsetSnapshot, PathBuf), String> {
+    let date = format_utc(unix_secs)[..10].to_string();
+    let snapshot = offset_fetch::fetch_snapshot(url, limits, &date, min_rows)?;
+    fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+    let path = out_dir.join(format!(
+        "accuraterip-offsets-{}.json",
+        compact_utc(unix_secs)
+    ));
+    let mut json = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
+    json.push('\n');
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut f| f.write_all(json.as_bytes()))
+        .map_err(|e| format!("cannot save the fetched list to {}: {e}", path.display()))?;
+    Ok((snapshot, path))
+}
+
+/// [`online_offsets_from`] for the real page.
+pub fn online_offsets(out_dir: &Path) -> Result<(OffsetSnapshot, PathBuf), String> {
+    online_offsets_from(
+        offset_fetch::SOURCE_URL,
+        &offset_fetch::FetchLimits::default(),
+        offset_fetch::MIN_REAL_ROWS,
+        out_dir,
+        unix_now(),
+    )
+}
+
 /// The optional tests a report can include besides the always-run identity, feature and C2 probes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExtraTests {
@@ -817,5 +855,99 @@ mod tests {
             .source
             .contains("setupapi failed"));
         assert!(report.drive.identity.value.is_some());
+    }
+
+    // ---- online offset list: fetched only on request, against a local server here ----
+
+    fn serve_once(response: Vec<u8>) -> String {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/driveoffsets.htm", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 512];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = stream.write_all(&response);
+        });
+        url
+    }
+
+    fn page_response() -> Vec<u8> {
+        let body = include_bytes!("../../offset-fetch/tests/fixtures/offsets_page_sample.htm");
+        let mut r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    #[test]
+    fn the_online_list_is_fetched_saved_for_reuse_and_loadable_with_offsets_file() {
+        let dir = scratch_dir();
+        let url = serve_once(page_response());
+        let (snapshot, path) = online_offsets_from(
+            &url,
+            &offset_fetch::FetchLimits::default(),
+            12,
+            &dir,
+            1_793_697_600, // 2026-11-03 09:20:00 UTC
+        )
+        .unwrap();
+
+        assert_eq!(snapshot.snapshot_date, "2026-11-03");
+        assert!(snapshot.lookup("hp HLDS", "DVDROM DUD1N").is_some());
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("accuraterip-offsets-20261103T"));
+        // The saved copy is a valid list for `--offsets-file`, and says where it came from.
+        let reloaded = load_offsets(Some(&path)).unwrap();
+        assert_eq!(reloaded, snapshot);
+        assert!(reloaded.source.contains("fetched online"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_fetch_saves_nothing_and_says_why() {
+        let dir = scratch_dir();
+        let url = serve_once(
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_vec(),
+        );
+        let err = online_offsets_from(&url, &offset_fetch::FetchLimits::default(), 12, &dir, 0)
+            .unwrap_err();
+        assert!(err.contains("503"), "{err}");
+        assert!(!dir.exists(), "no file or folder is created on failure");
+    }
+
+    #[test]
+    fn a_page_that_is_too_short_is_not_saved_or_used() {
+        let dir = scratch_dir();
+        let url = serve_once(page_response());
+        let err = online_offsets_from(&url, &offset_fetch::FetchLimits::default(), 5000, &dir, 0)
+            .unwrap_err();
+        assert!(err.contains("only 12 rows"), "{err}");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_saved_list_is_never_overwritten() {
+        let dir = scratch_dir();
+        let limits = offset_fetch::FetchLimits::default();
+        let at = 1_793_697_600;
+        online_offsets_from(&serve_once(page_response()), &limits, 12, &dir, at).unwrap();
+        let err =
+            online_offsets_from(&serve_once(page_response()), &limits, 12, &dir, at).unwrap_err();
+        assert!(err.contains("cannot save"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
