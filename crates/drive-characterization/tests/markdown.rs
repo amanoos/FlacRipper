@@ -285,3 +285,19 @@ fn a_cancelled_run_is_labelled_partial_in_the_header() {
 fn a_completed_run_says_completed() {
     assert!(render_markdown(&healthy_report()).contains("- **Run:** completed"));
 }
+
+#[test]
+fn the_assessment_names_the_behaviour_tests_that_were_attempted() {
+    let mut input = healthy_input();
+    input.repeat_read = Some(repeat_fact(None));
+    input.overlap_test = Some(overlap_fact(0));
+    let text = render_markdown(&Report::build(input));
+    assert!(!text.contains("no behaviour test has run"), "{text}");
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("- Assessment:"))
+        .expect("assessment line");
+    assert!(line.contains("repeat-read consistency"), "{line}");
+    assert!(line.contains("boundary overlap"), "{line}");
+    assert!(!line.contains("audio cache"), "{line}");
+}

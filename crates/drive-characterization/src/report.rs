@@ -152,6 +152,14 @@ impl Report {
         if input.overlap_test.is_some() {
             not_tested.retain(|n| n.id != "boundary_overlap");
         }
+        // The stream verdict is reported under findings once the overlap test produced a result.
+        if input
+            .overlap_test
+            .as_ref()
+            .is_some_and(|f| f.value.is_some())
+        {
+            not_tested.retain(|n| n.id != "accurate_stream");
+        }
         if input.pregap_probe.is_some() {
             not_tested.retain(|n| n.id != "pregap_htoa");
         }

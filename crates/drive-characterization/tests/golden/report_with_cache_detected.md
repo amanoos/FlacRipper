@@ -15,7 +15,7 @@
 - Disc: 3 audio track(s).
 - Commands: 6 sent, 0 failed.
 - Read from the drive or Windows: drive identity, Windows driver, advertised features, CD capabilities, media state, table of contents.
-- Assessment: no behaviour test has run, so every capability below is as advertised, not measured.
+- Assessment: behaviour tests attempted: audio cache. Everything else below is as advertised or from a database, not measured on this drive.
 
 ## Drive identity
 

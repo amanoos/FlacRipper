@@ -595,3 +595,27 @@ fn version_1_1_reports_without_run_status_still_validate() {
     json.as_object_mut().unwrap().remove("run_status");
     assert_eq!(validate_report_json(&json), Ok(()));
 }
+
+#[test]
+fn a_completed_overlap_test_removes_accurate_stream_from_the_not_tested_list() {
+    let mut input = healthy_input();
+    input.overlap_test = Some(overlap_fact(0));
+    let report = Report::build(input);
+    assert!(
+        !report.not_tested.iter().any(|n| n.id == "accurate_stream"),
+        "{:?}",
+        report.not_tested
+    );
+}
+
+#[test]
+fn an_overlap_test_that_gave_no_result_leaves_accurate_stream_not_tested() {
+    let mut input = healthy_input();
+    input.overlap_test = Some(drive_discovery::Evidenced::new(
+        None,
+        drive_discovery::Evidence::Unknown,
+        "overlap test not run: example",
+    ));
+    let report = Report::build(input);
+    assert!(report.not_tested.iter().any(|n| n.id == "accurate_stream"));
+}

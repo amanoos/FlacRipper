@@ -203,15 +203,33 @@ fn summary(out: &mut String, r: &Report) {
     if !unread.is_empty() {
         out.push_str(&format!("- Could not be read: {}.\n", unread.join(", ")));
     }
+    let f = &r.findings;
+    let attempted: Vec<&str> = [
+        (
+            "repeat-read consistency",
+            f.repeat_read_consistency.is_some(),
+        ),
+        ("audio cache", f.audio_cache.is_some()),
+        ("boundary overlap", f.boundary_overlap.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, ran)| ran.then_some(name))
+    .collect();
     if r.not_tested.is_empty() {
         out.push_str(
             "- Assessment: every planned behaviour test ran; see the evidence column.\n\n",
         );
+    } else if attempted.is_empty() {
+        out.push_str(concat!(
+            "- Assessment: no behaviour test has run, so every capability below is as advertised, ",
+            "not measured.\n\n"
+        ));
     } else {
-        out.push_str(
-            "- Assessment: no behaviour test has run, so every capability below is as advertised, \
-             not measured.\n\n",
-        );
+        out.push_str(&format!(
+            "- Assessment: behaviour tests attempted: {}. Everything else below is as advertised or \
+             from a database, not measured on this drive.\n\n",
+            attempted.join(", ")
+        ));
     }
 }
 
