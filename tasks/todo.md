@@ -17,7 +17,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (unit); `rg "unsafe" crates` shows none yet.
   - Deps: T1 · Files: `crates/mmc-transport/src/{lib,cdb,sense,allowlist,fake}.rs`, `tests/fixtures/sense/*`
 
-- [ ] **T3: SPTI backend + INQUIRY on real drive** (M) — *Milestone 0 exit gate*
+- [x] **T3: SPTI backend + INQUIRY on real drive** (M) — *Milestone 0 exit gate*
   - `SptiTransport::open` (`IOCTL_SCSI_PASS_THROUGH_DIRECT`), timeouts, cancel; tiny `discovery probe` prints raw INQUIRY vendor/product/revision.
   - Accept: INQUIRY returns on DUD1N as normal user (or finding documented in `docs/spti-privileges.md`); TEST UNIT READY with no disc yields decoded NOT READY; `// SAFETY:` on every unsafe block; timeout test returns within bound.
   - Verify: HW tests `inquiry`, `tur_no_media`; manual run of `probe`.

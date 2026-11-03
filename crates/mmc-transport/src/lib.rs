@@ -9,10 +9,14 @@ mod cancel;
 mod cdb;
 mod fake;
 mod sense;
+#[cfg(windows)]
+mod spti;
 mod transport;
 
 pub use cancel::CancelToken;
 pub use cdb::Cdb;
 pub use fake::{FakeTransport, Reply};
 pub use sense::{Sense, SenseError};
+#[cfg(windows)]
+pub use spti::{device_path, is_elevated, SptiTransport};
 pub use transport::{Command, CommandFailure, Response, Transport, TransportError};

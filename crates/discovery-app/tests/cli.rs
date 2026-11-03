@@ -14,4 +14,22 @@ fn help_exits_successfully_and_names_the_tool() {
         text.to_lowercase().contains("read-only"),
         "help output was: {text}"
     );
+    assert!(text.contains("probe"), "help output was: {text}");
+}
+
+#[test]
+fn probe_with_an_invalid_drive_is_a_usage_error() {
+    let out = discovery()
+        .args(["probe", "--drive", "12"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not a drive letter"), "stderr was: {err}");
+}
+
+#[test]
+fn probe_without_a_drive_is_a_usage_error() {
+    let out = discovery().arg("probe").output().expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
 }
