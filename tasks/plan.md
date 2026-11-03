@@ -63,6 +63,7 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 - C2: the DUD1N advertises C2 pointers (CD Read feature and mode page 0x2A agree) and a READ CD requesting them returned 24 sectors at 2646 bytes with 0 error bits on the clean disc. That shows C2 data can be requested, not that it is reliable; reliability needs a disc with known read errors.
 - The first version of the cache test reported "cache detected, 5 of 5" on the DUD1N. That was a false positive: it compared a re-read against a read that included a full-stroke seek, and the re-reads still took 110-230 ms (disc speed, not buffer speed). T14 changed the method (flush region beside the target, speed-up must be at least 4x and 20 ms). Corrected result: immediate re-read about 110 ms vs about 140 ms after a flush, i.e. no speed-up observed; evidence stays Unknown.
 - READ TOC format 5 (CD-Text) takes about 6.4 s on the DUD1N even on a disc without CD-Text; every other command takes milliseconds. `read-test` therefore uses a TOC-only probe (T9). Report the timing in T10.
+- Intermittent CD-Text failure: in one of three full report runs READ TOC format 5 failed after about 8 s with an I/O device error (0x8007045D); the other two returned in about 6.4 s. The report recorded the failure and exited 1.
 - Real Ctrl-C verified end to end (exit code 130, process ends 0.14 s later, partial file checksummed).
 
 ## Open questions

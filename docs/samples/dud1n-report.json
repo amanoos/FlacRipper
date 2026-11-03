@@ -1,0 +1,851 @@
+{
+  "schema_version": "1.2",
+  "run_status": "completed",
+  "tool": {
+    "name": "discovery",
+    "version": "0.1.0",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "git_commit": "eb710fe",
+    "target": "x86_64-pc-windows-msvc"
+  },
+  "generated_utc": "2026-11-03T03:45:28Z",
+  "system": {
+    "windows_version": "10.0.26300",
+    "architecture": "x86_64",
+    "elevated": false
+  },
+  "media_label": "Clean audio CD, 7 tracks (user-supplied, label not recorded)",
+  "drive": {
+    "letter": "G",
+    "instance_path": "SCSI\\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\\4&324997BD&0&000400",
+    "transport": {
+      "value": "RAID (controller in RAID mode; physical link not reported)",
+      "evidence": "advertised",
+      "source": "Windows storage device descriptor (bus type)"
+    },
+    "identity": {
+      "value": {
+        "peripheral_device_type": 5,
+        "vendor": "hp HLDS",
+        "product": "DVDROM DUD1N",
+        "revision": "MDM2",
+        "raw": "058000325b000000687020484c445320445644524f4d20445544314e202020204d444d32"
+      },
+      "evidence": "advertised",
+      "source": "SCSI INQUIRY via SPTI"
+    },
+    "windows_driver": {
+      "value": {
+        "name": "hp HLDS DVDROM DUD1N",
+        "version": "10.0.26100.9711",
+        "provider": "Microsoft",
+        "date": "2006-06-21"
+      },
+      "evidence": "advertised",
+      "source": "Windows device properties (SetupAPI)"
+    }
+  },
+  "capabilities": {
+    "media": {
+      "value": {
+        "state": "present",
+        "capacity": {
+          "last_lba": 267414,
+          "block_len": 2048
+        }
+      },
+      "evidence": "advertised",
+      "source": "TEST UNIT READY / READ CAPACITY(10)"
+    },
+    "configuration": {
+      "value": {
+        "current_profile": 8,
+        "profiles": [
+          {
+            "number": 16,
+            "current": false
+          },
+          {
+            "number": 8,
+            "current": true
+          }
+        ],
+        "features": [
+          {
+            "code": 0,
+            "version": 0,
+            "persistent": true,
+            "current": true,
+            "data": "0010000000080100"
+          },
+          {
+            "code": 1,
+            "version": 2,
+            "persistent": true,
+            "current": true,
+            "data": "0000000701000000"
+          },
+          {
+            "code": 2,
+            "version": 1,
+            "persistent": true,
+            "current": true,
+            "data": "02000000"
+          },
+          {
+            "code": 3,
+            "version": 2,
+            "persistent": true,
+            "current": true,
+            "data": "2b000000"
+          },
+          {
+            "code": 16,
+            "version": 0,
+            "persistent": false,
+            "current": true,
+            "data": "0000080000010100"
+          },
+          {
+            "code": 29,
+            "version": 0,
+            "persistent": false,
+            "current": true,
+            "data": ""
+          },
+          {
+            "code": 30,
+            "version": 2,
+            "persistent": false,
+            "current": true,
+            "data": "03000000"
+          },
+          {
+            "code": 31,
+            "version": 2,
+            "persistent": false,
+            "current": false,
+            "data": "01000100"
+          },
+          {
+            "code": 0,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": ""
+          },
+          {
+            "code": 0,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": ""
+          },
+          {
+            "code": 36,
+            "version": 1,
+            "persistent": false,
+            "current": false,
+            "data": "00000000"
+          },
+          {
+            "code": 42,
+            "version": 1,
+            "persistent": false,
+            "current": false,
+            "data": "00010000"
+          },
+          {
+            "code": 43,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": "00000000"
+          },
+          {
+            "code": 59,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": "00000000"
+          },
+          {
+            "code": 256,
+            "version": 1,
+            "persistent": true,
+            "current": true,
+            "data": "00000000"
+          },
+          {
+            "code": 257,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": "00000000"
+          },
+          {
+            "code": 259,
+            "version": 0,
+            "persistent": false,
+            "current": true,
+            "data": "03000100"
+          },
+          {
+            "code": 260,
+            "version": 1,
+            "persistent": false,
+            "current": false,
+            "data": "00000000"
+          },
+          {
+            "code": 261,
+            "version": 1,
+            "persistent": true,
+            "current": true,
+            "data": "00000000"
+          },
+          {
+            "code": 262,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": "00000001"
+          },
+          {
+            "code": 263,
+            "version": 5,
+            "persistent": false,
+            "current": true,
+            "data": "08000000"
+          },
+          {
+            "code": 264,
+            "version": 0,
+            "persistent": true,
+            "current": true,
+            "data": "00000000000000000000000000000000"
+          },
+          {
+            "code": 267,
+            "version": 0,
+            "persistent": false,
+            "current": false,
+            "data": "00000001"
+          },
+          {
+            "code": 268,
+            "version": 0,
+            "persistent": true,
+            "current": true,
+            "data": "32303137313031393132313420200000"
+          }
+        ],
+        "complete": true,
+        "raw": "000000dc0000000800000308001000000008010000010b080000000701000000000207040200000000030b042b000000001001080000080000010100001d0100001e090403000000001f08040100010000000000000000000024040400000000002a040400010000002b000400000000003b00040000000001000704000000000101000400000000010301040300010001040404000000000105070400000000010600040000000101071504080000000108031000000000000000000000000000000000010b000400000001010c031032303137313031393132313420200000"
+      },
+      "evidence": "advertised",
+      "source": "GET CONFIGURATION"
+    },
+    "cd_capabilities": {
+      "value": {
+        "audio_play": true,
+        "multi_session": true,
+        "cdda_commands_supported": true,
+        "cdda_stream_accurate": true,
+        "c2_pointers_supported": true
+      },
+      "evidence": "advertised",
+      "source": "MODE SENSE(10) page 0x2A (CD capabilities)"
+    },
+    "command_log": [
+      {
+        "command": "TEST UNIT READY",
+        "outcome": {
+          "result": "ok",
+          "bytes": 0
+        },
+        "duration_ms": 0
+      },
+      {
+        "command": "READ CAPACITY(10)",
+        "outcome": {
+          "result": "ok",
+          "bytes": 8
+        },
+        "duration_ms": 0
+      },
+      {
+        "command": "GET CONFIGURATION",
+        "outcome": {
+          "result": "ok",
+          "bytes": 224
+        },
+        "duration_ms": 3
+      },
+      {
+        "command": "MODE SENSE(10) page 0x2A",
+        "outcome": {
+          "result": "ok",
+          "bytes": 76
+        },
+        "duration_ms": 2
+      }
+    ]
+  },
+  "disc": {
+    "toc": {
+      "value": {
+        "first_track": 1,
+        "last_track": 7,
+        "tracks": [
+          {
+            "number": 1,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 0,
+            "length_sectors": 43435,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 2,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 43435,
+            "length_sectors": 21932,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 3,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 65367,
+            "length_sectors": 56033,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 4,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 121400,
+            "length_sectors": 29202,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 5,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 150602,
+            "length_sectors": 28455,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 6,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 179057,
+            "length_sectors": 24805,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          },
+          {
+            "number": 7,
+            "adr": 1,
+            "control": 0,
+            "lba_start": 203862,
+            "length_sectors": 63553,
+            "is_audio": true,
+            "pre_emphasis": false,
+            "copy_permitted": false,
+            "four_channel": false
+          }
+        ],
+        "leadout_lba": 267415,
+        "complete": true,
+        "raw": "004201070010010000000000001002000000a9ab001003000000ff57001004000001da380010050000024c4a001006000002bb710010070000031c560010aa0000041497"
+      },
+      "evidence": "advertised",
+      "source": "READ TOC (formatted TOC)"
+    },
+    "cd_text": {
+      "value": null,
+      "evidence": "advertised",
+      "source": "drive reported no CD-Text on this disc"
+    },
+    "command_log": [
+      {
+        "command": "READ TOC",
+        "outcome": {
+          "result": "ok",
+          "bytes": 68
+        },
+        "duration_ms": 3
+      },
+      {
+        "command": "READ TOC (CD-Text)",
+        "outcome": {
+          "result": "ok",
+          "bytes": 4
+        },
+        "duration_ms": 6435
+      }
+    ]
+  },
+  "findings": {
+    "repeat_read_consistency": {
+      "value": {
+        "first_lba": 0,
+        "sectors": 2000,
+        "passes": 3,
+        "identical": true,
+        "mismatched_sector_count": 0,
+        "mismatched_lbas": [],
+        "mismatch_ranges": [],
+        "lists_truncated": false,
+        "pass_sha256": [
+          "9a2bc834f3609dbf58aceba557ab122202a38b682af8624ed12cb4ae7039a721",
+          "9a2bc834f3609dbf58aceba557ab122202a38b682af8624ed12cb4ae7039a721",
+          "9a2bc834f3609dbf58aceba557ab122202a38b682af8624ed12cb4ae7039a721"
+        ],
+        "media_label": "Clean audio CD, 7 tracks (user-supplied, label not recorded)",
+        "caveat": "Matching passes do not prove the audio is correct: the drive may answer repeated reads from its own cache, and a consistent error is still an error. Cache behaviour has not been tested by this result."
+      },
+      "evidence": "confirmed",
+      "source": "3 passes over LBA 0..1999, compared sector by sector"
+    },
+    "read_offset_lookup": {
+      "value": {
+        "correction_samples": 6,
+        "submissions": 6,
+        "agreement_percent": 100,
+        "drive_entry": "hp HLDS - DVDROM DUD1N",
+        "snapshot_date": "2026-11-02",
+        "convention": "AccurateRip correction offset in samples: positive makes the drive read later (docs/offset-convention.md)",
+        "validated_for_physical_drive": false,
+        "note": "This is the value published for the drive model. It has not been measured on this physical drive, so it is not validated."
+      },
+      "evidence": "database",
+      "source": "AccurateRip drive offsets list (https://www.accuraterip.com/driveoffsets.htm), single entry for the reference drive; snapshot 2026-11-02"
+    },
+    "audio_cache": {
+      "value": {
+        "target_lba": 200,
+        "target_sectors": 52,
+        "flush_lba": 452,
+        "flush_sectors": 2500,
+        "trials": [
+          {
+            "cold_ms": 139.70340000000002,
+            "rewarm_ms": 110.37230000000001,
+            "speedup": 1.2657469310687555,
+            "counted_as_cached": false,
+            "data_matched": true,
+            "first_mismatch_lba": null
+          },
+          {
+            "cold_ms": 140.12949999999998,
+            "rewarm_ms": 109.1641,
+            "speedup": 1.2836591883229007,
+            "counted_as_cached": false,
+            "data_matched": true,
+            "first_mismatch_lba": null
+          },
+          {
+            "cold_ms": 139.8811,
+            "rewarm_ms": 109.50500000000001,
+            "speedup": 1.2773946395141773,
+            "counted_as_cached": false,
+            "data_matched": true,
+            "first_mismatch_lba": null
+          },
+          {
+            "cold_ms": 139.565,
+            "rewarm_ms": 109.1562,
+            "speedup": 1.2785806028425322,
+            "counted_as_cached": false,
+            "data_matched": true,
+            "first_mismatch_lba": null
+          },
+          {
+            "cold_ms": 140.0439,
+            "rewarm_ms": 110.557,
+            "speedup": 1.266712193710032,
+            "counted_as_cached": false,
+            "data_matched": true,
+            "first_mismatch_lba": null
+          }
+        ],
+        "verdict": "no_effect_observed",
+        "cached_trials": 0,
+        "confidence": "low",
+        "median_speedup": 1.2773946395141773,
+        "media_label": "Clean audio CD, 7 tracks (user-supplied, label not recorded)",
+        "notes": [
+          "READ CD has no forced-unit-access bit, so bypassing the cache could not be tested.",
+          "Reads are timed from the host and include seek and rotation time, so a speed-up must be at least 4x and 20 ms to count."
+        ]
+      },
+      "evidence": "unknown",
+      "source": "no speed-up was observed in 5 trials; this does not prove the drive has no audio cache"
+    },
+    "c2_reliability": {
+      "value": {
+        "advertised_cd_read_feature": true,
+        "advertised_mode_page": true,
+        "advertised_consistent": true,
+        "probe": {
+          "outcome": "delivered",
+          "sectors": 24,
+          "bytes_per_sector": 2646,
+          "c2_error_bits_set": 0,
+          "detail": null
+        },
+        "reliability": "unknown",
+        "notes": [
+          "A clean disc produces no real C2 errors, so nothing here shows that the drive flags errors correctly."
+        ],
+        "recommendation": "C2 pointers must never be the sole basis for deciding a rip is secure; combine them with repeat-read comparison and an independent database."
+      },
+      "evidence": "unknown",
+      "source": "C2 reliability has not been validated: that needs a disc with known read errors"
+    },
+    "accurate_stream": {
+      "value": {
+        "advertised": true,
+        "advertised_source": "MODE SENSE(10) page 0x2A, \"CD-DA stream is accurate\"",
+        "tested": true,
+        "conclusion": "no disagreement found in 27 comparisons; not proof",
+        "reason": "Agreement at the tested boundaries does not prove the stream is accurate everywhere; only a counter-example can settle the question, and none was found."
+      },
+      "evidence": "unknown",
+      "source": "27 overlapping comparisons agreed, which does not prove an accurate stream"
+    },
+    "boundary_overlap": {
+      "value": {
+        "comparisons": [
+          {
+            "kind": "overlap",
+            "position_lba": 200,
+            "first_lba": 213,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 133707,
+            "first_lba": 133720,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 262415,
+            "first_lba": 262428,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 200,
+            "first_lba": 213,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 133707,
+            "first_lba": 133720,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 262415,
+            "first_lba": 262428,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 200,
+            "first_lba": 213,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 200,
+            "first_lba": 200,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 133707,
+            "first_lba": 133720,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 133707,
+            "first_lba": 133707,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "overlap",
+            "position_lba": 262415,
+            "first_lba": 262428,
+            "sectors": 13,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "chunk_boundaries",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 52,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          },
+          {
+            "kind": "after_seek",
+            "position_lba": 262415,
+            "first_lba": 262415,
+            "sectors": 26,
+            "matched": true,
+            "first_mismatch_lba": null,
+            "shift_frames": null
+          }
+        ],
+        "compared": 27,
+        "mismatched": 0,
+        "repeats": 3,
+        "media_label": "Clean audio CD, 7 tracks (user-supplied, label not recorded)",
+        "notes": [
+          "Agreement at the tested positions does not prove the stream is accurate everywhere; one disagreement does show it is not."
+        ]
+      },
+      "evidence": "confirmed",
+      "source": "27 comparisons at 3 positions: 0 disagreed"
+    },
+    "pregap_htoa": {
+      "value": {
+        "first_audio_track_lba": 0,
+        "htoa_candidate": false,
+        "read": {
+          "lba": -150,
+          "sectors": 24,
+          "outcome": "rejected",
+          "all_zero": null,
+          "detail": "ILLEGAL REQUEST, ASC/ASCQ 21/00"
+        },
+        "notes": [
+          "the drive refuses reads before LBA 0; this disc does not appear to hide audio there"
+        ]
+      },
+      "evidence": "disproven",
+      "source": "the drive rejected a read before LBA 0 (ILLEGAL REQUEST, ASC/ASCQ 21/00)"
+    },
+    "lead_out_overread": {
+      "value": {
+        "leadout_lba": 267415,
+        "read": {
+          "lba": 267415,
+          "sectors": 24,
+          "outcome": "rejected",
+          "all_zero": null,
+          "detail": "ILLEGAL REQUEST, ASC/ASCQ 21/00"
+        },
+        "notes": [
+          "the drive refuses reads past the lead-out, so with a positive read offset the last samples of the last track cannot be reached"
+        ]
+      },
+      "evidence": "disproven",
+      "source": "the drive rejected a read at the lead-out (ILLEGAL REQUEST, ASC/ASCQ 21/00)"
+    }
+  },
+  "command_failures": [],
+  "not_tested": [
+    {
+      "id": "read_offset",
+      "reason": "the offset of this physical drive has not been measured; the offset lookup only reports the value published for the drive model"
+    },
+    {
+      "id": "c2_reliability",
+      "reason": "C2 reliability needs a disc with known read errors; this report only records what the drive advertises and whether it returns C2 data"
+    },
+    {
+      "id": "lead_in_overread",
+      "reason": "lead-in overread is not attempted: audio before the pregap cannot be addressed with READ CD; reads past the lead-out are reported under findings.lead_out_overread"
+    }
+  ],
+  "redactions": [
+    "drive serial number (GET CONFIGURATION feature 0x0108) zeroed in the feature data and in the raw bytes"
+  ]
+}

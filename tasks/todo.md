@@ -132,11 +132,11 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test.
   - Deps: T9, T10 · Files: `crates/drive-characterization/src/outcome.rs`, `crates/discovery-app/src/{main,report_cmd}.rs` (fake-transport tests live in `report_cmd`)
 
-- [ ] **T18: Full DUD1N run & acceptance sign-off** (S)
+- [x] **T18: Full DUD1N run & acceptance sign-off** (S)
   - `discovery report --drive X: --media "<clean CD label>"` on reference workstation; verify all 10 criteria in `SPEC.md`; commit sample report to `docs/samples/` after personal-data review; update `docs/` and note scratched-disc tests "pending media".
   - Accept: criteria checklist 1–10 each marked pass with evidence file/line; unknowns listed.
   - Verify: manual; JSON validates against schema.
   - Deps: T1–T17 · Files: `reports/*`, `docs/samples/*`, `SPEC.md` (status)
 
 ### Checkpoint 4 — Deliverable A complete (gate)
-- [ ] All 10 acceptance criteria met · [ ] Real DUD1N report reviewed against SPEC §17 decisions · [ ] **Human decides scope/spec for Deliverable B modules**
+- [x] All 10 acceptance criteria met (`docs/acceptance-deliverable-a.md`) · [ ] Real DUD1N report reviewed against SPEC §17 decisions · [ ] **Human decides scope/spec for Deliverable B modules**
