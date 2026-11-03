@@ -183,3 +183,22 @@ Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (t
 
 ### Checkpoint 6 — flac-output complete (gate)
 - [ ] All spec criteria met · [ ] Human reviews a real FLAC log · [ ] Human decides next module (AccurateRip check, metadata)
+
+## Deliverable B — `accuraterip` Part A, offline (spec: `SPEC-accuraterip.md`)
+
+Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a): build Part A (IDs, checksums, entry parsing, comparison, log block, offline commands) now; Part B (database lookup) is held until the owner has AccurateRip permission. Questions 2 and 4 accepted as drafted by proceeding; Question 3 (an EAC or CUETools log of a real disc as external test vector) is still open, so the checksum code is checked against hand-computed values and the published disc-ID vectors only. Algorithm facts (not code) taken from the cdtoc crate docs and the public accuraterip-checksum tool.
+
+- [ ] **A1: `accuraterip` crate: disc IDs** (S) — id1, id2, CDDB id, file name and path from the TOC; discs with data tracks are refused with a reason.
+  - Accept: the five published cdtoc vectors; edge cases.
+  - Files: `crates/accuraterip/{Cargo.toml,src/{lib,ids}.rs,tests/ids.rs}`
+- [ ] **A2: v1/v2 checksums, streaming** (S) — first/last-track skip rules, 1-based position, wrap-around.
+  - Files: `crates/accuraterip/src/checksum.rs`, `tests/checksum.rs`
+- [ ] **A3: entry parser and comparison** (M) — dBAR chunks, truncation, results per track.
+  - Files: `crates/accuraterip/src/{entry,compare}.rs`, `tests/`
+- [ ] **A4: rip log schema 1.2 `accuraterip` block** (M) — ids, checksums, result `not_looked_up`; validator; Markdown.
+  - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
+- [ ] **A5: commands and hardware run** (M) — `accuraterip-ids`, `checksum`, `check`; `rip` records the checksums; clean disc IDs printed offline; `docs/acceptance-accuraterip.md`.
+  - Files: `crates/discovery-app/src/*`, `docs/acceptance-accuraterip.md`
+
+### Checkpoint 7 — accuraterip Part A complete (gate)
+- [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner decides about Part B (permission) and supplies a real test vector
