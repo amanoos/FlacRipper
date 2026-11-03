@@ -39,7 +39,7 @@ The readable area passed to `plan_read` is raw frame positions, usually `0 .. le
 ## External databases
 | Source | Convention | Translation |
 |---|---|---|
-| AccurateRip drive offsets | Positive = audio appears late | identical to internal (`DatabaseConvention::AccurateRip`) |
+| AccurateRip drive offsets | Published as a **"Correction Offset"**: the number you enter as EAC's "read sample offset correction". Positive makes the drive read *later*, so the last frames need the lead-out | numerically identical to the internal offset (`DatabaseConvention::AccurateRip`) |
 | A source with the opposite sign | — | negated (`DatabaseConvention::Negated`); added only when a real source needs it |
 
 ## Validation status (important)
@@ -47,3 +47,9 @@ The readable area passed to `plan_read` is raw frame positions, usually `0 .. le
 - That proves the code is self-consistent. It does **not** prove that the convention matches how AccurateRip publishes its numbers, nor what the physical DUD1N does.
 - The sign must be validated end to end on the real drive with a disc that has an AccurateRip match (Deliverable B, verification module). Until then the DUD1N's `+6` is a database value, `validated_for_physical_drive: false`.
 - If that validation shows the opposite sign, only `DatabaseConvention::AccurateRip` changes; call sites do not.
+
+## Where the published numbers come from
+- The list is [AccurateRip's drive offsets page](https://www.accuraterip.com/driveoffsets.htm). Its column is headed "Correction Offset"; the page itself does not define the sign. The meaning used here follows common EAC/AccurateRip usage (a positive correction reads later and needs the lead-out; see [Exact Audio Copy's offset notes](https://exactaudiocopy.de/offset-questions/)). That is a reading of community documentation, not something the page promises, which is one more reason the value is marked unvalidated until it is measured on the drive.
+- **What the tool ships:** only the single entry for the reference drive (`hp HLDS - DVDROM DUD1N`, +6, 6 submissions, 100% agree, page read on 2026-11-02), which also appears in the PRD. The page states no license or terms of use and offers no download or API, so the full list is **not** bundled.
+- **Using a full list:** `discovery report --offsets-file <path>` loads a list you supply (format version 1, see `crates/drive-characterization/data/offsets-seed.json`). Entries are `vendor - product` exactly as AccurateRip names drives; lookup ignores case and spacing only.
+- **Open decision for the owner:** whether to bundle or periodically refresh the full list. That depends on AccurateRip's terms, which are not stated on the page.

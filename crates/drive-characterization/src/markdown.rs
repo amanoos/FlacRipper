@@ -73,6 +73,7 @@ pub fn render_markdown(report: &Report) -> String {
     features(&mut out, report);
     cd_capabilities(&mut out, report);
     media_and_disc(&mut out, report);
+    read_offset(&mut out, report);
     repeat_read(&mut out, report);
     commands(&mut out, report);
     not_tested(&mut out, report);
@@ -527,6 +528,34 @@ fn repeat_read(out: &mut String, r: &Report) {
                 out.push_str(&format!("- Pass {} SHA-256: {hash}\n", i + 1));
             }
             out.push_str(&format!("- Note: {}\n", res.caveat));
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+fn read_offset(out: &mut String, r: &Report) {
+    let Some(fact) = &r.findings.read_offset_lookup else {
+        return;
+    };
+    out.push_str("## Read offset (database lookup)\n\n");
+    match &fact.value {
+        Some(f) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!("- Drive entry: {}\n", f.drive_entry));
+            out.push_str(&format!(
+                "- Correction offset: {:+} samples ({} submission(s), {}% agree)\n",
+                f.correction_samples, f.submissions, f.agreement_percent
+            ));
+            out.push_str(&format!(
+                "- Validated for this physical drive: {}\n",
+                yes_no(f.validated_for_physical_drive)
+            ));
+            out.push_str(&format!("- Note: {}\n", f.note));
         }
         None => out.push_str(&format!("{}\n", unknown_line(fact))),
     }

@@ -47,6 +47,9 @@ enum Cmd {
         /// How many sectors from the start of the track the repeat-read test covers
         #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u32).range(1..))]
         repeat_sectors: u32,
+        /// A drive-offset list (JSON) to use instead of the single-entry list built into the tool
+        #[arg(long)]
+        offsets_file: Option<PathBuf>,
     },
     /// Read one audio track to a raw PCM file and print its checksums.
     ReadTest {
@@ -74,6 +77,8 @@ enum Cmd {
     },
 }
 
+/// Exit code for a usage problem, matching what clap uses for bad arguments.
+const EXIT_USAGE: u8 = 2;
 /// Exit code for "no drive / no access / device error".
 const EXIT_DEVICE: u8 = 3;
 
@@ -93,13 +98,21 @@ fn main() -> ExitCode {
             repeat_track,
             repeat_passes,
             repeat_sectors,
+            offsets_file,
         } => {
+            let offsets = match report_cmd::load_offsets(offsets_file.as_deref()) {
+                Ok(offsets) => offsets,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::from(EXIT_USAGE);
+                }
+            };
             let repeat = repeat_track.map(|track| report_cmd::RepeatPlan {
                 track,
                 passes: repeat_passes,
                 sectors: repeat_sectors,
             });
-            match report_cmd::run(drive, &out, media, repeat) {
+            match report_cmd::run(drive, &out, &offsets, media, repeat) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");

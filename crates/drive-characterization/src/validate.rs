@@ -57,11 +57,26 @@ pub fn validate_report_json(report: &Value) -> Result<(), Vec<String>> {
         errors.push("missing required key findings".to_string());
     }
 
+    check_offset_not_overclaimed(report, &mut errors);
     walk(report, "$", &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// A published offset describes the drive model. It may only be called validated for this
+/// physical drive if a measurement (`confirmed` evidence) says so.
+fn check_offset_not_overclaimed(report: &Value, errors: &mut Vec<String>) {
+    let fact = &report["findings"]["read_offset_lookup"];
+    let claimed = fact["value"]["validated_for_physical_drive"].as_bool() == Some(true);
+    if claimed && fact["evidence"] != "confirmed" {
+        errors.push(
+            "$.findings.read_offset_lookup: validated_for_physical_drive is true but the \
+             evidence is not \"confirmed\""
+                .to_string(),
+        );
     }
 }
 

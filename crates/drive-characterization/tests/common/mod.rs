@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use drive_characterization::{Report, ReportInput, SystemInfo, ToolInfo};
+use drive_characterization::{
+    find_offset, OffsetSnapshot, Report, ReportInput, SystemInfo, ToolInfo,
+};
 use drive_discovery::{parse_inquiry, probe_capabilities, probe_disc, DriveInfo};
 use mmc_transport::{BusType, CancelToken, FakeTransport, Reply, Sense, WindowsDeviceInfo};
 
@@ -102,6 +104,10 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         capabilities,
         disc,
         repeat_read: None,
+        read_offset: Some(find_offset(
+            &OffsetSnapshot::bundled(),
+            Some(&parse_inquiry(INQUIRY).unwrap()),
+        )),
     }
 }
 

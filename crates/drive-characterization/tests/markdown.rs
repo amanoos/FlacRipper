@@ -137,3 +137,13 @@ fn a_report_without_a_repeat_read_has_no_such_section() {
     let md = render_markdown(&healthy_report());
     assert!(!md.contains("## Repeat-read consistency"), "{md}");
 }
+
+#[test]
+fn the_offset_section_states_it_is_a_database_value_for_the_model() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("## Read offset (database lookup)"), "{md}");
+    assert!(md.contains("Correction offset: +6 samples"), "{md}");
+    assert!(md.contains("6 submission(s), 100% agree"), "{md}");
+    assert!(md.contains("Validated for this physical drive: no"), "{md}");
+    assert!(md.contains("not been measured"), "{md}");
+}

@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use drive_characterization::{
-    compact_utc, format_utc, to_json, validate_report_json, Report, SCHEMA_VERSION,
+    compact_utc, find_offset, format_utc, to_json, validate_report_json, Report, SCHEMA_VERSION,
 };
 use mmc_transport::{Reply, Sense};
 use serde_json::{json, Value};
@@ -297,4 +297,50 @@ fn version_1_1_requires_the_findings_section() {
         j.as_object_mut().unwrap().remove("findings");
     });
     assert!(errs.iter().any(|e| e.contains("findings")), "{errs:?}");
+}
+
+#[test]
+fn the_offset_lookup_is_database_evidence_and_never_validated() {
+    let report = healthy_report();
+    let json = as_json(&report);
+    let finding = &json["findings"]["read_offset_lookup"];
+    assert_eq!(finding["evidence"], "database");
+    assert_eq!(finding["value"]["correction_samples"], 6);
+    assert_eq!(finding["value"]["validated_for_physical_drive"], false);
+    // The model's published value does not replace measuring this physical drive.
+    let measured = report
+        .not_tested
+        .iter()
+        .find(|n| n.id == "read_offset")
+        .expect("read_offset stays listed as not measured");
+    assert!(
+        measured.reason.contains("not been measured"),
+        "{}",
+        measured.reason
+    );
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn the_validator_rejects_a_validated_offset_that_rests_on_a_database_entry() {
+    let errs = errors_for(|j| {
+        j["findings"]["read_offset_lookup"]["value"]["validated_for_physical_drive"] = json!(true);
+    });
+    assert!(errs.iter().any(|e| e.contains("validated")), "{errs:?}");
+}
+
+#[test]
+fn an_unreadable_identity_gives_an_unknown_offset_finding() {
+    let mut input = healthy_input();
+    input.read_offset = Some(find_offset(
+        &drive_characterization::OffsetSnapshot::bundled(),
+        None,
+    ));
+    let json = as_json(&Report::build(input));
+    assert_eq!(
+        json["findings"]["read_offset_lookup"]["evidence"],
+        "unknown"
+    );
+    assert!(json["findings"]["read_offset_lookup"]["value"].is_null());
+    assert_eq!(validate_report_json(&json), Ok(()));
 }

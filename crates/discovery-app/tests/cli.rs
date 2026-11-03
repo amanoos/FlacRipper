@@ -151,3 +151,31 @@ fn report_repeat_passes_needs_between_two_and_twenty() {
         .expect("run discovery");
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn report_help_documents_the_offsets_file_option() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--offsets-file"), "help was: {text}");
+}
+
+#[test]
+fn an_invalid_offsets_file_is_rejected_before_the_drive_is_touched() {
+    let path = std::env::temp_dir().join(format!(
+        "flacripper-bad-offsets-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&path, "not json").unwrap();
+    let out = discovery()
+        .args(["report", "--drive", "G", "--offsets-file"])
+        .arg(&path)
+        .output()
+        .expect("run discovery");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not valid JSON"), "stderr was: {err}");
+}

@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "source": "AccurateRip drive offsets list (https://www.accuraterip.com/driveoffsets.htm), single entry for the reference drive",
+  "snapshot_date": "2026-11-02",
+  "entries": [
+    {
+      "drive": "hp HLDS - DVDROM DUD1N",
+      "correction_samples": 6,
+      "submissions": 6,
+      "agreement_percent": 100
+    }
+  ]
+}

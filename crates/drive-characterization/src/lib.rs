@@ -1,12 +1,14 @@
 //! Turning discovery results into an honest, evidence-labelled report (JSON and Markdown).
 
 mod markdown;
+mod offset;
 mod repeat;
 mod report;
 mod time;
 mod validate;
 
 pub use markdown::render_markdown;
+pub use offset::{find_offset, OffsetEntry, OffsetFinding, OffsetSnapshot};
 pub use repeat::{run_repeat_read, RepeatReadResult};
 pub use report::{
     to_json, Findings, NotTested, Report, ReportInput, SystemInfo, ToolInfo, SCHEMA_VERSION,

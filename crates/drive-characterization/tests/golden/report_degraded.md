@@ -63,6 +63,15 @@ unknown (READ TOC failed: NOT READY (ASC/ASCQ 3A/00))
 
 unknown (READ TOC (CD-Text) failed: NOT READY (ASC/ASCQ 3A/00))
 
+## Read offset (database lookup)
+
+Evidence: database (source: AccurateRip drive offsets list (https://www.accuraterip.com/driveoffsets.htm), single entry for the reference drive; snapshot 2026-11-02)
+
+- Drive entry: hp HLDS - DVDROM DUD1N
+- Correction offset: +6 samples (6 submission(s), 100% agree)
+- Validated for this physical drive: no
+- Note: This is the value published for the drive model. It has not been measured on this physical drive, so it is not validated.
+
 ## Commands
 
 | Command | Result | Time (ms) |
@@ -82,7 +91,7 @@ unknown (READ TOC (CD-Text) failed: NOT READY (ASC/ASCQ 3A/00))
 
 ## Not tested
 
-- `read_offset`: not run by this version of the tool
+- `read_offset`: the offset of this physical drive has not been measured; the offset lookup only reports the value published for the drive model
 - `audio_cache`: not run by this version of the tool
 - `c2_reliability`: not run by this version of the tool
 - `accurate_stream`: not run by this version of the tool

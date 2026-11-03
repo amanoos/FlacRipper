@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cd_extraction::ReadOptions;
 use drive_characterization::{
-    compact_utc, format_utc, render_markdown, run_repeat_read, to_json, RepeatReadResult, Report,
-    ReportInput, SystemInfo, ToolInfo,
+    compact_utc, find_offset, format_utc, render_markdown, run_repeat_read, to_json,
+    OffsetSnapshot, RepeatReadResult, Report, ReportInput, SystemInfo, ToolInfo,
 };
 use drive_discovery::{
     probe_capabilities, probe_disc, read_inquiry, DriveInfo, Evidence, Evidenced,
@@ -119,9 +119,20 @@ fn repeat_read_finding(
 }
 
 /// Probe the drive and write `drive-report-<timestamp>.json` and `.md` into `out_dir`.
+/// The offset list to use: the one shipped with the tool, or a file the user supplies.
+pub fn load_offsets(path: Option<&Path>) -> Result<OffsetSnapshot, String> {
+    let Some(path) = path else {
+        return Ok(OffsetSnapshot::bundled());
+    };
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the offsets file {}: {e}", path.display()))?;
+    OffsetSnapshot::from_json(&text).map_err(|e| format!("offsets file {}: {e}", path.display()))
+}
+
 pub fn run(
     drive: char,
     out_dir: &Path,
+    offsets: &OffsetSnapshot,
     media_label: Option<String>,
     repeat: Option<RepeatPlan>,
 ) -> Result<(), String> {
@@ -134,6 +145,7 @@ pub fn run(
 
     eprintln!("Probing drive {drive}: (reading CD-Text can take several seconds)...");
     let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
+    let read_offset = Some(find_offset(offsets, inquiry.as_ref().ok()));
     let capabilities = probe_capabilities(&transport, &cancel);
     let disc = probe_disc(&transport, &cancel);
     let repeat_read = repeat
@@ -153,6 +165,7 @@ pub fn run(
         capabilities,
         disc,
         repeat_read,
+        read_offset,
     });
 
     let (json_path, md_path) =
@@ -269,6 +282,48 @@ mod tests {
             capabilities,
             disc,
             repeat_read: None,
+            read_offset: None,
         })
+    }
+
+    #[test]
+    fn without_a_file_the_bundled_offset_list_is_used() {
+        let snapshot = load_offsets(None).unwrap();
+        assert!(snapshot.lookup("hp HLDS", "DVDROM DUD1N").is_some());
+    }
+
+    #[test]
+    fn a_supplied_offset_file_replaces_the_bundled_list() {
+        let dir = scratch_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("offsets.json");
+        std::fs::write(
+            &path,
+            r#"{"format":1,"source":"mine","snapshot_date":"2026-01-01","entries":[
+                {"drive":"ACME - CD 9000","correction_samples":-24,"submissions":3,"agreement_percent":100}]}"#,
+        )
+        .unwrap();
+        let snapshot = load_offsets(Some(&path)).unwrap();
+        assert!(snapshot.lookup("ACME", "CD 9000").is_some());
+        assert!(snapshot.lookup("hp HLDS", "DVDROM DUD1N").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_or_invalid_offset_file_is_an_error_naming_the_file() {
+        let dir = scratch_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("missing.json");
+        let err = load_offsets(Some(&missing)).unwrap_err();
+        assert!(err.contains("missing.json"), "{err}");
+
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, "not json").unwrap();
+        let err = load_offsets(Some(&bad)).unwrap_err();
+        assert!(
+            err.contains("bad.json") && err.contains("not valid JSON"),
+            "{err}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

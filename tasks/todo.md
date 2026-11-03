@@ -89,7 +89,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (fake); HW `repeat_read_clean_cd`.
   - Deps: T9, T10 · Files: `crates/drive-characterization/src/repeat.rs`, `crates/discovery-app/src/read_test.rs`
 
-- [ ] **T12: Offset finding from bundled dated snapshot** (M)
+- [x] **T12: Offset finding from bundled dated snapshot** (M)
   - Resolve snapshot source/terms first (see plan risk); lookup by vendor/product; `OffsetFinding` with source, snapshot date, submissions, convention, `validated_for_physical_drive:false`.
   - Accept: DUD1N → +6 `Database` evidence; no code path sets validated=true (property test); unknown drive → `Unknown`.
   - Verify: Test; report shows candidate with confidence note.

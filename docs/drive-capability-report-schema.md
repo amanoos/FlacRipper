@@ -82,3 +82,8 @@ The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the fe
 
 ## Changing the schema
 Adding fields: bump the minor number. Renaming, removing or changing the meaning of a field: bump the major number and update this document, the validator and the golden Markdown files together. Ask first before doing either.
+
+## `findings.read_offset_lookup` (added in 1.1)
+The published read-offset correction for this drive **model**, looked up by `vendor - product` in a dated list. `evidence` is `"database"` when an entry was found and `"unknown"` when there is no entry or the drive identity could not be read (never zero). `value` (nullable): `correction_samples`, `submissions`, `agreement_percent`, `drive_entry`, `snapshot_date`, `convention`, `validated_for_physical_drive`, `note`.
+
+`validated_for_physical_drive` is always `false` for a database value. The validator rejects a report where it is `true` unless the evidence is `"confirmed"`. The offset of the physical drive itself remains listed under `not_tested` as `read_offset` until it is measured.

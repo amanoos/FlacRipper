@@ -1,6 +1,7 @@
 use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidenced};
 use serde::Serialize;
 
+use crate::offset::OffsetFinding;
 use crate::repeat::RepeatReadResult;
 
 /// Bump the major number for a breaking change to the JSON layout, the minor for additions.
@@ -43,12 +44,16 @@ pub struct ReportInput {
     pub disc: DiscInfo,
     /// Result of the repeat-read test, if it was run.
     pub repeat_read: Option<Evidenced<Option<RepeatReadResult>>>,
+    /// Result of the offset lookup, if it was attempted.
+    pub read_offset: Option<Evidenced<Option<OffsetFinding>>>,
 }
 
 /// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Findings {
     pub repeat_read_consistency: Option<Evidenced<Option<RepeatReadResult>>>,
+    /// The published offset for this drive model. Not a measurement of this physical drive.
+    pub read_offset_lookup: Option<Evidenced<Option<OffsetFinding>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,6 +113,7 @@ impl Report {
             command_failures,
             findings: Findings {
                 repeat_read_consistency: input.repeat_read,
+                read_offset_lookup: input.read_offset,
             },
             not_tested,
             redactions,
@@ -119,20 +125,22 @@ impl Report {
 /// test that covers it exists.
 fn default_not_tested() -> Vec<NotTested> {
     const NOT_RUN: &str = "not run by this version of the tool";
+    const OFFSET: &str = "the offset of this physical drive has not been measured; the offset \
+                          lookup only reports the value published for the drive model";
     [
-        "read_offset",
-        "audio_cache",
-        "c2_reliability",
-        "accurate_stream",
-        "repeat_read_consistency",
-        "boundary_overlap",
-        "pregap_htoa",
-        "lead_in_out_overread",
+        ("read_offset", OFFSET),
+        ("audio_cache", NOT_RUN),
+        ("c2_reliability", NOT_RUN),
+        ("accurate_stream", NOT_RUN),
+        ("repeat_read_consistency", NOT_RUN),
+        ("boundary_overlap", NOT_RUN),
+        ("pregap_htoa", NOT_RUN),
+        ("lead_in_out_overread", NOT_RUN),
     ]
     .into_iter()
-    .map(|id| NotTested {
+    .map(|(id, reason)| NotTested {
         id: id.to_string(),
-        reason: NOT_RUN.to_string(),
+        reason: reason.to_string(),
     })
     .collect()
 }
