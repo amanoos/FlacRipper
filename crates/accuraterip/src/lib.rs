@@ -5,6 +5,8 @@
 //! checksum. A miss proves nothing either way. Nothing in this crate calls audio "accurate" or
 //! "verified" except a result that is tied to a matched checksum.
 
+mod checksum;
 mod ids;
 
+pub use checksum::{checksum, ChecksumError, ChecksumStream, TrackChecksum, TrackPosition};
 pub use ids::{DiscIds, IdError};

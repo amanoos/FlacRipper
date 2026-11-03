@@ -191,7 +191,7 @@ Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a):
 - [x] **A1: `accuraterip` crate: disc IDs** (S) — id1, id2, CDDB id, file name and path from the TOC; discs with data tracks are refused with a reason.
   - Accept: the five published cdtoc vectors; edge cases.
   - Files: `crates/accuraterip/{Cargo.toml,src/{lib,ids}.rs,tests/ids.rs}`
-- [ ] **A2: v1/v2 checksums, streaming** (S) — first/last-track skip rules, 1-based position, wrap-around.
+- [x] **A2: v1/v2 checksums, streaming** (S) — first/last-track skip rules, 1-based position, wrap-around.
   - Files: `crates/accuraterip/src/checksum.rs`, `tests/checksum.rs`
 - [ ] **A3: entry parser and comparison** (M) — dBAR chunks, truncation, results per track.
   - Files: `crates/accuraterip/src/{entry,compare}.rs`, `tests/`
