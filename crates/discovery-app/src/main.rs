@@ -120,6 +120,16 @@ enum Cmd {
         /// Free-text description of the disc, recorded in the log
         #[arg(long)]
         media: Option<String>,
+        /// Also make a FLAC file from each finished track, decode it again and compare it with
+        /// the PCM that was read (the PCM is kept unless --delete-pcm is given)
+        #[arg(long)]
+        flac: bool,
+        /// FLAC compression level, 0 (fastest) to 8 (smallest)
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u8).range(0..=8), requires = "flac")]
+        flac_level: u8,
+        /// Delete each PCM file once its FLAC file has been decoded again and matched
+        #[arg(long, requires = "flac")]
+        delete_pcm: bool,
     },
 }
 
@@ -231,6 +241,9 @@ fn main() -> ExitCode {
             offset,
             max_reads,
             media,
+            flac,
+            flac_level,
+            delete_pcm,
         } => {
             let args = rip_cmd::RipArgs {
                 // Unused by --all, which sets it for each track.
@@ -240,6 +253,10 @@ fn main() -> ExitCode {
                 offset,
                 max_reads,
                 media,
+                flac: flac.then_some(rip_cmd::FlacArgs {
+                    level: flac_level,
+                    delete_pcm,
+                }),
             };
             let result = if all {
                 rip_cmd::run_all(drive, &args).map(|outcome| outcome.exit_code)

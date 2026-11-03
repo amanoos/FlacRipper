@@ -11,17 +11,27 @@ use cd_extraction::{
 };
 use drive_characterization::{format_utc, SystemInfo, ToolInfo};
 use drive_discovery::{probe_toc, read_inquiry, DriveInfo, Toc};
+use flac_output::{encode_and_verify, standard_tags, EncodeOptions, FlacError};
 use mmc_transport::{
     cancel_on_ctrl_c, is_elevated, windows_device_info, windows_version, CancelToken,
     SptiTransport, Transport,
 };
 use secure_rip::{
-    render_rip_markdown, secure_read, to_json, LbaRange, OffsetApplied, OutputFile, Progress,
-    RetryPolicy, RipLog, RipLogInput, TrackInfo,
+    flac_check_meaning, render_rip_markdown, secure_read, to_json, FlacRecord, LbaRange,
+    OffsetApplied, OutputFile, Progress, RetryPolicy, RipLog, RipLogInput, TrackInfo,
 };
 
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
+
+/// Make a FLAC file from each finished track and check it by decoding it again.
+#[derive(Debug, Clone)]
+pub struct FlacArgs {
+    /// Compression level 0 to 8.
+    pub level: u8,
+    /// Delete the PCM file once the FLAC has been decoded back and matched.
+    pub delete_pcm: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct RipArgs {
@@ -33,6 +43,8 @@ pub struct RipArgs {
     /// Reads of one sector before giving up, counting the two regular passes.
     pub max_reads: u32,
     pub media: Option<String>,
+    /// `None` writes the PCM only.
+    pub flac: Option<FlacArgs>,
 }
 
 /// Who and when, supplied by the caller so the same input gives the same log.
@@ -54,6 +66,7 @@ pub struct RipOutcome {
 
 struct Paths {
     pcm: PathBuf,
+    flac: PathBuf,
     partial: PathBuf,
     json: PathBuf,
     markdown: PathBuf,
@@ -63,6 +76,7 @@ fn paths(dir: &Path, track: u8) -> Paths {
     let stem = format!("track{track:02}");
     Paths {
         pcm: dir.join(format!("{stem}.pcm")),
+        flac: dir.join(format!("{stem}.flac")),
         partial: dir.join(format!("{stem}.pcm.partial")),
         json: dir.join(format!("{stem}.rip.json")),
         markdown: dir.join(format!("{stem}.rip.md")),
@@ -70,11 +84,13 @@ fn paths(dir: &Path, track: u8) -> Paths {
 }
 
 /// Exit code for a finished log: 0 secure, 1 uncertain or incomplete, 3 the output could not be
-/// written, 130 cancelled.
+/// written or the FLAC file failed its decode-back check, 130 cancelled.
 pub fn exit_code_for(log: &RipLog) -> u8 {
+    let flac_failed = log.flac.as_ref().is_some_and(|f| f.decode_back != "passed");
     match log.run_status.as_str() {
         "cancelled" => 130,
         "output_failed" => 3,
+        _ if flac_failed => 3,
         _ => u8::from(!matches!(
             log.result.status.as_str(),
             "secure" | "secure_after_retries"
@@ -164,7 +180,11 @@ fn check_outputs(args: &RipArgs) -> Result<(), Failure> {
         return Ok(());
     }
     let p = paths(&args.out_dir, args.track);
-    for path in [&p.pcm, &p.json, &p.markdown] {
+    let mut outputs = vec![&p.pcm, &p.json, &p.markdown];
+    if args.flac.is_some() {
+        outputs.push(&p.flac);
+    }
+    for path in outputs {
         if path.exists() {
             return Err(Failure::Usage(format!(
                 "{} already exists; pass --overwrite to replace it",
@@ -295,7 +315,7 @@ pub fn rip_track<T: Transport + ?Sized>(
     let output_path = if moved { &p.pcm } else { &p.partial };
 
     let checksums = writer.hasher.finish();
-    let log = RipLog::build(RipLogInput {
+    let mut log = RipLog::build(RipLogInput {
         tool: context.tool,
         system: context.system,
         generated_utc: context.generated_utc,
@@ -321,6 +341,14 @@ pub fn rip_track<T: Transport + ?Sized>(
         },
         result: &result,
     });
+    if let Some(flac) = &args.flac {
+        if moved {
+            log = make_flac(log, &p, args, flac);
+        } else {
+            log.notes
+                .push("no FLAC file was made: the run did not finish".to_string());
+        }
+    }
 
     for (path, text) in [
         (&p.json, to_json(&log)),
@@ -338,6 +366,77 @@ pub fn rip_track<T: Transport + ?Sized>(
         markdown: p.markdown,
         log,
     })
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// Encode the finished PCM to FLAC, decode it back, and record the result in the log. A failure
+/// is recorded, never hidden: the PCM stays, and a half-written file stays as `.flac.partial`.
+fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog {
+    let tool = format!("{} {}", log.tool.name, log.tool.version);
+    let options = EncodeOptions {
+        level: flac.level,
+        tags: standard_tags(args.track, &tool, &log.result.status, args.offset),
+        overwrite: args.overwrite,
+    };
+    eprintln!(
+        "Encoding track {} to FLAC and decoding it again to check it...",
+        args.track
+    );
+    let source_sha256 = log.output.sha256.clone();
+    let failed = |file: String, bytes: u64, decoded: Option<String>, error: String| FlacRecord {
+        file,
+        bytes,
+        level: flac.level,
+        encoder: flac_output::ENCODER.to_string(),
+        decoder: None,
+        source_sha256: source_sha256.clone(),
+        decoded_sha256: decoded,
+        decode_back: "failed".to_string(),
+        pcm_kept: true,
+        error: Some(error),
+        meaning: flac_check_meaning().to_string(),
+    };
+    let record = match encode_and_verify(&p.pcm, &p.flac, &options) {
+        Ok(report) if report.source.sha256 != source_sha256 => failed(
+            file_name(&p.flac),
+            report.flac_bytes,
+            Some(report.decoded.sha256),
+            "the PCM file changed between the secure read and the encoding".to_string(),
+        ),
+        Ok(report) => {
+            let mut pcm_kept = true;
+            if flac.delete_pcm {
+                pcm_kept = fs::remove_file(&p.pcm).is_err();
+            }
+            FlacRecord {
+                file: file_name(&p.flac),
+                bytes: report.flac_bytes,
+                level: report.level,
+                encoder: report.encoder,
+                decoder: Some(report.decoder),
+                source_sha256,
+                decoded_sha256: Some(report.decoded.sha256),
+                decode_back: "passed".to_string(),
+                pcm_kept,
+                error: None,
+                meaning: flac_check_meaning().to_string(),
+            }
+        }
+        Err(e) => {
+            let partial = p.flac.with_extension("flac.partial");
+            let bytes = fs::metadata(&partial).map_or(0, |m| m.len());
+            let decoded = match &e {
+                FlacError::Mismatch { decoded, .. } => Some(decoded.sha256.clone()),
+                _ => None,
+            };
+            failed(file_name(&partial), bytes, decoded, e.to_string())
+        }
+    };
+    log.with_flac(record)
 }
 
 /// What `rip --all` did.
@@ -393,7 +492,12 @@ pub fn rip_all<T: Transport + ?Sized>(
     let mut not_started = Vec::new();
     for (i, &track) in audio.iter().enumerate() {
         let outcome = rip_track(transport, cancel, &per_track(track), context.clone())?;
-        let stop = matches!(outcome.exit_code, 130 | 3);
+        // Only a cancel or an output that cannot be written ends the run; a FLAC file that
+        // failed its check does not, because the disc is the part that is costly to read again.
+        let stop = matches!(
+            outcome.log.run_status.as_str(),
+            "cancelled" | "output_failed"
+        );
         ripped.push((track, outcome));
         if stop || cancel.is_cancelled() {
             not_started = audio[i + 1..].to_vec();
@@ -435,6 +539,9 @@ pub fn render_all(all: &AllOutcome) -> String {
         }
         if outcome.log.run_status != "completed" {
             line.push_str(&format!(", {}", outcome.log.run_status));
+        }
+        if let Some(f) = &outcome.log.flac {
+            line.push_str(&format!(", FLAC {}", f.decode_back));
         }
         line.push_str(")\n");
         text.push_str(&line);
@@ -492,6 +599,21 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
     }
     if let Some(why) = &log.stop_reason {
         text.push_str(&format!("The run did not finish: {why}\n"));
+    }
+    if let Some(f) = &log.flac {
+        if f.decode_back == "passed" {
+            text.push_str(&format!(
+                "FLAC: {} ({} bytes). Decoded again, the audio is identical to the PCM that was \
+                 read; this does not show the PCM matches the disc as pressed.\n",
+                f.file, f.bytes
+            ));
+        } else {
+            text.push_str(&format!(
+                "FLAC FAILED: {}\nThe PCM was kept; {} may be incomplete.\n",
+                f.error.as_deref().unwrap_or("the check did not pass"),
+                f.file
+            ));
+        }
     }
     text.push_str(&format!(
         "Output: {} ({} bytes, SHA-256 {})\nLog: {} and {}\n",
@@ -716,6 +838,7 @@ mod tests {
             offset: None,
             max_reads: 8,
             media: Some("fake disc".into()),
+            flac: None,
         }
     }
 
@@ -1126,6 +1249,189 @@ mod tests {
             "{}",
             render_all(&all)
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- FLAC output ----
+
+    fn with_flac(dir: &Path, track: u8, delete_pcm: bool) -> RipArgs {
+        RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm,
+            }),
+            ..args(dir, track)
+        }
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        let mut h = PcmHasher::new();
+        h.update(bytes);
+        h.finish().sha256_hex()
+    }
+
+    #[test]
+    fn a_flac_file_is_made_checked_and_logged() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_flac(&dir, 2, false)).unwrap();
+
+        assert_eq!(outcome.exit_code, 0);
+        let decoded = flac_output::decode_digest(&dir.join("track02.flac")).unwrap();
+        assert_eq!(decoded.digest.sha256, sha_of(&expected(3000, 1000)));
+        let flac = outcome.log.flac.as_ref().expect("the log has a flac block");
+        assert_eq!(flac.decode_back, "passed");
+        assert_eq!(flac.source_sha256, outcome.log.output.sha256);
+        assert!(flac.pcm_kept && dir.join("track02.pcm").exists());
+        let json = log_json(&dir, "track02.rip.json");
+        assert_eq!(json["schema_version"], "1.1");
+        assert_eq!(validate_rip_log_json(&json), Ok(()));
+        assert!(fs::read_to_string(dir.join("track02.rip.md"))
+            .unwrap()
+            .contains("## FLAC file"));
+        let text = render_outcome(&outcome);
+        assert!(text.contains("FLAC: track02.flac"), "{text}");
+        assert!(!dir.join("track02.flac.partial").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_the_flag_no_flac_file_or_block_appears() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &args(&dir, 2)).unwrap();
+        assert!(outcome.log.flac.is_none());
+        assert!(!dir.join("track02.flac").exists());
+        assert_eq!(log_json(&dir, "track02.rip.json")["schema_version"], "1.0");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_pcm_removes_the_pcm_only_after_the_check_passed_and_says_so() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_flac(&dir, 2, true)).unwrap();
+
+        assert_eq!(outcome.exit_code, 0);
+        assert!(!dir.join("track02.pcm").exists());
+        assert!(dir.join("track02.flac").exists());
+        assert!(!outcome.log.flac.as_ref().unwrap().pcm_kept);
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        assert!(fs::read_to_string(dir.join("track02.rip.md"))
+            .unwrap()
+            .contains("deleted after the check passed"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_existing_flac_file_stops_the_rip_before_a_sector_is_read() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("track02.flac"), b"keep me").unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let err = rip(&disc, &CancelToken::new(), &with_flac(&dir, 2, false))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("track02.flac") && m.contains("--overwrite")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert_eq!(fs::read(dir.join("track02.flac")).unwrap(), b"keep me");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_makes_no_flac() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.cancel_after = Some((39 + 97 + 10, cancel.clone()));
+        let outcome = rip(&disc, &cancel, &with_flac(&dir, 2, false)).unwrap();
+
+        assert_eq!(outcome.exit_code, 130);
+        assert!(outcome.log.flac.is_none());
+        assert!(!dir.join("track02.flac").exists());
+        assert!(outcome
+            .log
+            .notes
+            .iter()
+            .any(|n| n.contains("no FLAC file was made")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_flac_that_cannot_be_written_is_recorded_as_failed_with_exit_three_and_the_pcm_kept() {
+        let dir = scratch_dir();
+        // A directory where the working file must go makes the encoder fail.
+        fs::create_dir_all(dir.join("track02.flac.partial")).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_flac(&dir, 2, true)).unwrap();
+
+        assert_eq!(outcome.exit_code, 3);
+        assert_eq!(
+            outcome.log.result.status, "secure",
+            "the read itself was fine"
+        );
+        let flac = outcome.log.flac.as_ref().unwrap();
+        assert_eq!(flac.decode_back, "failed");
+        assert!(flac.error.is_some());
+        assert!(flac.pcm_kept, "a failed check must never delete the PCM");
+        assert_eq!(
+            fs::read(dir.join("track02.pcm")).unwrap(),
+            expected(3000, 1000)
+        );
+        assert!(!dir.join("track02.flac").exists());
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        assert!(render_outcome(&outcome).contains("FLAC FAILED"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_makes_a_flac_per_track_and_a_failed_one_does_not_stop_the_others() {
+        let dir = scratch_dir();
+        fs::create_dir_all(dir.join("track02.flac.partial")).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..all_args(&dir)
+        };
+        let all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+
+        assert_eq!(all.ripped.len(), 3, "every track is still ripped");
+        assert_eq!(all.exit_code, 3);
+        assert!(all.not_started.is_empty());
+        assert!(dir.join("track01.flac").exists() && dir.join("track03.flac").exists());
+        assert!(!dir.join("track02.flac").exists());
+        let text = render_all(&all);
+        assert!(
+            text.contains("FLAC passed") && text.contains("FLAC failed"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_flac_check_gives_exit_three_whatever_the_read_status() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let mut log = rip(&disc, &CancelToken::new(), &with_flac(&dir, 2, false))
+            .unwrap()
+            .log;
+        assert_eq!(exit_code_for(&log), 0);
+        log.flac.as_mut().unwrap().decode_back = "failed".into();
+        assert_eq!(exit_code_for(&log), 3);
+        log.run_status = "cancelled".into();
+        assert_eq!(exit_code_for(&log), 130);
         let _ = fs::remove_dir_all(&dir);
     }
 }

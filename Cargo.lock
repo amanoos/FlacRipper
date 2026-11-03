@@ -224,6 +224,7 @@ dependencies = [
  "clap",
  "drive-characterization",
  "drive-discovery",
+ "flac-output",
  "mmc-transport",
  "offset-fetch",
  "secure-rip",

@@ -340,3 +340,59 @@ fn rip_takes_a_track_or_all_but_not_both_and_not_neither() {
         .expect("run discovery");
     assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
 }
+
+#[test]
+fn rip_help_documents_the_flac_options() {
+    let out = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    for flag in ["--flac", "--flac-level", "--delete-pcm"] {
+        assert!(text.contains(flag), "help was: {text}");
+    }
+    assert!(text.contains("decode it again"), "help was: {text}");
+}
+
+#[test]
+fn the_flac_level_and_delete_pcm_need_the_flac_flag() {
+    for extra in [vec!["--flac-level", "3"], vec!["--delete-pcm"]] {
+        let mut args = vec!["rip", "--drive", "G:", "--track", "1"];
+        args.extend(extra.iter().copied());
+        let out = discovery().args(&args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn the_flac_level_is_between_zero_and_eight() {
+    let out = discovery()
+        .args([
+            "rip",
+            "--drive",
+            "G:",
+            "--track",
+            "1",
+            "--flac",
+            "--flac-level",
+            "9",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    // A valid level parses; the run then fails at the drive, not at the arguments.
+    let out = discovery()
+        .args([
+            "rip",
+            "--drive",
+            "Q:",
+            "--track",
+            "1",
+            "--flac",
+            "--flac-level",
+            "8",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
+}
