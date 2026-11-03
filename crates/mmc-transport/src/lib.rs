@@ -7,6 +7,8 @@
 pub mod allowlist;
 mod cancel;
 mod cdb;
+#[cfg(windows)]
+mod console;
 mod fake;
 mod sense;
 #[cfg(windows)]
@@ -17,6 +19,8 @@ mod windows_info;
 
 pub use cancel::CancelToken;
 pub use cdb::Cdb;
+#[cfg(windows)]
+pub use console::cancel_on_ctrl_c;
 pub use fake::{FakeTransport, Reply};
 pub use sense::{Sense, SenseError};
 #[cfg(windows)]

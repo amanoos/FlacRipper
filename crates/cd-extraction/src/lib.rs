@@ -10,7 +10,7 @@ mod units;
 
 pub use checksum::{PcmChecksums, PcmHasher};
 pub use offset::{plan_read, DatabaseConvention, ReadPlan, SampleOffset, Unavailable};
-pub use read::{read_range, ReadError, ReadOptions, ReadSummary};
+pub use read::{read_range, ReadError, ReadFailure, ReadOptions, ReadSummary};
 pub use units::{
     frame_to_lba, frames_to_bytes, lba_to_frame, lba_to_msf, msf_to_lba, Msf, BYTES_PER_FRAME,
     BYTES_PER_SECTOR, FRAMES_PER_SECTOR,

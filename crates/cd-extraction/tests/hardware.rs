@@ -47,3 +47,53 @@ fn first_200_sectors_read_with_the_exact_length_and_stable_checksums() {
         summary.checksums.sha256_hex()
     );
 }
+
+#[test]
+#[ignore = "needs a drive with an audio CD"]
+fn cancelling_a_long_read_returns_promptly_and_reports_what_was_read() {
+    use cd_extraction::ReadError;
+    use std::time::{Duration, Instant};
+
+    let t = open();
+    let cancel = CancelToken::new();
+    let canceller = cancel.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let at = Instant::now();
+        canceller.cancel();
+        at
+    });
+
+    let mut delivered = 0usize;
+    let cancelled_at = Instant::now();
+    let failure = read_range(
+        &t,
+        &cancel,
+        0,
+        40_000, // far more than can be read in 400 ms
+        &ReadOptions::default(),
+        &mut |chunk| {
+            delivered += chunk.len();
+            Ok(())
+        },
+        &mut |_, _| {},
+    )
+    .expect_err("the read must be cancelled");
+    let returned = Instant::now();
+    let cancel_requested = handle.join().unwrap();
+    let latency = returned.duration_since(cancel_requested);
+
+    assert!(matches!(failure.error, ReadError::Cancelled { .. }));
+    assert!(
+        latency < Duration::from_secs(2),
+        "cancel took {latency:?} to take effect"
+    );
+    assert!(failure.partial.sectors < 40_000);
+    // The summary describes exactly the bytes the sink received.
+    assert_eq!(failure.partial.bytes, delivered as u64);
+    println!(
+        "cancelled after {} sectors; read started {:?} before cancel, cancel took {latency:?} to take effect",
+        failure.partial.sectors,
+        cancel_requested.duration_since(cancelled_at)
+    );
+}

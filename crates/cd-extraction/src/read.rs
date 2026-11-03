@@ -71,6 +71,16 @@ pub enum ReadError {
     Cancelled { sectors_read: u32 },
 }
 
+/// A read that stopped early, with a summary of exactly what had been delivered to the sink
+/// before it stopped.
+#[derive(Debug, Error)]
+#[error("{error}")]
+pub struct ReadFailure {
+    #[source]
+    pub error: ReadError,
+    pub partial: ReadSummary,
+}
+
 fn describe_failure(failure: &CommandFailure) -> String {
     match &failure.sense {
         Some(s) => format!("{}, ASC/ASCQ {:02X}/{:02X}", s.key_name(), s.asc, s.ascq),
@@ -83,7 +93,7 @@ fn describe_failure(failure: &CommandFailure) -> String {
 
 /// Read `sectors` sectors starting at `first_lba`, passing each chunk to `sink` and reporting
 /// `(sectors_done, sectors_total)` to `progress`. Stops at the first problem; chunks already
-/// handed to `sink` stay delivered.
+/// handed to `sink` stay delivered and are described by [`ReadFailure::partial`].
 pub fn read_range<T: Transport + ?Sized>(
     transport: &T,
     cancel: &CancelToken,
@@ -92,22 +102,63 @@ pub fn read_range<T: Transport + ?Sized>(
     opts: &ReadOptions,
     sink: &mut dyn FnMut(&[u8]) -> io::Result<()>,
     progress: &mut dyn FnMut(u32, u32),
-) -> Result<ReadSummary, ReadError> {
-    let chunk = opts.chunk_sectors.max(1);
+) -> Result<ReadSummary, ReadFailure> {
     let mut hasher = PcmHasher::new();
     let mut done = 0u32;
+    let outcome = read_chunks(
+        transport,
+        cancel,
+        first_lba,
+        sectors,
+        opts,
+        sink,
+        progress,
+        &mut hasher,
+        &mut done,
+    );
+    let summary = ReadSummary {
+        first_lba,
+        sectors: done,
+        bytes: u64::from(done) * BYTES_PER_SECTOR as u64,
+        checksums: hasher.finish(),
+    };
+    match outcome {
+        Ok(()) => Ok(summary),
+        Err(error) => Err(ReadFailure {
+            error,
+            partial: summary,
+        }),
+    }
+}
 
-    while done < sectors {
+#[allow(clippy::too_many_arguments)]
+fn read_chunks<T: Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+    first_lba: u32,
+    sectors: u32,
+    opts: &ReadOptions,
+    sink: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    progress: &mut dyn FnMut(u32, u32),
+    hasher: &mut PcmHasher,
+    done: &mut u32,
+) -> Result<(), ReadError> {
+    let chunk = opts.chunk_sectors.max(1);
+    while *done < sectors {
         if cancel.is_cancelled() {
-            return Err(ReadError::Cancelled { sectors_read: done });
+            return Err(ReadError::Cancelled {
+                sectors_read: *done,
+            });
         }
-        let count = chunk.min(sectors - done);
-        let lba = first_lba + done;
+        let count = chunk.min(sectors - *done);
+        let lba = first_lba + *done;
         let expected = count as usize * BYTES_PER_SECTOR;
         let cmd = Command::new(Cdb::read_cd(lba, count, false), expected, opts.timeout_ms);
 
         let response = transport.execute(&cmd, cancel).map_err(|e| match e {
-            TransportError::Cancelled => ReadError::Cancelled { sectors_read: done },
+            TransportError::Cancelled => ReadError::Cancelled {
+                sectors_read: *done,
+            },
             source => ReadError::Transport { lba, source },
         })?;
         let data = response
@@ -121,16 +172,11 @@ pub fn read_range<T: Transport + ?Sized>(
             });
         }
 
-        hasher.update(&data);
+        // Only bytes the sink accepted count as read, so the checksums match the output.
         sink(&data).map_err(ReadError::Sink)?;
-        done += count;
-        progress(done, sectors);
+        hasher.update(&data);
+        *done += count;
+        progress(*done, sectors);
     }
-
-    Ok(ReadSummary {
-        first_lba,
-        sectors,
-        bytes: u64::from(sectors) * BYTES_PER_SECTOR as u64,
-        checksums: hasher.finish(),
-    })
+    Ok(())
 }

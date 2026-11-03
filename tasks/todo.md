@@ -65,7 +65,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (fake); HW `read_track1`.
   - Deps: T6, T7 · Files: `crates/cd-extraction/src/{read,checksum}.rs`, `crates/discovery-app/src/read_test.rs`
 
-- [ ] **T9: Read errors, cancel, partial results** (S)
+- [x] **T9: Read errors, cancel, partial results** (S)
   - Medium errors → structured error with LBA + sense key/ASC/ASCQ; Ctrl-C/`CancelToken` mid-track keeps data read so far.
   - Accept: fake scenarios (medium error mid-range, timeout, cancel) produce expected partial result and error; no panic/hang.
   - Verify: Test; HW cancel during read returns < 2 s.

@@ -43,8 +43,6 @@ enum Cmd {
     },
 }
 
-/// Exit code for a usage problem (see SPEC-discovery-app.md); clap uses the same code.
-const EXIT_USAGE: u8 = 2;
 /// Exit code for "no drive / no access / device error".
 const EXIT_DEVICE: u8 = 3;
 
@@ -64,13 +62,9 @@ fn main() -> ExitCode {
             overwrite,
         } => match read_test::run(drive, track, &out, overwrite) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(read_test::Failure::Usage(m)) => {
-                eprintln!("error: {m}");
-                ExitCode::from(EXIT_USAGE)
-            }
-            Err(read_test::Failure::Device(m)) => {
-                eprintln!("error: {m}");
-                ExitCode::from(EXIT_DEVICE)
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
             }
         },
     }

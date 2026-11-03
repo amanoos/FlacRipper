@@ -56,6 +56,10 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 | `windows` crate API churn / SetupAPI complexity for driver version | Low | Isolate in `drive-discovery::windows_info`; fixture-test property parsing |
 | Hardware tests untestable in CI | Med | Parsing + fake-transport coverage ≥80%; manual hardware checklist in T18 |
 
+## Findings from hardware
+- READ TOC format 5 (CD-Text) takes about 6.4 s on the DUD1N even on a disc without CD-Text; every other command takes milliseconds. `read-test` therefore uses a TOC-only probe (T9). Report the timing in T10.
+- Real Ctrl-C verified end to end (exit code 130, process ends 0.14 s later, partial file checksummed).
+
 ## Open questions
 - Drive serial number (feature 0x0108) arrives inside GET CONFIGURATION raw bytes on the DUD1N. Decide in T10 whether reports redact it (SPEC says ask first before reading serial data). Do not commit raw dumps containing it.
 - Offset snapshot source and licensing (T12 resolves; may need your decision).

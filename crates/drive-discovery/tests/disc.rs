@@ -91,3 +91,32 @@ fn unparseable_toc_is_unknown_with_the_parse_reason() {
     assert!(disc.toc.source.contains("truncated"));
     assert!(disc.cd_text.source.contains("timed out"));
 }
+
+#[test]
+fn probe_toc_reads_only_the_toc_and_never_asks_for_cd_text() {
+    use drive_discovery::probe_toc;
+    use mmc_transport::Cdb;
+
+    let fake = FakeTransport::new();
+    fake.push(Reply::Data(AUDIO.to_vec()));
+
+    let info = probe_toc(&fake, &CancelToken::new());
+
+    assert_eq!(fake.executed_cdbs(), vec![Cdb::read_toc(0, false, 1, 804)]);
+    assert_eq!(info.toc.value.as_ref().unwrap().tracks.len(), 3);
+    assert_eq!(info.toc.evidence, Evidence::Advertised);
+    assert_eq!(info.command_log.len(), 1);
+}
+
+#[test]
+fn probe_toc_failure_is_unknown_with_the_reason() {
+    use drive_discovery::probe_toc;
+
+    let fake = FakeTransport::new();
+    fake.push(Reply::CheckCondition(Sense::parse(NO_MEDIA).unwrap()));
+    let info = probe_toc(&fake, &CancelToken::new());
+    assert!(info.toc.value.is_none());
+    assert_eq!(info.toc.evidence, Evidence::Unknown);
+    assert!(info.toc.source.contains("NOT READY"));
+    assert!(info.command_log[0].is_failure());
+}

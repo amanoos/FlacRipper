@@ -13,7 +13,7 @@ pub use capabilities::{
     probe_capabilities, Capabilities, Capacity, CommandOutcome, CommandRecord, MediaState,
 };
 pub use cdtext::{parse_cd_text, CdText, CdTextTrack};
-pub use disc::{probe_disc, DiscInfo};
+pub use disc::{probe_disc, probe_toc, DiscInfo, TocInfo};
 pub use drive_info::{DriveInfo, WindowsDriverInfo};
 pub use evidence::{Evidence, Evidenced};
 pub use features::{

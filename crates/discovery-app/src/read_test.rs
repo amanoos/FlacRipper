@@ -4,9 +4,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cd_extraction::{read_range, ReadOptions, ReadSummary};
-use drive_discovery::{probe_disc, Toc};
-use mmc_transport::{CancelToken, SptiTransport};
+use cd_extraction::{read_range, ReadError, ReadOptions, ReadSummary};
+use drive_discovery::{probe_toc, Toc};
+use mmc_transport::{cancel_on_ctrl_c, CancelToken, SptiTransport};
 
 const SECTORS_PER_SECOND: f64 = 75.0;
 
@@ -15,12 +15,14 @@ const SECTORS_PER_SECOND: f64 = 75.0;
 pub enum Failure {
     Usage(String),
     Device(String),
+    /// Stopped by Ctrl-C; the message says what had been read.
+    Cancelled(String),
 }
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Usage(m) | Failure::Device(m) => f.write_str(m),
+            Failure::Usage(m) | Failure::Device(m) | Failure::Cancelled(m) => f.write_str(m),
         }
     }
 }
@@ -74,13 +76,47 @@ pub fn render_summary(track: u8, s: &ReadSummary, path: &Path, elapsed: Duration
     )
 }
 
+/// Exit codes from SPEC-discovery-app.md.
+pub fn exit_code(failure: &Failure) -> u8 {
+    match failure {
+        Failure::Usage(_) => 2,
+        Failure::Device(_) => 3,
+        Failure::Cancelled(_) => 130,
+    }
+}
+
+/// What a read that stopped early had delivered, with checksums of exactly that data.
+pub fn render_partial(p: &ReadSummary, total_sectors: u32, path: &Path) -> String {
+    if p.sectors == 0 {
+        return format!(
+            "Partial output kept at {}: nothing was read.\n",
+            path.display()
+        );
+    }
+    [
+        format!(
+            "Read before stopping: {} of {total_sectors} sectors ({} bytes)",
+            p.sectors, p.bytes
+        ),
+        format!("Checksums of the partial data ({}):", p.scope()),
+        format!("  CRC32:   {:08X}", p.checksums.crc32),
+        format!("  SHA-256: {}", p.checksums.sha256_hex()),
+        format!("Partial output kept at {}", path.display()),
+    ]
+    .join("\n")
+        + "\n"
+}
+
 /// Read one audio track to a raw PCM file and print its checksums.
 pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<(), Failure> {
     let device = |e: &dyn fmt::Display| Failure::Device(e.to_string());
     let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
     let cancel = CancelToken::new();
+    if let Err(e) = cancel_on_ctrl_c(&cancel) {
+        eprintln!("warning: Ctrl-C will not stop the read cleanly: {e}");
+    }
 
-    let disc = probe_disc(&transport, &cancel);
+    let disc = probe_toc(&transport, &cancel);
     let toc = disc.toc.value.as_ref().ok_or_else(|| {
         Failure::Device(format!(
             "cannot read the table of contents: {}",
@@ -135,10 +171,18 @@ pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<()
             );
             Ok(())
         }
-        Err(e) => Err(Failure::Device(format!(
-            "{e}\npartial output kept at {}",
-            path.display()
-        ))),
+        Err(failure) => {
+            let report = render_partial(&failure.partial, sectors, &path);
+            let message = format!(
+                "{}
+{report}",
+                failure.error
+            );
+            Err(match failure.error {
+                ReadError::Cancelled { .. } => Failure::Cancelled(message),
+                _ => Failure::Device(message),
+            })
+        }
     }
 }
 
@@ -237,5 +281,64 @@ mod tests {
         // 15000 sectors = 200 s of audio, read in 10 s.
         let text = render_summary(3, &summary(), Path::new("x.pcm"), Duration::from_secs(10));
         assert!(text.contains("20.0x"), "{text}");
+    }
+
+    fn partial(sectors: u32) -> ReadSummary {
+        ReadSummary {
+            first_lba: 100,
+            sectors,
+            bytes: u64::from(sectors) * 2352,
+            checksums: PcmChecksums {
+                crc32: 0x1234,
+                sha256: [0xCD; 32],
+            },
+        }
+    }
+
+    #[test]
+    fn partial_report_says_how_much_was_read_and_checksums_exactly_that() {
+        let text = render_partial(&partial(12), 100, Path::new("reports/track01.pcm"));
+        assert!(text.contains("12 of 100 sectors"), "{text}");
+        assert!(text.contains("28224 bytes"), "{text}");
+        assert!(text.contains("LBA 100..111"), "{text}");
+        assert!(text.contains("CRC32:   00001234"), "{text}");
+        assert!(
+            text.contains(&format!("SHA-256: {}", "cd".repeat(32))),
+            "{text}"
+        );
+        assert!(text.contains("kept at reports"), "{text}");
+    }
+
+    #[test]
+    fn partial_report_for_nothing_read_does_not_quote_checksums() {
+        let text = render_partial(&partial(0), 100, Path::new("x.pcm"));
+        assert!(text.contains("nothing was read"), "{text}");
+        assert!(!text.contains("SHA-256"), "{text}");
+    }
+
+    #[test]
+    fn each_failure_kind_has_its_own_exit_code() {
+        assert_eq!(exit_code(&Failure::Usage("x".into())), 2);
+        assert_eq!(exit_code(&Failure::Device("x".into())), 3);
+        assert_eq!(exit_code(&Failure::Cancelled("x".into())), 130);
+    }
+
+    #[test]
+    fn partial_report_is_exactly_five_clean_lines() {
+        let text = render_partial(&partial(12), 100, Path::new("out.pcm"));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 5, "{text:?}");
+        assert!(
+            lines[0].starts_with("Read before stopping: 12 of 100 sectors"),
+            "{text:?}"
+        );
+        assert!(
+            lines[1].starts_with("Checksums of the partial data"),
+            "{text:?}"
+        );
+        assert!(lines[2].starts_with("  CRC32:   "), "{text:?}");
+        assert!(lines[3].starts_with("  SHA-256: "), "{text:?}");
+        assert!(lines[4].starts_with("Partial output kept at "), "{text:?}");
+        assert!(text.ends_with('\n') && !text.contains("\n\n"), "{text:?}");
     }
 }
