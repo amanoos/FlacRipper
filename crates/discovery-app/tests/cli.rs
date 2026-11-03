@@ -312,3 +312,31 @@ fn online_lookups_cannot_be_combined_with_an_offsets_file() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("cannot be used with"), "stderr was: {err}");
 }
+
+#[test]
+fn rip_help_documents_all() {
+    let out = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--all"), "help was: {text}");
+    assert!(text.contains("every audio track"), "help was: {text}");
+}
+
+#[test]
+fn rip_takes_a_track_or_all_but_not_both_and_not_neither() {
+    for args in [
+        vec!["rip", "--drive", "G:"],
+        vec!["rip", "--drive", "G:", "--all", "--track", "2"],
+    ] {
+        let out = discovery().args(&args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    // --all alone parses; the run then fails to open a drive that does not exist (exit 3).
+    let out = discovery()
+        .args(["rip", "--drive", "Q:", "--all"])
+        .output()
+        .expect("run discovery");
+    assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
+}

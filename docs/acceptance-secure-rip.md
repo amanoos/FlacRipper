@@ -35,6 +35,22 @@ The hashes are identical between the two rips and equal to the eight-pass `read-
 | 6 | Default offset none; any applied offset recorded as unvalidated | Pass | `rip_cmd` offset tests; validator rejects `validated_for_physical_drive: true`; offsets that reach outside the disc are refused, not zero-filled |
 | 7 | Lint, format, workspace tests and hardware suite pass; no new dependencies | Pass for lint, format, tests | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo test --workspace`. No new external crates (only `serde`, `serde_json`, `sha2` which were already in the workspace). The ignored hardware suite (`--features hardware -- --ignored --test-threads=1`) passed with 0 failures after R4, and the four rips above are the hardware evidence for this module |
 
+## `rip --all` on the DUD1N (2026-11-03)
+
+`discovery rip --drive G: --all --out reports/rips-all --media "Clean audio CD, 7 tracks (user-supplied)"`, release build, exit code 0.
+
+| Track | Sectors | Status |
+|---|---|---|
+| 1 | 43 435 | secure |
+| 2 | 21 932 | secure |
+| 3 | 56 033 | secure |
+| 4 | 29 202 | secure |
+| 5 | 28 455 | secure |
+| 6 | 24 805 | secure |
+| 7 | 63 553 | secure |
+
+The sectors add up to 267 415, the lead-out LBA, so every sector of the disc was ripped. Tracks 2 and 4 have the same SHA-256 as in the single-track rips above (`87cc8844...`, `93f5e3b1...`). No sector needed a retry. Each track has its own `.pcm`, `.rip.json` and `.rip.md`. The disc has no data track, so skipping data tracks and the cancel path of `--all` are covered by the fake-transport tests only.
+
 ## Not demonstrated
 
 - Behaviour on a scratched disc or a second drive: **pending media.** Retry, inconsistent and unreadable paths are covered only by the fake transport.

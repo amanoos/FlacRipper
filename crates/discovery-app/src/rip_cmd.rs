@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cd_extraction::{
-    lba_to_frame, plan_read, PcmHasher, SampleOffset, BYTES_PER_FRAME, FRAMES_PER_SECTOR,
+    lba_to_frame, plan_read, PcmHasher, ReadPlan, SampleOffset, BYTES_PER_FRAME, FRAMES_PER_SECTOR,
 };
 use drive_characterization::{format_utc, SystemInfo, ToolInfo};
-use drive_discovery::{probe_toc, read_inquiry, DriveInfo};
+use drive_discovery::{probe_toc, read_inquiry, DriveInfo, Toc};
 use mmc_transport::{
     cancel_on_ctrl_c, is_elevated, windows_device_info, windows_version, CancelToken,
     SptiTransport, Transport,
@@ -36,6 +36,7 @@ pub struct RipArgs {
 }
 
 /// Who and when, supplied by the caller so the same input gives the same log.
+#[derive(Clone)]
 pub struct RipContext {
     pub drive: DriveInfo,
     pub tool: ToolInfo,
@@ -117,38 +118,26 @@ fn open_new(path: &Path, overwrite: bool) -> io::Result<File> {
     options.open(path)
 }
 
-/// Read `args.track` securely and write `trackNN.pcm`, `trackNN.rip.json` and `trackNN.rip.md`.
-/// A run that stops early leaves `trackNN.pcm.partial` and a log that says so.
-pub fn rip_track<T: Transport + ?Sized>(
-    transport: &T,
-    cancel: &CancelToken,
-    args: &RipArgs,
-    context: RipContext,
-) -> Result<RipOutcome, Failure> {
-    let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
+/// Where a track is and which raw sectors hold its audio at the requested offset.
+struct TrackPlan {
+    first_lba: u32,
+    sectors: u32,
+    pre_emphasis: Option<bool>,
+    read: ReadPlan,
+}
 
-    let disc = probe_toc(transport, cancel);
-    let toc = disc.toc.value.as_ref().ok_or_else(|| {
-        Failure::Device(format!(
-            "cannot read the table of contents: {}",
-            disc.toc.source
-        ))
-    })?;
-    let leadout = toc.leadout_lba.ok_or_else(|| {
-        Failure::Device("the table of contents has no lead-out, so the disc size is unknown".into())
-    })?;
-    let (first_lba, track_sectors) = select_track(toc, args.track).map_err(Failure::Usage)?;
+/// Locate `args.track` and plan its read. Frames the drive cannot return at this offset are an
+/// error, never zero-filled.
+fn plan_track(toc: &Toc, leadout: u32, args: &RipArgs) -> Result<TrackPlan, Failure> {
+    let (first_lba, sectors) = select_track(toc, args.track).map_err(Failure::Usage)?;
     let pre_emphasis = toc
         .tracks
         .iter()
         .find(|t| t.number == args.track)
         .map(|t| t.pre_emphasis);
-
-    // Which raw sectors hold the track at this offset. Frames the drive cannot return are an
-    // error, never zero-filled.
     let offset = SampleOffset(args.offset.unwrap_or(0));
-    let frames = u64::from(track_sectors) * u64::from(FRAMES_PER_SECTOR);
-    let plan = plan_read(
+    let frames = u64::from(sectors) * u64::from(FRAMES_PER_SECTOR);
+    let read = plan_read(
         lba_to_frame(i64::from(first_lba)),
         u32::try_from(frames).map_err(|_| Failure::Usage("the track is too long".into()))?,
         offset,
@@ -161,18 +150,68 @@ pub fn rip_track<T: Transport + ?Sized>(
             offset.0, args.track
         ))
     })?;
+    Ok(TrackPlan {
+        first_lba,
+        sectors,
+        pre_emphasis,
+        read,
+    })
+}
 
+/// Refuse to replace existing output unless `--overwrite` was given.
+fn check_outputs(args: &RipArgs) -> Result<(), Failure> {
+    if args.overwrite {
+        return Ok(());
+    }
     let p = paths(&args.out_dir, args.track);
-    if !args.overwrite {
-        for path in [&p.pcm, &p.json, &p.markdown] {
-            if path.exists() {
-                return Err(Failure::Usage(format!(
-                    "{} already exists; pass --overwrite to replace it",
-                    path.display()
-                )));
-            }
+    for path in [&p.pcm, &p.json, &p.markdown] {
+        if path.exists() {
+            return Err(Failure::Usage(format!(
+                "{} already exists; pass --overwrite to replace it",
+                path.display()
+            )));
         }
     }
+    Ok(())
+}
+
+/// The table of contents and lead-out, or why the disc cannot be ripped.
+fn read_disc<T: Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+) -> Result<(Toc, u32), Failure> {
+    let disc = probe_toc(transport, cancel);
+    let toc = disc.toc.value.ok_or_else(|| {
+        Failure::Device(format!(
+            "cannot read the table of contents: {}",
+            disc.toc.source
+        ))
+    })?;
+    let leadout = toc.leadout_lba.ok_or_else(|| {
+        Failure::Device("the table of contents has no lead-out, so the disc size is unknown".into())
+    })?;
+    Ok((toc, leadout))
+}
+
+/// Read `args.track` securely and write `trackNN.pcm`, `trackNN.rip.json` and `trackNN.rip.md`.
+/// A run that stops early leaves `trackNN.pcm.partial` and a log that says so.
+pub fn rip_track<T: Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+    args: &RipArgs,
+    context: RipContext,
+) -> Result<RipOutcome, Failure> {
+    let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
+
+    let (toc, leadout) = read_disc(transport, cancel)?;
+    let TrackPlan {
+        first_lba,
+        sectors: track_sectors,
+        pre_emphasis,
+        read: plan,
+    } = plan_track(&toc, leadout, args)?;
+    check_outputs(args)?;
+    let p = paths(&args.out_dir, args.track);
     fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
     let partial = open_new(&p.partial, true)
         .map_err(|e| Failure::Device(format!("cannot create {}: {e}", p.partial.display())))?;
@@ -301,6 +340,129 @@ pub fn rip_track<T: Transport + ?Sized>(
     })
 }
 
+/// What `rip --all` did.
+pub struct AllOutcome {
+    pub ripped: Vec<(u8, RipOutcome)>,
+    /// Data tracks on the disc, not ripped.
+    pub skipped_data: Vec<u8>,
+    /// Audio tracks never started because the run stopped first.
+    pub not_started: Vec<u8>,
+    /// The worst result: 130 cancelled, then 3, then 1, else 0.
+    pub exit_code: u8,
+}
+
+/// Rip every audio track of the disc, one after another, each with its own PCM file and log.
+///
+/// Everything that can be known in advance is checked before the first sector is read: that
+/// the disc has audio, that no output would be replaced, and that the offset (if any) is
+/// reachable for every track. A track that comes out `uncertain` or `incomplete` does not stop
+/// the others; a cancel or a failure to write output does.
+pub fn rip_all<T: Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+    base: &RipArgs,
+    context: RipContext,
+) -> Result<AllOutcome, Failure> {
+    let (toc, leadout) = read_disc(transport, cancel)?;
+    let audio: Vec<u8> = toc
+        .tracks
+        .iter()
+        .filter(|t| t.is_audio)
+        .map(|t| t.number)
+        .collect();
+    let skipped_data: Vec<u8> = toc
+        .tracks
+        .iter()
+        .filter(|t| !t.is_audio)
+        .map(|t| t.number)
+        .collect();
+    if audio.is_empty() {
+        return Err(Failure::Usage("the disc has no audio track to rip".into()));
+    }
+    let per_track = |track: u8| RipArgs {
+        track,
+        ..base.clone()
+    };
+    for &track in &audio {
+        let args = per_track(track);
+        plan_track(&toc, leadout, &args)?;
+        check_outputs(&args)?;
+    }
+
+    let mut ripped = Vec::new();
+    let mut not_started = Vec::new();
+    for (i, &track) in audio.iter().enumerate() {
+        let outcome = rip_track(transport, cancel, &per_track(track), context.clone())?;
+        let stop = matches!(outcome.exit_code, 130 | 3);
+        ripped.push((track, outcome));
+        if stop || cancel.is_cancelled() {
+            not_started = audio[i + 1..].to_vec();
+            break;
+        }
+    }
+
+    let codes: Vec<u8> = ripped.iter().map(|(_, o)| o.exit_code).collect();
+    let exit_code = [130u8, 3, 1]
+        .into_iter()
+        .find(|c| codes.contains(c))
+        .unwrap_or(0);
+    Ok(AllOutcome {
+        ripped,
+        skipped_data,
+        not_started,
+        exit_code,
+    })
+}
+
+/// A short account of a whole-disc rip for the terminal.
+pub fn render_all(all: &AllOutcome) -> String {
+    let mut text = String::new();
+    for (track, outcome) in &all.ripped {
+        let c = &outcome.log.result.counts;
+        let mut line = format!(
+            "Track {track}: {} ({} sectors",
+            outcome.log.result.status, c.expected
+        );
+        for (n, what) in [
+            (c.verified_after_retries, "after retries"),
+            (c.inconsistent, "inconsistent"),
+            (c.unconfirmed, "unconfirmed"),
+            (c.unreadable, "unreadable"),
+        ] {
+            if n > 0 {
+                line.push_str(&format!(", {n} {what}"));
+            }
+        }
+        if outcome.log.run_status != "completed" {
+            line.push_str(&format!(", {}", outcome.log.run_status));
+        }
+        line.push_str(")\n");
+        text.push_str(&line);
+    }
+    if !all.skipped_data.is_empty() {
+        text.push_str(&format!(
+            "Skipped data track(s): {}\n",
+            join_numbers(&all.skipped_data)
+        ));
+    }
+    if !all.not_started.is_empty() {
+        text.push_str(&format!(
+            "Not started: track(s) {}\n",
+            join_numbers(&all.not_started)
+        ));
+    }
+    text.push_str("Each track has its own .pcm and .rip.json/.rip.md; see the log for details.\n");
+    text
+}
+
+fn join_numbers(numbers: &[u8]) -> String {
+    numbers
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A short account of a finished rip for the terminal.
 pub fn render_outcome(outcome: &RipOutcome) -> String {
     let log = &outcome.log;
@@ -367,6 +529,33 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
     let outcome = rip_track(&transport, &cancel, args, context)?;
     print!("{}", render_outcome(&outcome));
     Ok(outcome)
+}
+
+pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
+    let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
+    let windows = windows_device_info(drive).map_err(|e| e.to_string());
+    let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
+    let cancel = CancelToken::new();
+    if let Err(e) = cancel_on_ctrl_c(&cancel) {
+        eprintln!("warning: Ctrl-C will not stop the rip cleanly: {e}");
+    }
+    let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let context = RipContext {
+        drive: DriveInfo::from_parts(drive, inquiry, windows),
+        tool: tool_info(),
+        system: SystemInfo {
+            windows_version: windows_version(),
+            architecture: std::env::consts::ARCH.to_string(),
+            elevated: is_elevated(),
+        },
+        generated_utc: format_utc(now),
+    };
+    let all = rip_all(&transport, &cancel, args, context)?;
+    print!("{}", render_all(&all));
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -781,6 +970,162 @@ mod tests {
         assert_eq!(exit_code_for(&log), 3);
         log.run_status = "cancelled".into();
         assert_eq!(exit_code_for(&log), 130);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- rip --all ----
+
+    fn all_args(dir: &Path) -> RipArgs {
+        args(dir, 0)
+    }
+
+    fn rip_everything(
+        disc: &SimDisc,
+        cancel: &CancelToken,
+        a: &RipArgs,
+    ) -> Result<AllOutcome, Failure> {
+        rip_all(disc, cancel, a, context())
+    }
+
+    #[test]
+    fn all_audio_tracks_are_ripped_each_with_its_own_log() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+
+        assert_eq!(all.exit_code, 0);
+        assert_eq!(all.ripped.len(), 3);
+        for (track, first, sectors) in [(1u8, 0u32, 3000u32), (2, 3000, 1000), (3, 4000, 3000)] {
+            assert_eq!(
+                fs::read(dir.join(format!("track{track:02}.pcm"))).unwrap(),
+                expected(first, sectors),
+                "track {track}"
+            );
+            assert!(dir.join(format!("track{track:02}.rip.json")).exists());
+        }
+        assert!(all.skipped_data.is_empty() && all.not_started.is_empty());
+        let text = render_all(&all);
+        assert!(
+            text.contains("Track 1: secure") || text.contains("1  secure"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_tracks_are_skipped_and_named() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(toc_bytes(&[(1, 0, 0), (2, 4, 3000), (3, 0, 4000)], LEADOUT));
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+        assert_eq!(all.skipped_data, vec![2]);
+        assert_eq!(
+            all.ripped.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert!(!dir.join("track02.pcm").exists());
+        assert!(
+            render_all(&all).contains("data track"),
+            "{}",
+            render_all(&all)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disc_with_no_audio_track_is_a_usage_error() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(toc_bytes(&[(1, 4, 0)], 4000));
+        let err = rip_everything(&disc, &CancelToken::new(), &all_args(&dir))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("no audio track")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_existing_output_for_any_track_stops_everything_before_a_sector_is_read() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("track03.pcm"), b"keep me").unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let err = rip_everything(&disc, &CancelToken::new(), &all_args(&dir))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("track03.pcm") && m.contains("--overwrite")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track01.pcm").exists(), "nothing is half-ripped");
+        assert_eq!(fs::read(dir.join("track03.pcm")).unwrap(), b"keep me");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_offset_that_one_track_cannot_take_stops_everything_up_front() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            offset: Some(6),
+            ..all_args(&dir)
+        };
+        // The last track ends at the lead-out, so +6 needs frames past it.
+        let err = rip_everything(&disc, &CancelToken::new(), &a)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("track 3")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_bad_sector_in_one_track_does_not_stop_the_others() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.bad.insert(3500);
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+        assert_eq!(all.ripped.len(), 3);
+        assert_eq!(all.exit_code, 1);
+        let statuses: Vec<&str> = all
+            .ripped
+            .iter()
+            .map(|(_, o)| o.log.result.status.as_str())
+            .collect();
+        assert_eq!(statuses, vec!["secure", "incomplete", "secure"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelling_stops_the_run_and_lists_the_tracks_not_started() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        // Track 1 = 3000 sectors = 116 commands per pass plus 97 for the flush. Track 2 = 39 per
+        // pass: cancel 10 commands into its second pass.
+        disc.cancel_after = Some((2 * 116 + 97 + 39 + 97 + 10, cancel.clone()));
+        let all = rip_everything(&disc, &cancel, &all_args(&dir)).unwrap();
+
+        assert_eq!(all.exit_code, 130);
+        assert_eq!(
+            all.ripped.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(all.not_started, vec![3]);
+        assert_eq!(all.ripped[0].1.log.run_status, "completed");
+        assert_eq!(all.ripped[1].1.log.run_status, "cancelled");
+        assert!(dir.join("track01.pcm").exists());
+        assert!(dir.join("track02.pcm.partial").exists());
+        assert!(!dir.join("track03.pcm").exists() && !dir.join("track03.rip.json").exists());
+        assert!(
+            render_all(&all).contains("Not started"),
+            "{}",
+            render_all(&all)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

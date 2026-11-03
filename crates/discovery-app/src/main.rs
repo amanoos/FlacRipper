@@ -99,8 +99,12 @@ enum Cmd {
         #[arg(long, value_parser = probe::parse_drive)]
         drive: char,
         /// Track number to rip (must be an audio track)
-        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
-        track: u8,
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99), required_unless_present = "all")]
+        track: Option<u8>,
+        /// Rip every audio track on the disc, one after another (data tracks are skipped). All
+        /// outputs and offsets are checked before the first sector is read
+        #[arg(long, conflicts_with = "track")]
+        all: bool,
         /// Directory for the .pcm file and the rip log
         #[arg(long, default_value = "rips")]
         out: PathBuf,
@@ -221,6 +225,7 @@ fn main() -> ExitCode {
         Cmd::Rip {
             drive,
             track,
+            all,
             out,
             overwrite,
             offset,
@@ -228,15 +233,21 @@ fn main() -> ExitCode {
             media,
         } => {
             let args = rip_cmd::RipArgs {
-                track,
+                // Unused by --all, which sets it for each track.
+                track: track.unwrap_or(0),
                 out_dir: out,
                 overwrite,
                 offset,
                 max_reads,
                 media,
             };
-            match rip_cmd::run(drive, &args) {
-                Ok(outcome) => ExitCode::from(outcome.exit_code),
+            let result = if all {
+                rip_cmd::run_all(drive, &args).map(|outcome| outcome.exit_code)
+            } else {
+                rip_cmd::run(drive, &args).map(|outcome| outcome.exit_code)
+            };
+            match result {
+                Ok(code) => ExitCode::from(code),
                 Err(failure) => {
                     eprintln!("error: {failure}");
                     ExitCode::from(read_test::exit_code(&failure))

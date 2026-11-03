@@ -163,3 +163,5 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 
 ### Checkpoint 5 — secure-rip complete (gate)
 - [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [x] Human reviews a real rip log (2026-11-03) · [ ] Human decides next module (flac-output, verification)
+
+- [x] **R6: `rip --all`** (S, user request 2026-11-03) — whole-disc rip with up-front checks; fake-transport tests for all tracks, data tracks skipped, existing output, unreachable offset, a bad sector in one track, cancel with tracks not started. Hardware run: see `docs/acceptance-secure-rip.md`.

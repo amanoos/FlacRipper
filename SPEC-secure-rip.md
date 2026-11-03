@@ -22,7 +22,7 @@ Build:  cargo build --release -p discovery-app
 Test:   cargo test --workspace
 Lint:   cargo clippy --workspace --all-targets -- -D warnings ; cargo fmt --all --check
 HW:     cargo test --workspace --features hardware --no-fail-fast -- --ignored --test-threads=1
-Run:    discovery rip --drive G: --track 2 --out rips [--offset N] [--max-attempts N] [--media "text"] [--overwrite]
+Run:    discovery rip --drive G: (--track 2 | --all) --out rips [--offset N] [--max-reads N] [--media "text"] [--overwrite]
 ```
 
 ## Behavior
@@ -92,3 +92,8 @@ pub fn secure_read<T: Transport + ?Sized>(
 2. **Whole disc:** one track per command in this first version, or also `--all` into a folder?
 3. **Offset default:** apply no offset (my recommendation, because it is unvalidated) or apply the database +6 and log it as unvalidated?
 4. **Inconsistent sectors:** keep the most frequent value in the PCM (my recommendation, flagged in the log) or write silence as for unreadable ones?
+
+## Decisions and changes after approval
+- **`--all` (2026-11-03, user):** the first version ripped one track per command; the user then asked for `--all`. `rip --all` probes the disc once, skips data tracks (named in the summary), and before reading anything checks that the disc has audio, that no track's output exists (without `--overwrite`) and that any `--offset` is reachable for every track. It then rips the audio tracks in order, each with its own PCM and log. A track that is `uncertain` or `incomplete` does not stop the others; a cancel (130) or a failure to write output (3) does, and the tracks not started are listed. The exit code is the worst of: 130, 3, 1, else 0. There is no combined disc log yet.
+- **Unconfirmed outcome:** a sector read once successfully and failing on every other read is `unconfirmed`, not `inconsistent` or `verified`. It makes the track `incomplete`.
+- **Read range in the log:** the log records the raw sectors read (`settings.read_first_lba`, `read_sectors`), which is one sector longer than the track when an offset is applied.
