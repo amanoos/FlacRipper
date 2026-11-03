@@ -18,8 +18,8 @@ pub use engine::{
 };
 pub use flush::{choose_flush_region, FlushRegion, FLUSH_SECTORS};
 pub use log::{
-    status_meaning, to_json, OffsetApplied, OutputFile, OutputInfo, RipLog, RipLogInput, TrackInfo,
-    SCHEMA_VERSION,
+    flac_check_meaning, status_meaning, to_json, FlacRecord, OffsetApplied, OutputFile, OutputInfo,
+    RipLog, RipLogInput, TrackInfo, SCHEMA_VERSION, SCHEMA_VERSION_FLAC,
 };
 pub use markdown::render_rip_markdown;
 pub use validate::validate_rip_log_json;

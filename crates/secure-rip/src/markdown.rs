@@ -167,6 +167,37 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
     let _ = writeln!(out, "- CRC-32: {}", o.crc32);
     let _ = writeln!(out, "- Scope: {}", o.scope);
 
+    if let Some(f) = &log.flac {
+        let _ = writeln!(out, "\n## FLAC file\n");
+        let _ = writeln!(out, "- File: {}", f.file);
+        let _ = writeln!(out, "- Size: {} bytes", f.bytes);
+        let _ = writeln!(out, "- Compression level: {}", f.level);
+        let _ = writeln!(out, "- Encoder: {}", f.encoder);
+        let _ = writeln!(
+            out,
+            "- Decoder used for the check: {}",
+            f.decoder.as_deref().unwrap_or("none (decoding failed)")
+        );
+        let _ = writeln!(out, "- Decode-back check: {}", f.decode_back);
+        let _ = writeln!(out, "- PCM SHA-256 (source): {}", f.source_sha256);
+        if let Some(d) = &f.decoded_sha256 {
+            let _ = writeln!(out, "- PCM SHA-256 (decoded from the FLAC): {d}");
+        }
+        if let Some(e) = &f.error {
+            let _ = writeln!(out, "- Error: {e}");
+        }
+        let _ = writeln!(
+            out,
+            "- The PCM file was {}.",
+            if f.pcm_kept {
+                "kept"
+            } else {
+                "deleted after the check passed"
+            }
+        );
+        let _ = writeln!(out, "- {}", f.meaning);
+    }
+
     let d = &log.drive;
     let _ = writeln!(out, "\n## Drive\n");
     match &d.identity.value {

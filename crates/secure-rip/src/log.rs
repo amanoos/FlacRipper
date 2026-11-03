@@ -16,6 +16,8 @@ use crate::flush::FLUSH_SECTORS;
 
 /// Bump the major number for a breaking change to the JSON layout, the minor for additions.
 pub const SCHEMA_VERSION: &str = "1.0";
+/// Logs that carry a `flac` block; logs without one stay at [`SCHEMA_VERSION`].
+pub const SCHEMA_VERSION_FLAC: &str = "1.1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackInfo {
@@ -137,6 +139,35 @@ pub struct ResultRecord {
     pub flush_failures: u32,
 }
 
+/// What the decode-back check of a FLAC file proves, in words. Always says what it is not.
+pub fn flac_check_meaning() -> &'static str {
+    "the FLAC file was decoded again and the audio compared with the PCM that was read from the \
+     disc. It shows the FLAC holds exactly that PCM. It does not show the PCM matches the \
+     disc as pressed or any database."
+}
+
+/// The FLAC file made from the PCM, and the result of decoding it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlacRecord {
+    /// The finished `.flac`, or the `.flac.partial` left behind by a failed check.
+    pub file: String,
+    pub bytes: u64,
+    pub level: u8,
+    pub encoder: String,
+    /// The library that decoded the file; absent when decoding failed before one was chosen.
+    pub decoder: Option<String>,
+    /// SHA-256 of the PCM that was encoded; always the same as `output.sha256`.
+    pub source_sha256: String,
+    /// SHA-256 of the audio obtained by decoding the file; absent when decoding failed.
+    pub decoded_sha256: Option<String>,
+    /// `passed` (the hashes and lengths are equal) or `failed`.
+    pub decode_back: String,
+    /// False when the PCM was deleted after the check passed.
+    pub pcm_kept: bool,
+    pub error: Option<String>,
+    pub meaning: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
@@ -153,6 +184,9 @@ pub struct RipLog {
     pub settings: SettingsRecord,
     pub result: ResultRecord,
     pub output: OutputInfo,
+    /// Present only when a FLAC file was made (schema 1.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flac: Option<FlacRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -215,6 +249,13 @@ pub fn status_meaning(status: TrackStatus) -> &'static str {
 }
 
 impl RipLog {
+    /// Attach the FLAC record; the log becomes schema 1.1.
+    pub fn with_flac(mut self, flac: FlacRecord) -> Self {
+        self.schema_version = SCHEMA_VERSION_FLAC.to_string();
+        self.flac = Some(flac);
+        self
+    }
+
     pub fn build(input: RipLogInput<'_>) -> Self {
         let r = input.result;
         let offset_samples = input.offset.samples;
@@ -333,6 +374,7 @@ impl RipLog {
                     }
                 ),
             ),
+            flac: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

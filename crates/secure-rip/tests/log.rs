@@ -5,9 +5,9 @@ use drive_characterization::{SystemInfo, ToolInfo};
 use drive_discovery::{parse_inquiry, DriveInfo};
 use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
-    digest, render_rip_markdown, to_json, validate_rip_log_json, Counts, LbaRange, OffsetApplied,
-    OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome, SecureReadResult,
-    Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
+    digest, flac_check_meaning, render_rip_markdown, to_json, validate_rip_log_json, Counts,
+    FlacRecord, LbaRange, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
+    SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -352,4 +352,138 @@ fn the_markdown_never_calls_a_track_verified_or_accurate() {
         assert!(!text.contains("status: verified"), "{text}");
         assert!(text.contains("database verification: not_tested"), "{text}");
     }
+}
+
+fn flac_passed(log: &RipLog) -> FlacRecord {
+    FlacRecord {
+        file: "track02.flac".into(),
+        bytes: 1_234_567,
+        level: 5,
+        encoder: "flac-codec 1.3.3".into(),
+        decoder: Some("claxon 0.4.3".into()),
+        source_sha256: log.output.sha256.clone(),
+        decoded_sha256: Some(log.output.sha256.clone()),
+        decode_back: "passed".into(),
+        pcm_kept: true,
+        error: None,
+        meaning: flac_check_meaning().into(),
+    }
+}
+
+fn flac_failed(log: &RipLog) -> FlacRecord {
+    FlacRecord {
+        file: "track02.flac.partial".into(),
+        bytes: 1_000,
+        level: 5,
+        encoder: "flac-codec 1.3.3".into(),
+        decoder: Some("claxon 0.4.3".into()),
+        source_sha256: log.output.sha256.clone(),
+        decoded_sha256: Some("0".repeat(64)),
+        decode_back: "failed".into(),
+        pcm_kept: true,
+        error: Some("the FLAC file does not decode to the PCM that was read".into()),
+        meaning: flac_check_meaning().into(),
+    }
+}
+
+#[test]
+fn a_log_without_flac_stays_schema_1_0_and_has_no_flac_key() {
+    let json = json_of(&log_for(&clean_result(), OffsetApplied::none()));
+    assert_eq!(json["schema_version"], "1.0");
+    assert!(json.get("flac").is_none());
+}
+
+#[test]
+fn a_flac_block_makes_the_log_schema_1_1_and_validates() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    let log = log.clone().with_flac(flac_passed(&log));
+    let json = json_of(&log);
+    assert_eq!(json["schema_version"], "1.1");
+    assert_eq!(json["flac"]["decode_back"], "passed");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+}
+
+#[test]
+fn a_failed_flac_check_is_recorded_and_validates() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    let log = log.clone().with_flac(flac_failed(&log));
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+}
+
+fn flac_mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    let log = log.clone().with_flac(flac_passed(&log));
+    let mut v = json_of(&log);
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_passed_with_unequal_hashes() {
+    let errors = flac_mutated(|v| v["flac"]["decoded_sha256"] = "f".repeat(64).into());
+    assert!(errors.iter().any(|e| e.contains("flac")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_passed_without_a_decoded_hash() {
+    let errors = flac_mutated(|v| v["flac"]["decoded_sha256"] = Value::Null);
+    assert!(errors.iter().any(|e| e.contains("flac")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_flac_source_hash_that_is_not_the_pcm_hash() {
+    let errors = flac_mutated(|v| {
+        v["flac"]["source_sha256"] = "a".repeat(64).into();
+        v["flac"]["decoded_sha256"] = "a".repeat(64).into();
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("output.sha256")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_an_unknown_decode_back_result() {
+    let errors = flac_mutated(|v| v["flac"]["decode_back"] = "verified".into());
+    assert!(
+        errors.iter().any(|e| e.contains("decode_back")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_failed_check_without_an_error_message() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    let log = log.clone().with_flac(flac_failed(&log));
+    let mut v = json_of(&log);
+    v["flac"]["error"] = Value::Null;
+    let errors = validate_rip_log_json(&v).unwrap_err();
+    assert!(errors.iter().any(|e| e.contains("error")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_flac_block_in_a_schema_1_0_log() {
+    let errors = flac_mutated(|v| v["schema_version"] = "1.0".into());
+    assert!(errors.iter().any(|e| e.contains("1.1")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_describes_the_flac_check_without_claiming_accuracy() {
+    let log = log_for(&clean_result(), OffsetApplied::none());
+    let log = log.clone().with_flac(flac_passed(&log));
+    let text = render_rip_markdown(&log);
+    assert!(text.contains("## FLAC file"), "{text}");
+    assert!(text.contains("Decode-back check: passed"), "{text}");
+    let lower = text.to_lowercase();
+    assert!(!lower.contains("accuraterip verified"), "{text}");
+    assert!(lower.contains("does not show"), "{text}");
+}
+
+#[test]
+fn the_flac_meaning_text_never_says_verified_or_accurate() {
+    let lower = flac_check_meaning().to_lowercase();
+    assert!(
+        !lower.contains("verified") && !lower.contains("accurate"),
+        "{lower}"
+    );
 }

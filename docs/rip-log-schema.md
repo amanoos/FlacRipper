@@ -1,4 +1,4 @@
-# Rip log schema (version 1.0)
+# Rip log schema (version 1.0, and 1.1 when a FLAC file was made)
 
 Written by `discovery rip` next to the PCM file as `<name>.json` (this schema) and `<name>.md` (the same facts for people). Produced by `secure_rip::RipLog`, checked by `secure_rip::validate_rip_log_json`. Spec: `SPEC-secure-rip.md`.
 
@@ -10,7 +10,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `"1.0"`. Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.0"`, or `"1.1"` when the log has a `flac` block. Major bump = breaking change, minor = additions |
 | `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
@@ -24,6 +24,7 @@ A track is called **secure** when every sector was read at least twice, with the
 | `output` | object | `file`, `bytes`, `sha256`, `crc32`, and `scope` (what the checksums cover) |
 | `external_verification` | fact | `{value, evidence, source}`, always `not_tested` |
 | `notes` | list of strings | Caveats such as incomplete cache flushes, silence written, partial output |
+| `flac` | object, optional | Only in schema 1.1: the FLAC file made from the PCM and the result of decoding it back. See below |
 
 ## `result`
 
@@ -37,15 +38,27 @@ A track is called **secure** when every sector was read at least twice, with the
 - `read_problems`: the first 50 failed reads with the drive's message; `read_problem_total` counts all of them.
 - `flush_reads`, `flush_failures`: cache-flush reads made, and how many of them failed part-way.
 
+## `flac` (schema 1.1, optional)
+
+Written when `discovery rip --flac` made a FLAC file (spec: `SPEC-flac-output.md`).
+
+- `file`, `bytes`, `level` (0 to 8), `encoder` (library and version), `decoder` (the library that decoded the file again; the independent decoder unless it cannot read the stream, in which case the name says the encoder's own library was used).
+- `source_sha256`: SHA-256 of the PCM that was encoded. Always equal to `output.sha256`.
+- `decoded_sha256`: SHA-256 of the audio obtained by decoding the finished file (absent if decoding failed).
+- `decode_back`: `passed` (hashes and lengths equal) or `failed`. After `failed`, `file` is the `.flac.partial` left for inspection and `error` says why.
+- `pcm_kept`: false only when `--delete-pcm` removed the PCM after a passed check.
+- `meaning`: what the check proves and does not prove. It shows the FLAC holds exactly the PCM that was read; it does not show the PCM matches the disc as pressed.
+
 ## Validation rules
 
-1. Every required key is present and `schema_version` is `"1.0"`.
+1. Every required key is present and `schema_version` is `"1.0"` or `"1.1"`.
 2. `run_status` and `result.status` are from the lists above.
 3. `offset.validated_for_physical_drive` is `false` and `offset.samples` is an integer.
 4. `external_verification.evidence` is a valid state and is not `confirmed`.
 5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `settings.read_sectors`.
 6. A `secure` status requires no retries, problems or partial run; `secure_after_retries` and `uncertain` are contradicted by worse counts.
 7. `issues` has one entry per non-clean sector, each inside the sectors read, and the number of entries per outcome matches the counts.
+8. A `flac` block needs schema 1.1; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
 
 ## Changing the schema
 

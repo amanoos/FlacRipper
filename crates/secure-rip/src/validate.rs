@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::log::SCHEMA_VERSION;
+use crate::log::{SCHEMA_VERSION, SCHEMA_VERSION_FLAC};
 
 const REQUIRED_KEYS: [&str; 15] = [
     "schema_version",
@@ -46,8 +46,19 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
             errors.push(format!("missing required key {key}"));
         }
     }
-    if map.get("schema_version").and_then(Value::as_str) != Some(SCHEMA_VERSION) {
-        errors.push(format!("schema_version must be \"{SCHEMA_VERSION}\""));
+    let version = map.get("schema_version").and_then(Value::as_str);
+    if version != Some(SCHEMA_VERSION) && version != Some(SCHEMA_VERSION_FLAC) {
+        errors.push(format!(
+            "schema_version must be \"{SCHEMA_VERSION}\" or \"{SCHEMA_VERSION_FLAC}\""
+        ));
+    }
+    if map.contains_key("flac") {
+        if version != Some(SCHEMA_VERSION_FLAC) {
+            errors.push(format!(
+                "a flac block needs schema_version \"{SCHEMA_VERSION_FLAC}\""
+            ));
+        }
+        check_flac(log, &mut errors);
     }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
@@ -96,6 +107,60 @@ fn check_external_verification(log: &Value, errors: &mut Vec<String>) {
     }
     if !fact["source"].is_string() {
         errors.push("$.external_verification: fact has no source".to_string());
+    }
+}
+
+/// The decode-back result must follow from the hashes: `passed` only with equal hashes, and the
+/// encoded PCM must be the PCM in the output block.
+fn check_flac(log: &Value, errors: &mut Vec<String>) {
+    let flac = &log["flac"];
+    let is_hash = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    if !is_hash(&flac["source_sha256"]) {
+        errors.push("$.flac.source_sha256 must be a 64-digit hexadecimal SHA-256".to_string());
+    } else if flac["source_sha256"] != log["output"]["sha256"] {
+        errors.push("$.flac.source_sha256 must equal $.output.sha256".to_string());
+    }
+    for key in ["file", "encoder", "meaning"] {
+        if !flac[key].is_string() {
+            errors.push(format!("$.flac.{key} is missing"));
+        }
+    }
+    if !flac["pcm_kept"].is_boolean() {
+        errors.push("$.flac.pcm_kept must be true or false".to_string());
+    }
+    match flac["decode_back"].as_str() {
+        Some("passed") => {
+            if !is_hash(&flac["decoded_sha256"]) || flac["decoded_sha256"] != flac["source_sha256"]
+            {
+                errors.push(
+                    "$.flac.decode_back is \"passed\" but decoded_sha256 does not equal source_sha256"
+                        .to_string(),
+                );
+            }
+            if !flac["decoder"].is_string() {
+                errors.push("$.flac.decoder is missing for a passed check".to_string());
+            }
+            if !flac["error"].is_null() {
+                errors.push("$.flac.error must be empty when the check passed".to_string());
+            }
+        }
+        Some("failed") => {
+            if !flac["error"].is_string() {
+                errors.push("$.flac.error must say why the check failed".to_string());
+            }
+            if !flac["decoded_sha256"].is_null() && flac["decoded_sha256"] == flac["source_sha256"]
+            {
+                errors
+                    .push("$.flac.decode_back is \"failed\" but the hashes are equal".to_string());
+            }
+            if flac["pcm_kept"].as_bool() == Some(false) {
+                errors.push("$.flac.pcm_kept must be true after a failed check".to_string());
+            }
+        }
+        _ => errors.push("$.flac.decode_back must be \"passed\" or \"failed\"".to_string()),
     }
 }
 
