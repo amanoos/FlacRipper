@@ -11,7 +11,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: `cargo build --workspace && cargo run -p discovery-app -- --help`
   - Deps: none · Files: `Cargo.toml`, `crates/*/Cargo.toml`, `crates/*/src/lib.rs`, `crates/discovery-app/src/main.rs`, `.gitignore`
 
-- [ ] **T2: Transport core — trait, CDB builders, sense, allowlist, FakeTransport** (M)
+- [x] **T2: Transport core — trait, CDB builders, sense, allowlist, FakeTransport** (M)
   - `Transport` trait, `CancelToken`, typed builders for allowlisted opcodes only, fixed+descriptor sense decoding, runtime opcode allowlist, scripted `FakeTransport`.
   - Accept: every allowlisted CDB matches fixture bytes; every non-allowlisted opcode (0x00–0xFF sweep) rejected except allowlist; sense 02/3A/00 and 03/11/00 decode; no raw-CDB public API.
   - Verify: Test (unit); `rg "unsafe" crates` shows none yet.

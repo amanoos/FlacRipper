@@ -1,14 +1,18 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Read-only SCSI/MMC transport abstraction for optical drives.
+//!
+//! Commands can only be built through the typed [`Cdb`] constructors, and every
+//! transport rejects opcodes outside the [`allowlist`], so this crate cannot be
+//! used to write, erase, format, eject or update firmware.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod allowlist;
+mod cancel;
+mod cdb;
+mod fake;
+mod sense;
+mod transport;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use cancel::CancelToken;
+pub use cdb::Cdb;
+pub use fake::{FakeTransport, Reply};
+pub use sense::{Sense, SenseError};
+pub use transport::{Command, CommandFailure, Response, Transport, TransportError};
