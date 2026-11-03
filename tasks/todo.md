@@ -179,7 +179,7 @@ Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (t
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
 - [x] **F4: `encode` command and `rip --flac`** (M) — `--flac`, `--flac-level`, `--delete-pcm`; exit 3 on `encode_failed`; fake-transport CLI tests.
   - Files: `crates/discovery-app/src/{main,rip_cmd,encode_cmd}.rs`, `tests/cli.rs`
-- [ ] **F5: Hardware run and sign-off** (S) — tracks 2 and 4 to FLAC; decoded hashes equal `87cc8844...`, `93f5e3b1...`; `docs/acceptance-flac-output.md`.
+- [x] **F5: Hardware run and sign-off** (S) — tracks 2 and 4 to FLAC; decoded hashes equal `87cc8844...`, `93f5e3b1...`; `docs/acceptance-flac-output.md`.
 
 ### Checkpoint 6 — flac-output complete (gate)
 - [ ] All spec criteria met · [ ] Human reviews a real FLAC log · [ ] Human decides next module (AccurateRip check, metadata)
