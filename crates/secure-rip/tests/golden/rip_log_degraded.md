@@ -60,7 +60,7 @@ Track 2: LBA 43435..43534 (100 sectors)
 - Size: 235200 bytes
 - SHA-256: 7c8975e1e60a5c8337f28edf8c33c3b180360b7279644a9bc1af3c51e6220bf5
 - CRC-32: 0bcd6aaf
-- Scope: raw PCM as written, 100 sector(s) from LBA 43435, offset 6 samples
+- Scope: raw PCM as written, 100 sector(s) of track audio from LBA 43435, offset 6 samples
 
 ## Drive
 

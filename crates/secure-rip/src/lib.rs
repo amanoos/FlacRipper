@@ -18,7 +18,7 @@ pub use engine::{
 };
 pub use flush::{choose_flush_region, FlushRegion, FLUSH_SECTORS};
 pub use log::{
-    status_meaning, to_json, OffsetApplied, OutputInfo, RipLog, RipLogInput, TrackInfo,
+    status_meaning, to_json, OffsetApplied, OutputFile, OutputInfo, RipLog, RipLogInput, TrackInfo,
     SCHEMA_VERSION,
 };
 pub use markdown::render_rip_markdown;

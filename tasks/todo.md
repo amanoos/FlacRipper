@@ -154,7 +154,7 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **R3: Rip log** (M) — `RipLog` JSON (schema 1.0) with evidence states, validator, Markdown renderer, golden file, `docs/rip-log-schema.md`.
   - Accept: validator rejects missing fields and any "verified"/"accurate" claim; counts add up; golden matches.
   - Files: `crates/secure-rip/src/log.rs`, `validate.rs`, `markdown.rs`, `tests/`
-- [ ] **R4: `discovery rip` command** (M) — track range from TOC, optional `--offset` (recorded unvalidated), `.partial` then rename, no overwrite, progress, Ctrl-C (130), exit codes, report files.
+- [x] **R4: `discovery rip` command** (M) — track range from TOC, optional `--offset` (recorded unvalidated), `.partial` then rename, no overwrite, progress, Ctrl-C (130), exit codes, report files.
   - Accept: fake-transport integration tests for success, uncertain, incomplete, cancel, existing-file refusal.
   - Files: `crates/discovery-app/src/{main,rip_cmd}.rs`
 - [ ] **R5: Hardware run and sign-off** (S) — rip tracks 2 and 4 twice on the DUD1N; SHA-256 identical across runs and equal to read-test hashes; status `secure`; sample log in `docs/samples/`; acceptance sheet against the spec's 7 criteria.

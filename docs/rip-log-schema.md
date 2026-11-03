@@ -19,7 +19,7 @@ A track is called **secure** when every sector was read at least twice, with the
 | `drive` | object | Same shape as `drive` in the capability report (INQUIRY identity and Windows driver kept apart) |
 | `track` | object | `number`, `first_lba`, `sectors`, `last_lba`, `pre_emphasis` (recorded, never applied) |
 | `offset` | object | `samples`, `source` (`none` or `user-supplied`), `validated_for_physical_drive` (always `false`), `note` |
-| `settings` | object | `min_matches`, `max_reads_per_sector`, `chunk_sectors`, `flush_lba`, `flush_sectors` |
+| `settings` | object | `read_first_lba`, `read_sectors` (the raw sectors read: the track, widened by an offset), `min_matches`, `max_reads_per_sector`, `chunk_sectors`, `flush_lba`, `flush_sectors` |
 | `result` | object | See below |
 | `output` | object | `file`, `bytes`, `sha256`, `crc32`, and `scope` (what the checksums cover) |
 | `external_verification` | fact | `{value, evidence, source}`, always `not_tested` |
@@ -43,9 +43,9 @@ A track is called **secure** when every sector was read at least twice, with the
 2. `run_status` and `result.status` are from the lists above.
 3. `offset.validated_for_physical_drive` is `false` and `offset.samples` is an integer.
 4. `external_verification.evidence` is a valid state and is not `confirmed`.
-5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `track.sectors`.
+5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `settings.read_sectors`.
 6. A `secure` status requires no retries, problems or partial run; `secure_after_retries` and `uncertain` are contradicted by worse counts.
-7. `issues` has one entry per non-clean sector, each inside the track, and the number of entries per outcome matches the counts.
+7. `issues` has one entry per non-clean sector, each inside the sectors read, and the number of entries per outcome matches the counts.
 
 ## Changing the schema
 

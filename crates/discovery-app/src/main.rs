@@ -1,6 +1,7 @@
 mod probe;
 mod read_test;
 mod report_cmd;
+mod rip_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -85,6 +86,31 @@ enum Cmd {
         #[arg(long)]
         media: Option<String>,
     },
+    /// Read one audio track securely (every sector read at least twice, cache flushed between
+    /// the reads) and write raw PCM plus a rip log.
+    Rip {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// Track number to rip (must be an audio track)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+        track: u8,
+        /// Directory for the .pcm file and the rip log
+        #[arg(long, default_value = "rips")]
+        out: PathBuf,
+        /// Replace existing output files instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+        /// Sample offset to apply, recorded in the log as unvalidated (default: none)
+        #[arg(long, allow_hyphen_values = true)]
+        offset: Option<i32>,
+        /// Reads of one sector before giving up, counting the two regular passes
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u32).range(3..=64))]
+        max_reads: u32,
+        /// Free-text description of the disc, recorded in the log
+        #[arg(long)]
+        media: Option<String>,
+    },
 }
 
 /// Exit code for a usage problem, matching what clap uses for bad arguments.
@@ -162,5 +188,30 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::Rip {
+            drive,
+            track,
+            out,
+            overwrite,
+            offset,
+            max_reads,
+            media,
+        } => {
+            let args = rip_cmd::RipArgs {
+                track,
+                out_dir: out,
+                overwrite,
+                offset,
+                max_reads,
+                media,
+            };
+            match rip_cmd::run(drive, &args) {
+                Ok(outcome) => ExitCode::from(outcome.exit_code),
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
     }
 }

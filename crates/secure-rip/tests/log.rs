@@ -6,8 +6,8 @@ use drive_discovery::{parse_inquiry, DriveInfo};
 use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
     digest, render_rip_markdown, to_json, validate_rip_log_json, Counts, LbaRange, OffsetApplied,
-    RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome, SecureReadResult, Stop,
-    TrackInfo, ValueSeen, FLUSH_SECTORS,
+    OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome, SecureReadResult,
+    Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -162,7 +162,11 @@ fn log_for(result: &SecureReadResult, offset: OffsetApplied) -> RipLog {
             pre_emphasis: Some(false),
         },
         offset,
-        output_file: "track02.pcm".into(),
+        output: OutputFile {
+            file: "track02.pcm".into(),
+            bytes: result.bytes_written,
+            checksums: result.checksums.clone(),
+        },
         result,
     })
 }
@@ -314,7 +318,9 @@ fn the_validator_rejects_an_issue_list_that_disagrees_with_the_counts() {
 fn the_validator_rejects_an_issue_outside_the_track() {
     let errors = mutated(|v| v["result"]["issues"][0]["lba"] = 1.into());
     assert!(
-        errors.iter().any(|e| e.contains("outside the track")),
+        errors
+            .iter()
+            .any(|e| e.contains("outside the sectors read")),
         "{errors:?}"
     );
 }

@@ -81,6 +81,9 @@ impl OutputInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsRecord {
+    /// The raw sectors read: the track, widened by the offset if one was applied.
+    pub read_first_lba: u32,
+    pub read_sectors: u32,
     pub min_matches: u32,
     pub max_reads_per_sector: u32,
     pub chunk_sectors: u32,
@@ -155,6 +158,13 @@ pub struct RipLog {
     pub notes: Vec<String>,
 }
 
+/// The file the audio was written to, as written (after any offset trimming).
+pub struct OutputFile {
+    pub file: String,
+    pub bytes: u64,
+    pub checksums: PcmChecksums,
+}
+
 pub struct RipLogInput<'a> {
     pub tool: ToolInfo,
     pub system: SystemInfo,
@@ -163,7 +173,7 @@ pub struct RipLogInput<'a> {
     pub drive: DriveInfo,
     pub track: TrackInfo,
     pub offset: OffsetApplied,
-    pub output_file: String,
+    pub output: OutputFile,
     pub result: &'a SecureReadResult,
 }
 
@@ -208,6 +218,7 @@ impl RipLog {
     pub fn build(input: RipLogInput<'_>) -> Self {
         let r = input.result;
         let offset_samples = input.offset.samples;
+        let track_first_lba = input.track.first_lba;
         let status = r.status();
         let (run_status, stop_reason) = match &r.stopped {
             None => ("completed", None),
@@ -275,6 +286,8 @@ impl RipLog {
             track: input.track,
             offset: input.offset,
             settings: SettingsRecord {
+                read_first_lba: r.range.first,
+                read_sectors: r.range.sectors,
                 min_matches: r.policy.min_matches,
                 max_reads_per_sector: r.policy.max_reads,
                 chunk_sectors: r.policy.chunk_sectors,
@@ -306,13 +319,13 @@ impl RipLog {
                 flush_failures: r.flush_failures,
             },
             output: OutputInfo::new(
-                input.output_file,
-                r.bytes_written,
-                &r.checksums,
+                input.output.file,
+                input.output.bytes,
+                &input.output.checksums,
                 format!(
-                    "raw PCM as written, {} sector(s) from LBA {}, offset {}",
-                    r.bytes_written / crate::compare::SECTOR_BYTES as u64,
-                    r.range.first,
+                    "raw PCM as written, {} sector(s) of track audio from LBA {}, offset {}",
+                    input.output.bytes / crate::compare::SECTOR_BYTES as u64,
+                    track_first_lba,
                     if offset_samples == 0 {
                         "not applied".to_string()
                     } else {

@@ -176,6 +176,7 @@ dependencies = [
  "drive-characterization",
  "drive-discovery",
  "mmc-transport",
+ "secure-rip",
  "serde_json",
 ]
 

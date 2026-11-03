@@ -222,3 +222,62 @@ fn the_overlap_test_needs_between_one_and_ten_repeats() {
         assert_eq!(out.status.code(), Some(2), "--overlap-repeats {bad}");
     }
 }
+
+#[test]
+fn rip_help_documents_its_options_and_what_secure_means() {
+    let out = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for flag in [
+        "--drive",
+        "--track",
+        "--out",
+        "--overwrite",
+        "--offset",
+        "--max-reads",
+        "--media",
+    ] {
+        assert!(text.contains(flag), "help was: {text}");
+    }
+    assert!(text.contains("at least twice"), "help was: {text}");
+    assert!(text.contains("unvalidated"), "help was: {text}");
+}
+
+#[test]
+fn rip_needs_a_drive_and_a_track() {
+    for args in [["rip", "--track", "1"], ["rip", "--drive", "G:"]] {
+        let out = discovery().args(args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn rip_limits_the_read_count_and_rejects_a_bad_drive() {
+    for extra in [["--max-reads", "2"], ["--max-reads", "65"]] {
+        let out = discovery()
+            .args(["rip", "--drive", "G:", "--track", "1"])
+            .args(extra)
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+    }
+    let out = discovery()
+        .args(["rip", "--drive", "12", "--track", "1"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not a drive letter"));
+}
+
+#[test]
+fn rip_accepts_a_negative_offset_as_an_argument() {
+    // Parsing succeeds; the run then fails to open the drive, which is exit code 3, not 2.
+    let out = discovery()
+        .args(["rip", "--drive", "Q:", "--track", "1", "--offset", "-30"])
+        .output()
+        .expect("run discovery");
+    assert_ne!(out.status.code(), Some(2), "{:?}", out.stderr);
+}

@@ -137,8 +137,8 @@ fn check_result(log: &Value, run_status: Option<&str>, errors: &mut Vec<String>)
              accounted for"
         ));
     }
-    if expected != log["track"]["sectors"].as_u64().unwrap_or(u64::MAX) {
-        errors.push("$.result.counts.expected does not match $.track.sectors".to_string());
+    if expected != log["settings"]["read_sectors"].as_u64().unwrap_or(u64::MAX) {
+        errors.push("$.result.counts.expected does not match $.settings.read_sectors".to_string());
     }
 
     // A clean status must not hide problems.
@@ -157,10 +157,8 @@ fn check_result(log: &Value, run_status: Option<&str>, errors: &mut Vec<String>)
     }
 
     // Every non-clean sector is listed, with a known outcome, inside the track.
-    let (first, last) = (
-        log["track"]["first_lba"].as_u64(),
-        log["track"]["last_lba"].as_u64(),
-    );
+    let first = log["settings"]["read_first_lba"].as_u64();
+    let last = first.map(|f| f + expected.saturating_sub(1));
     let issues = result["issues"].as_array();
     let Some(issues) = issues else {
         errors.push("$.result.issues must be a list".to_string());
@@ -177,7 +175,9 @@ fn check_result(log: &Value, run_status: Option<&str>, errors: &mut Vec<String>)
         }
         match (issue["lba"].as_u64(), first, last) {
             (Some(lba), Some(f), Some(l)) if (f..=l).contains(&lba) => {}
-            _ => errors.push(format!("$.result.issues[{i}].lba is outside the track")),
+            _ => errors.push(format!(
+                "$.result.issues[{i}].lba is outside the sectors read"
+            )),
         }
     }
     if by_outcome[0] != v[2] {

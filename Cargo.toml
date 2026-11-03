@@ -14,3 +14,13 @@ opt-level = 3
 
 [profile.dev.package.crc32fast]
 opt-level = 3
+
+# The secure-read tests read thousands of simulated sectors; keep them quick in a debug build.
+[profile.dev.package.secure-rip]
+opt-level = 2
+
+[profile.dev.package.cd-extraction]
+opt-level = 2
+
+[profile.dev.package.discovery-app]
+opt-level = 2
