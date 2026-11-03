@@ -140,3 +140,26 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 
 ### Checkpoint 4 — Deliverable A complete (gate)
 - [x] All 10 acceptance criteria met (`docs/acceptance-deliverable-a.md`) · [ ] Real DUD1N report reviewed against SPEC §17 decisions · [ ] **Human decides scope/spec for Deliverable B modules**
+
+## Deliverable B — `secure-rip` (spec: `SPEC-secure-rip.md`, approved 2026-11-03)
+
+Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per questionable sector, chunk 26; one track per command; no offset by default; inconsistent sectors keep the most frequent value (flagged). No new dependencies.
+
+- [x] **R1: Decision logic** (S) — crate `secure-rip`: per-sector read tally and majority rule, final outcomes (verified / inconsistent / unreadable), track status classification, cache-flush region choice. Pure functions.
+  - Accept: unit tests for ties, 2-vs-1, all-different, no reads, status table, flush region near both disc ends.
+  - Files: `crates/secure-rip/{Cargo.toml,src/{lib,compare,classify,flush}.rs}`
+- [ ] **R2: Secure read engine** (M) — `secure_read` over a `Transport`: chunk pass, flushed second pass, per-sector retries, cancel keeps partial.
+  - Accept: fake-transport scenarios (clean, one-off mismatch recovers, never agrees, always errors, cancel, stale-cache fake that only works with the flush; the same fake without the flush must fail the check).
+  - Files: `crates/secure-rip/src/engine.rs`, `tests/engine.rs`
+- [ ] **R3: Rip log** (M) — `RipLog` JSON (schema 1.0) with evidence states, validator, Markdown renderer, golden file, `docs/rip-log-schema.md`.
+  - Accept: validator rejects missing fields and any "verified"/"accurate" claim; counts add up; golden matches.
+  - Files: `crates/secure-rip/src/log.rs`, `validate.rs`, `markdown.rs`, `tests/`
+- [ ] **R4: `discovery rip` command** (M) — track range from TOC, optional `--offset` (recorded unvalidated), `.partial` then rename, no overwrite, progress, Ctrl-C (130), exit codes, report files.
+  - Accept: fake-transport integration tests for success, uncertain, incomplete, cancel, existing-file refusal.
+  - Files: `crates/discovery-app/src/{main,rip_cmd}.rs`
+- [ ] **R5: Hardware run and sign-off** (S) — rip tracks 2 and 4 twice on the DUD1N; SHA-256 identical across runs and equal to read-test hashes; status `secure`; sample log in `docs/samples/`; acceptance sheet against the spec's 7 criteria.
+  - Files: `docs/acceptance-secure-rip.md`, `docs/samples/*`
+- [ ] **T13: Online offset refresh** (S, approved to add an HTTP dependency; schedule after R5 unless told otherwise) — `--online-lookups`; needs the AccurateRip terms checked first.
+
+### Checkpoint 5 — secure-rip complete (gate)
+- [ ] All 7 spec criteria met · [ ] Human reviews a real rip log · [ ] Human decides next module (flac-output, verification)

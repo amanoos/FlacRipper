@@ -273,6 +273,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "secure-rip"
+version = "0.1.0"
+dependencies = [
+ "cd-extraction",
+ "mmc-transport",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
