@@ -197,7 +197,7 @@ Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a):
   - Files: `crates/accuraterip/src/{entry,compare}.rs`, `tests/`
 - [x] **A4: rip log schema 1.2 `accuraterip` block** (M) — ids, checksums, result `not_looked_up`; validator; Markdown.
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
-- [ ] **A5: commands and hardware run** (M) — `accuraterip-ids`, `checksum`, `check`; `rip` records the checksums; clean disc IDs printed offline; `docs/acceptance-accuraterip.md`.
+- [x] **A5: commands and hardware run** (M) — `accuraterip-ids`, `checksum`, `check`; `rip` records the checksums; clean disc IDs printed offline; `docs/acceptance-accuraterip.md`.
   - Files: `crates/discovery-app/src/*`, `docs/acceptance-accuraterip.md`
 
 ### Checkpoint 7 — accuraterip Part A complete (gate)
