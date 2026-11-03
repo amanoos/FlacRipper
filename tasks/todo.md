@@ -162,4 +162,4 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **T13: Online offset refresh** — done 2026-11-03: `report --online-lookups` (new crate `offset-fetch`, `ureq` 3.5.1), fetch on demand only, the fetched list is never shipped (the page is copyrighted).
 
 ### Checkpoint 5 — secure-rip complete (gate)
-- [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [ ] Human reviews a real rip log · [ ] Human decides next module (flac-output, verification)
+- [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [x] Human reviews a real rip log (2026-11-03) · [ ] Human decides next module (flac-output, verification)
