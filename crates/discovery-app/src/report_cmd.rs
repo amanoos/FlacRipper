@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cd_extraction::ReadOptions;
+use cd_extraction::{probe_c2, ReadOptions};
 use drive_characterization::{
     choose_cache_regions, compact_utc, find_offset, format_utc, render_markdown, run_cache_test,
     run_repeat_read, to_json, CachePlan, CacheTestResult, OffsetSnapshot, RepeatReadResult, Report,
@@ -120,6 +120,12 @@ fn repeat_read_finding(
 }
 
 /// Probe the drive and write `drive-report-<timestamp>.json` and `.md` into `out_dir`.
+/// Where the C2 probe reads: a little way into the first audio track, or `None` if the disc
+/// has no audio track.
+pub fn c2_probe_lba(toc: &drive_discovery::Toc) -> Option<u32> {
+    toc.audio_tracks().next().map(|t| t.lba_start + 200)
+}
+
 /// Where to read for the cache test: near the start of the first audio track, with a flush
 /// region far away on the same disc.
 pub fn cache_plan_for(toc: &drive_discovery::Toc, trials: u32) -> Result<CachePlan, String> {
@@ -203,6 +209,13 @@ pub fn run(
         .map(|plan| repeat_read_finding(&transport, &cancel, &disc, plan, media_label.as_deref()));
     let cache_test = cache_trials
         .map(|trials| cache_finding(&transport, &cancel, &disc, trials, media_label.as_deref()));
+    // One small read asking for C2 pointers: it shows whether the drive returns them at all.
+    let c2_probe = disc
+        .toc
+        .value
+        .as_ref()
+        .and_then(c2_probe_lba)
+        .map(|lba| probe_c2(&transport, &cancel, lba));
 
     let now = unix_now();
     let report = Report::build(ReportInput {
@@ -219,6 +232,7 @@ pub fn run(
         disc,
         repeat_read,
         cache_test,
+        c2_probe,
         read_offset,
     });
 
@@ -337,6 +351,7 @@ mod tests {
             disc,
             repeat_read: None,
             cache_test: None,
+            c2_probe: None,
             read_offset: None,
         })
     }
@@ -412,5 +427,19 @@ mod tests {
         }
         let err = cache_plan_for(&toc(&data_only), 5).unwrap_err();
         assert!(err.contains("audio track"), "{err}");
+    }
+
+    #[test]
+    fn the_c2_probe_reads_near_the_start_of_the_first_audio_track() {
+        assert_eq!(c2_probe_lba(&toc(TOC_AUDIO)), Some(200));
+    }
+
+    #[test]
+    fn a_disc_without_an_audio_track_has_no_c2_probe_location() {
+        let mut data_only = TOC_AUDIO.to_vec();
+        for track in 0..4 {
+            data_only[4 + track * 8 + 1] = 0x14;
+        }
+        assert_eq!(c2_probe_lba(&toc(&data_only)), None);
     }
 }

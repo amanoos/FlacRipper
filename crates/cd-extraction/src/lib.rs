@@ -3,11 +3,13 @@
 //! A *frame* is one stereo sample pair (4 bytes, what AccurateRip calls a "sample"); a CDDA
 //! sector holds 588 of them. The offset convention is documented in `docs/offset-convention.md`.
 
+mod c2;
 mod checksum;
 mod offset;
 mod read;
 mod units;
 
+pub use c2::{probe_c2, C2Outcome, C2_BYTES_PER_SECTOR, C2_PROBE_SECTORS};
 pub use checksum::{PcmChecksums, PcmHasher};
 pub use offset::{plan_read, DatabaseConvention, ReadPlan, SampleOffset, Unavailable};
 pub use read::{read_range, ReadError, ReadFailure, ReadOptions, ReadSummary};

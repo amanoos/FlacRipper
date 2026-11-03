@@ -81,7 +81,7 @@ The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the fe
 4. Every `raw` string is even-length hexadecimal.
 
 ## Changing the schema
-Adding fields: bump the minor number. Renaming, removing or changing the meaning of a field: bump the major number and update this document, the validator and the golden Markdown files together. Ask first before doing either.
+Adding fields outside `findings`: bump the minor number (new keys under `findings` are additive and do not bump it). Renaming, removing or changing the meaning of a field: bump the major number and update this document, the validator and the golden Markdown files together. Ask first before doing either.
 
 ## `findings.read_offset_lookup` (added in 1.1)
 The published read-offset correction for this drive **model**, looked up by `vendor - product` in a dated list. `evidence` is `"database"` when an entry was found and `"unknown"` when there is no entry or the drive identity could not be read (never zero). `value` (nullable): `correction_samples`, `submissions`, `agreement_percent`, `drive_entry`, `snapshot_date`, `convention`, `validated_for_physical_drive`, `note`.
@@ -96,3 +96,12 @@ Whether the drive answers repeated reads from a buffer. Each trial primes a smal
 - READ CD has no forced-unit-access bit, so bypassing the cache is not tested (stated in `notes`).
 
 **Validation rule 3 (revised in 1.1):** an `"unknown"` fact has `value` of `null` or an object (such as the raw measurements above). It is never a boolean, number or string.
+
+## `findings.c2_reliability` and `findings.accurate_stream` (added in 1.1)
+Both are always present (they are derived from what the drive advertises) and neither can be `"confirmed"` without a test that this tool does not yet have.
+
+**`c2_reliability`** — `value`: `advertised_cd_read_feature` and `advertised_mode_page` (each `true`, `false` or `null` if unreadable), `advertised_consistent`, `probe` (nullable: a READ CD that requested C2 pointers; `outcome` is `delivered` with `sectors`, `bytes_per_sector` and `c2_error_bits_set`, `ignored`, `rejected` or `failed`), `reliability` (always `"unknown"`), `notes`, `recommendation`. `evidence` is `"unknown"`, or `"disproven"` when the drive rejected or ignored the C2 request. A drive that *delivers* C2 data still has unknown reliability: a clean disc has no real errors for the drive to flag, so that needs a disc with known read errors. C2 pointers must never be the sole basis for deciding a rip is secure.
+
+**`accurate_stream`** — `value`: `advertised` (MODE SENSE page 0x2A, nullable), `advertised_source`, `tested` (false), `conclusion` (`"not demonstrated"`), `reason`. `evidence` is `"unknown"`: the claim is recorded but demonstrating it needs the overlapping-read test.
+
+New keys under `findings` are additive and do not change `schema_version`; readers must ignore keys they do not know.

@@ -1,9 +1,13 @@
 use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidenced};
 use serde::Serialize;
 
+use cd_extraction::C2Outcome;
+
+use crate::c2::{assess_c2, C2Assessment};
 use crate::cache::CacheTestResult;
 use crate::offset::OffsetFinding;
 use crate::repeat::RepeatReadResult;
+use crate::stream::{assess_accurate_stream, AccurateStreamAssessment};
 
 /// Bump the major number for a breaking change to the JSON layout, the minor for additions.
 pub const SCHEMA_VERSION: &str = "1.1";
@@ -49,6 +53,8 @@ pub struct ReportInput {
     pub read_offset: Option<Evidenced<Option<OffsetFinding>>>,
     /// Result of the audio cache test, if it was run.
     pub cache_test: Option<Evidenced<Option<CacheTestResult>>>,
+    /// What a probe read asking for C2 error pointers returned, if one was run.
+    pub c2_probe: Option<C2Outcome>,
 }
 
 /// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
@@ -59,6 +65,10 @@ pub struct Findings {
     pub read_offset_lookup: Option<Evidenced<Option<OffsetFinding>>>,
     /// Whether the drive serves repeated reads from a cache, as measured by timing.
     pub audio_cache: Option<Evidenced<Option<CacheTestResult>>>,
+    /// What is known about C2 error pointers. Reliability is never confirmed without known-bad media.
+    pub c2_reliability: Evidenced<Option<C2Assessment>>,
+    /// The drive's Accurate Stream claim and why it is not yet demonstrated.
+    pub accurate_stream: Evidenced<Option<AccurateStreamAssessment>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,6 +111,8 @@ impl Report {
             .cloned()
             .collect();
 
+        let c2_reliability = assess_c2(&input.capabilities, input.c2_probe.as_ref());
+        let accurate_stream = assess_accurate_stream(&input.capabilities);
         let mut not_tested = default_not_tested();
         if input.repeat_read.is_some() {
             not_tested.retain(|n| n.id != "repeat_read_consistency");
@@ -123,6 +135,8 @@ impl Report {
                 repeat_read_consistency: input.repeat_read,
                 read_offset_lookup: input.read_offset,
                 audio_cache: input.cache_test,
+                c2_reliability,
+                accurate_stream,
             },
             not_tested,
             redactions,
@@ -134,13 +148,17 @@ impl Report {
 /// test that covers it exists.
 fn default_not_tested() -> Vec<NotTested> {
     const NOT_RUN: &str = "not run by this version of the tool";
+    const C2: &str =
+        "C2 reliability needs a disc with known read errors; this report only records \
+                      what the drive advertises and whether it returns C2 data";
+    const STREAM: &str = "stream accuracy needs the overlapping-read test, which has not run";
     const OFFSET: &str = "the offset of this physical drive has not been measured; the offset \
                           lookup only reports the value published for the drive model";
     [
         ("read_offset", OFFSET),
         ("audio_cache", NOT_RUN),
-        ("c2_reliability", NOT_RUN),
-        ("accurate_stream", NOT_RUN),
+        ("c2_reliability", C2),
+        ("accurate_stream", STREAM),
         ("repeat_read_consistency", NOT_RUN),
         ("boundary_overlap", NOT_RUN),
         ("pregap_htoa", NOT_RUN),

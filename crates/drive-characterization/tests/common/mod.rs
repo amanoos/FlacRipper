@@ -105,6 +105,7 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         disc,
         repeat_read: None,
         cache_test: None,
+        c2_probe: None,
         read_offset: Some(find_offset(
             &OffsetSnapshot::bundled(),
             Some(&parse_inquiry(INQUIRY).unwrap()),

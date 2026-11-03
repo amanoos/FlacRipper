@@ -74,6 +74,8 @@ pub fn render_markdown(report: &Report) -> String {
     cd_capabilities(&mut out, report);
     media_and_disc(&mut out, report);
     read_offset(&mut out, report);
+    c2_section(&mut out, report);
+    stream_section(&mut out, report);
     repeat_read(&mut out, report);
     audio_cache(&mut out, report);
     commands(&mut out, report);
@@ -625,6 +627,79 @@ fn audio_cache(out: &mut String, r: &Report) {
             for note in &res.notes {
                 out.push_str(&format!("\n- Note: {note}\n"));
             }
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+fn optional_yes_no(v: Option<bool>) -> &'static str {
+    match v {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+fn c2_section(out: &mut String, r: &Report) {
+    let fact = &r.findings.c2_reliability;
+    out.push_str("## C2 error pointers\n\n");
+    match &fact.value {
+        Some(a) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!(
+                "- Advertised by the CD Read feature: {}\n- Advertised by mode page 0x2A: {}\n- Advertisements agree: {}\n",
+                optional_yes_no(a.advertised_cd_read_feature),
+                optional_yes_no(a.advertised_mode_page),
+                optional_yes_no(a.advertised_consistent)
+            ));
+            match &a.probe {
+                Some(p) => {
+                    let detail = match p.outcome.as_str() {
+                        "delivered" => format!(
+                            "{} sectors returned with C2 data, {} error bit(s) set",
+                            p.sectors.unwrap_or(0),
+                            p.c2_error_bits_set.unwrap_or(0)
+                        ),
+                        _ => p.detail.clone().unwrap_or_default(),
+                    };
+                    out.push_str(&format!("- Probe read: {} ({detail})\n", p.outcome));
+                }
+                None => out.push_str("- Probe read: not run\n"),
+            }
+            out.push_str(&format!("- Reliability: {}\n", a.reliability));
+            for note in &a.notes {
+                out.push_str(&format!("- Note: {note}\n"));
+            }
+            out.push_str(&format!("- Recommendation: {}\n", a.recommendation));
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
+}
+
+fn stream_section(out: &mut String, r: &Report) {
+    let fact = &r.findings.accurate_stream;
+    out.push_str("## Accurate Stream\n\n");
+    match &fact.value {
+        Some(a) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!(
+                "- Advertised by the drive: {} ({})\n- Tested: {}\n- Conclusion: {}\n- Reason: {}\n",
+                optional_yes_no(a.advertised),
+                a.advertised_source,
+                yes_no(a.tested),
+                a.conclusion,
+                a.reason
+            ));
         }
         None => out.push_str(&format!("{}\n", unknown_line(fact))),
     }

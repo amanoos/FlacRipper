@@ -84,6 +84,27 @@ Evidence: database (source: AccurateRip drive offsets list (https://www.accurate
 - Validated for this physical drive: no
 - Note: This is the value published for the drive model. It has not been measured on this physical drive, so it is not validated.
 
+## C2 error pointers
+
+Evidence: unknown (source: C2 reliability has not been validated: that needs a disc with known read errors)
+
+- Advertised by the CD Read feature: yes
+- Advertised by mode page 0x2A: yes
+- Advertisements agree: yes
+- Probe read: not run
+- Reliability: unknown
+- Note: A clean disc produces no real C2 errors, so nothing here shows that the drive flags errors correctly.
+- Recommendation: C2 pointers must never be the sole basis for deciding a rip is secure; combine them with repeat-read comparison and an independent database.
+
+## Accurate Stream
+
+Evidence: unknown (source: an advertisement is not a demonstration; no test of stream accuracy has run)
+
+- Advertised by the drive: yes (MODE SENSE(10) page 0x2A, "CD-DA stream is accurate")
+- Tested: no
+- Conclusion: not demonstrated
+- Reason: The drive's claim is recorded but not tested. Demonstrating an accurate stream needs the overlapping-read test (reads that overlap at command boundaries must agree sample for sample), which has not run.
+
 ## Repeat-read consistency
 
 Evidence: confirmed (source: 2 passes over LBA 0..51, compared sector by sector)
@@ -109,8 +130,8 @@ Media: Synthetic test disc
 
 - `read_offset`: the offset of this physical drive has not been measured; the offset lookup only reports the value published for the drive model
 - `audio_cache`: not run by this version of the tool
-- `c2_reliability`: not run by this version of the tool
-- `accurate_stream`: not run by this version of the tool
+- `c2_reliability`: C2 reliability needs a disc with known read errors; this report only records what the drive advertises and whether it returns C2 data
+- `accurate_stream`: stream accuracy needs the overlapping-read test, which has not run
 - `boundary_overlap`: not run by this version of the tool
 - `pregap_htoa`: not run by this version of the tool
 - `lead_in_out_overread`: not run by this version of the tool

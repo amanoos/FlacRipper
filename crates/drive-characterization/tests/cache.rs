@@ -203,7 +203,9 @@ fn caching_drive(plan: &CachePlan) -> FakeTransport {
             &fake,
             plan,
             Duration::ZERO,
-            Duration::from_millis(30),
+            // Two chunks of 150 ms: wide enough that a scheduling hiccup of tens of
+            // milliseconds on a busy test machine cannot flip the 4x / 20 ms decision.
+            Duration::from_millis(150),
             false,
         );
     }

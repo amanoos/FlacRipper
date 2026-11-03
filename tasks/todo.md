@@ -108,7 +108,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (fake scenarios); HW `cache_test` recorded in report.
   - Deps: T11 · Files: `crates/drive-characterization/src/cache.rs`
 
-- [ ] **T15: C2 + Accurate Stream assessment** (S)
+- [x] **T15: C2 + Accurate Stream assessment** (S)
   - C2 advertised? → `Advertised`/`Unknown`; reliability `Unknown` unless controlled evidence; Accurate Stream documented assessment with evidence.
   - Accept: reliability never auto-promoted; both appear in report with source.
   - Verify: Test; report inspection.

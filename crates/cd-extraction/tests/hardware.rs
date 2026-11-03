@@ -97,3 +97,16 @@ fn cancelling_a_long_read_returns_promptly_and_reports_what_was_read() {
         cancel_requested.duration_since(cancelled_at)
     );
 }
+
+#[test]
+#[ignore = "needs a drive with an audio CD"]
+fn the_c2_probe_completes_and_reports_how_the_drive_answered() {
+    use cd_extraction::{probe_c2, C2Outcome};
+
+    let outcome = probe_c2(&open(), &CancelToken::new(), 200);
+    println!("C2 probe outcome: {outcome:?}");
+    assert!(
+        !matches!(outcome, C2Outcome::Failed(_)),
+        "the probe should get a definite answer from the drive: {outcome:?}"
+    );
+}

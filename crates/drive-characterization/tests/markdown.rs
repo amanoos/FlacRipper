@@ -175,3 +175,25 @@ fn no_effect_is_described_as_not_proving_the_absence_of_a_cache() {
 fn a_report_without_a_cache_test_has_no_audio_cache_section() {
     assert!(!render_markdown(&healthy_report()).contains("## Audio cache"));
 }
+
+#[test]
+fn the_c2_section_separates_what_is_advertised_from_what_is_unknown() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("## C2 error pointers"), "{md}");
+    assert!(
+        md.contains("Advertised by the CD Read feature: yes"),
+        "{md}"
+    );
+    assert!(md.contains("Advertised by mode page 0x2A: yes"), "{md}");
+    assert!(md.contains("Reliability: unknown"), "{md}");
+    assert!(md.contains("sole basis"), "{md}");
+}
+
+#[test]
+fn the_accurate_stream_section_says_not_demonstrated() {
+    let md = render_markdown(&healthy_report());
+    assert!(md.contains("## Accurate Stream"), "{md}");
+    assert!(md.contains("Advertised by the drive: yes"), "{md}");
+    assert!(md.contains("Conclusion: not demonstrated"), "{md}");
+    assert!(md.contains("overlapping-read"), "{md}");
+}

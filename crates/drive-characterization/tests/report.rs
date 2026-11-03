@@ -392,3 +392,71 @@ fn without_a_cache_test_the_finding_is_null_and_the_test_is_listed_as_not_run() 
     assert!(as_json(&report)["findings"]["audio_cache"].is_null());
     assert!(report.not_tested.iter().any(|n| n.id == "audio_cache"));
 }
+
+#[test]
+fn c2_and_accurate_stream_findings_are_always_present_and_stay_unknown() {
+    let json = as_json(&healthy_report());
+    let c2 = &json["findings"]["c2_reliability"];
+    assert_eq!(c2["evidence"], "unknown");
+    assert_eq!(c2["value"]["reliability"], "unknown");
+    assert_eq!(c2["value"]["advertised_consistent"], true);
+    assert!(
+        c2["value"]["probe"].is_null(),
+        "no probe was run in this report"
+    );
+    let stream = &json["findings"]["accurate_stream"];
+    assert_eq!(stream["evidence"], "unknown");
+    assert_eq!(stream["value"]["conclusion"], "not demonstrated");
+    assert_eq!(stream["value"]["advertised"], true);
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn the_c2_probe_outcome_is_recorded_and_a_rejection_is_disproven() {
+    let mut input = healthy_input();
+    input.c2_probe = Some(cd_extraction::C2Outcome::Delivered {
+        sectors: 24,
+        c2_error_bits_set: 0,
+        bytes_per_sector: 2646,
+    });
+    let json = as_json(&Report::build(input));
+    assert_eq!(
+        json["findings"]["c2_reliability"]["value"]["probe"]["outcome"],
+        "delivered"
+    );
+    assert_eq!(json["findings"]["c2_reliability"]["evidence"], "unknown");
+
+    let mut input = healthy_input();
+    input.c2_probe = Some(cd_extraction::C2Outcome::Rejected {
+        key_name: "ILLEGAL REQUEST".into(),
+        asc: 0x24,
+        ascq: 0,
+    });
+    let json = as_json(&Report::build(input));
+    assert_eq!(json["findings"]["c2_reliability"]["evidence"], "disproven");
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn c2_reliability_and_accurate_stream_stay_listed_as_not_tested_with_their_real_reasons() {
+    let report = healthy_report();
+    let reason = |id: &str| {
+        report
+            .not_tested
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap_or_else(|| panic!("{id} should stay listed"))
+            .reason
+            .clone()
+    };
+    assert!(reason("c2_reliability").contains("known read errors"));
+    assert!(reason("accurate_stream").contains("overlapping-read"));
+}
+
+#[test]
+fn no_not_tested_reason_contains_a_line_break_or_runs_of_spaces() {
+    for n in &healthy_report().not_tested {
+        assert!(!n.reason.contains('\n'), "{}: {:?}", n.id, n.reason);
+        assert!(!n.reason.contains("  "), "{}: {:?}", n.id, n.reason);
+    }
+}
