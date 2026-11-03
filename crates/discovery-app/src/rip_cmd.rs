@@ -6,6 +6,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use accuraterip::ChecksumStream;
 use cd_extraction::{
     lba_to_frame, plan_read, PcmHasher, ReadPlan, SampleOffset, BYTES_PER_FRAME, FRAMES_PER_SECTOR,
 };
@@ -21,6 +22,7 @@ use secure_rip::{
     OffsetApplied, OutputFile, Progress, RetryPolicy, RipLog, RipLogInput, TrackInfo,
 };
 
+use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
 
@@ -45,6 +47,8 @@ pub struct RipArgs {
     pub media: Option<String>,
     /// `None` writes the PCM only.
     pub flac: Option<FlacArgs>,
+    /// A saved AccurateRip database file for this disc to compare each track with, offline.
+    pub entry: Option<PathBuf>,
 }
 
 /// Who and when, supplied by the caller so the same input gives the same log.
@@ -107,6 +111,7 @@ struct TrackWriter<W: Write> {
     skip: u64,
     remaining: u64,
     written: u64,
+    checksum: ChecksumStream,
 }
 
 impl<W: Write> TrackWriter<W> {
@@ -117,6 +122,7 @@ impl<W: Write> TrackWriter<W> {
         let keep = self.remaining.min(chunk.len() as u64) as usize;
         self.out.write_all(&chunk[..keep])?;
         self.hasher.update(&chunk[..keep]);
+        self.checksum.update(&chunk[..keep]);
         self.remaining -= keep as u64;
         self.written += keep as u64;
         Ok(())
@@ -231,6 +237,14 @@ pub fn rip_track<T: Transport + ?Sized>(
         read: plan,
     } = plan_track(&toc, leadout, args)?;
     check_outputs(args)?;
+    let entry = match &args.entry {
+        Some(path) => {
+            let entry = load_entry(path)?;
+            require_entry_for(&entry, &toc, path)?;
+            Some(entry)
+        }
+        None => None,
+    };
     let p = paths(&args.out_dir, args.track);
     fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
     let partial = open_new(&p.partial, true)
@@ -242,6 +256,10 @@ pub fn rip_track<T: Transport + ?Sized>(
         skip: u64::from(plan.skip_frames) * BYTES_PER_FRAME as u64,
         remaining: u64::from(plan.frames) * BYTES_PER_FRAME as u64,
         written: 0,
+        checksum: ChecksumStream::new(
+            position_in(&toc, args.track),
+            track_sectors.saturating_mul(FRAMES_PER_SECTOR),
+        ),
     };
     let policy = RetryPolicy {
         max_reads: args.max_reads,
@@ -315,6 +333,11 @@ pub fn rip_track<T: Transport + ?Sized>(
     let output_path = if moved { &p.pcm } else { &p.partial };
 
     let checksums = writer.hasher.finish();
+    let ar_checksum = if moved {
+        writer.checksum.finish().map_err(|e| e.to_string())
+    } else {
+        Err("the run did not finish".to_string())
+    };
     let mut log = RipLog::build(RipLogInput {
         tool: context.tool,
         system: context.system,
@@ -341,6 +364,13 @@ pub fn rip_track<T: Transport + ?Sized>(
         },
         result: &result,
     });
+    log = log.with_accuraterip(build_record(
+        &toc,
+        args.track,
+        args.offset.unwrap_or(0),
+        ar_checksum,
+        entry.as_ref(),
+    ));
     if let Some(flac) = &args.flac {
         if moved {
             log = make_flac(log, &p, args, flac);
@@ -478,6 +508,10 @@ pub fn rip_all<T: Transport + ?Sized>(
     if audio.is_empty() {
         return Err(Failure::Usage("the disc has no audio track to rip".into()));
     }
+    if let Some(path) = &base.entry {
+        let entry = load_entry(path)?;
+        require_entry_for(&entry, &toc, path)?;
+    }
     let per_track = |track: u8| RipArgs {
         track,
         ..base.clone()
@@ -540,6 +574,11 @@ pub fn render_all(all: &AllOutcome) -> String {
         if outcome.log.run_status != "completed" {
             line.push_str(&format!(", {}", outcome.log.run_status));
         }
+        if let Some(a) = &outcome.log.accuraterip {
+            if a.entry_source != "none" {
+                line.push_str(&format!(", AccurateRip {}", a.result));
+            }
+        }
         if let Some(f) = &outcome.log.flac {
             line.push_str(&format!(", FLAC {}", f.decode_back));
         }
@@ -599,6 +638,27 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
     }
     if let Some(why) = &log.stop_reason {
         text.push_str(&format!("The run did not finish: {why}\n"));
+    }
+    if let Some(a) = &log.accuraterip {
+        let sums = a
+            .checksum
+            .as_ref()
+            .map(|c| format!(" (v1 {}, v2 {})", c.v1, c.v2))
+            .unwrap_or_default();
+        text.push_str(&match a.result.as_str() {
+            "not_looked_up" => {
+                format!("AccurateRip checksums{sums}; no database entry was consulted.\n")
+            }
+            "not_computed" => format!(
+                "AccurateRip: not computed ({}).\n",
+                a.reason.as_deref().unwrap_or("no reason given")
+            ),
+            "no_match" | "disc_not_in_database" => format!(
+                "AccurateRip: {}{sums}. This shows nothing either way.\n",
+                a.result
+            ),
+            _ => format!("AccurateRip: {}{sums}.\n", a.result),
+        });
     }
     if let Some(f) = &log.flac {
         if f.decode_back == "passed" {
@@ -839,6 +899,7 @@ mod tests {
             max_reads: 8,
             media: Some("fake disc".into()),
             flac: None,
+            entry: None,
         }
     }
 
@@ -1284,7 +1345,7 @@ mod tests {
         assert_eq!(flac.source_sha256, outcome.log.output.sha256);
         assert!(flac.pcm_kept && dir.join("track02.pcm").exists());
         let json = log_json(&dir, "track02.rip.json");
-        assert_eq!(json["schema_version"], "1.1");
+        assert_eq!(json["schema_version"], "1.2");
         assert_eq!(validate_rip_log_json(&json), Ok(()));
         assert!(fs::read_to_string(dir.join("track02.rip.md"))
             .unwrap()
@@ -1302,7 +1363,12 @@ mod tests {
         let outcome = rip(&disc, &CancelToken::new(), &args(&dir, 2)).unwrap();
         assert!(outcome.log.flac.is_none());
         assert!(!dir.join("track02.flac").exists());
-        assert_eq!(log_json(&dir, "track02.rip.json")["schema_version"], "1.0");
+        let json = log_json(&dir, "track02.rip.json");
+        assert_eq!(
+            json["schema_version"], "1.2",
+            "the accuraterip block is always there"
+        );
+        assert!(json.get("flac").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1432,6 +1498,218 @@ mod tests {
         assert_eq!(exit_code_for(&log), 3);
         log.run_status = "cancelled".into();
         assert_eq!(exit_code_for(&log), 130);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- AccurateRip (offline) ----
+
+    fn disc_ids() -> accuraterip::DiscIds {
+        accuraterip::DiscIds::from_starts(&[0, 3000, 4000], LEADOUT).unwrap()
+    }
+
+    /// The checksums of the three simulated tracks, computed in one pass over the whole data.
+    fn track_sums() -> [accuraterip::TrackChecksum; 3] {
+        let mk = |track: u8, first: u32, sectors: u32| {
+            accuraterip::checksum(
+                accuraterip::TrackPosition::of(track, 3),
+                &expected(first, sectors),
+            )
+            .unwrap()
+        };
+        [mk(1, 0, 3000), mk(2, 3000, 1000), mk(3, 4000, 3000)]
+    }
+
+    /// A database file for the simulated disc with the given (confidence, checksum) per track.
+    fn entry_bytes(ids: &accuraterip::DiscIds, tracks: [(u8, u32); 3]) -> Vec<u8> {
+        let mut out = vec![ids.track_count];
+        out.extend(ids.id1.to_le_bytes());
+        out.extend(ids.id2.to_le_bytes());
+        out.extend(ids.cddb.to_le_bytes());
+        for (confidence, crc) in tracks {
+            out.push(confidence);
+            out.extend(crc.to_le_bytes());
+            out.extend(0u32.to_le_bytes());
+        }
+        out
+    }
+
+    fn with_entry(dir: &Path, track: u8, bytes: &[u8]) -> RipArgs {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("dBAR.bin");
+        fs::write(&path, bytes).unwrap();
+        RipArgs {
+            entry: Some(path),
+            ..args(dir, track)
+        }
+    }
+
+    #[test]
+    fn every_rip_records_the_track_checksums_and_the_disc_ids_without_a_lookup() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+        let sums = track_sums();
+        for (i, (track, outcome)) in all.ripped.iter().enumerate() {
+            let a = outcome.log.accuraterip.as_ref().expect("accuraterip block");
+            assert_eq!(a.result, "not_looked_up", "track {track}");
+            let c = a.checksum.as_ref().unwrap();
+            assert_eq!(c.v1, format!("{:08x}", sums[i].v1), "track {track} v1");
+            assert_eq!(c.v2, format!("{:08x}", sums[i].v2), "track {track} v2");
+            assert_eq!(a.disc.as_ref().unwrap().file_name, disc_ids().file_name());
+            assert_eq!(
+                outcome.log.external_verification.evidence.as_str(),
+                "not_tested"
+            );
+            let json = log_json(&dir, &format!("track{track:02}.rip.json"));
+            assert_eq!(json["schema_version"], "1.2");
+            assert_eq!(validate_rip_log_json(&json), Ok(()), "track {track}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_entry_with_our_checksum_gives_a_match_and_database_evidence() {
+        let dir = scratch_dir();
+        let sums = track_sums();
+        let bytes = entry_bytes(&disc_ids(), [(1, 1), (7, sums[1].v2), (1, 3)]);
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_entry(&dir, 2, &bytes)).unwrap();
+
+        let a = outcome.log.accuraterip.as_ref().unwrap();
+        assert_eq!(a.result, "matched_v2");
+        assert_eq!(a.v2_confidence, Some(7));
+        assert_eq!(a.entry_source, "file");
+        assert_eq!(
+            outcome.log.external_verification.evidence.as_str(),
+            "database"
+        );
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let text = render_outcome(&outcome);
+        assert!(text.contains("AccurateRip: matched_v2"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_entry_without_our_checksum_is_no_match_and_changes_nothing_else() {
+        let dir = scratch_dir();
+        let bytes = entry_bytes(&disc_ids(), [(1, 1), (7, 12345), (1, 3)]);
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_entry(&dir, 2, &bytes)).unwrap();
+        assert_eq!(outcome.exit_code, 0, "a miss does not make the rip worse");
+        assert_eq!(outcome.log.result.status, "secure");
+        assert_eq!(outcome.log.accuraterip.as_ref().unwrap().result, "no_match");
+        assert!(outcome.log.external_verification.value.is_none());
+        assert!(render_outcome(&outcome).contains("shows nothing either way"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_for_another_disc_stops_the_rip_before_a_sector_is_read() {
+        let dir = scratch_dir();
+        let other = accuraterip::DiscIds::from_starts(&[0, 3100, 4000], LEADOUT).unwrap();
+        let bytes = entry_bytes(&other, [(1, 1), (1, 2), (1, 3)]);
+        let disc = SimDisc::new(audio_disc());
+        let err = rip(&disc, &CancelToken::new(), &with_entry(&dir, 2, &bytes))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("not the entry for this disc")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track02.pcm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_entry_file_stops_the_rip_up_front() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = with_entry(&dir, 2, &[1, 2, 3]);
+        let err = rip(&disc, &CancelToken::new(), &a).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("not a database entry")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_has_no_checksum_and_says_why() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.cancel_after = Some((39 + 97 + 10, cancel.clone()));
+        let outcome = rip(&disc, &cancel, &args(&dir, 2)).unwrap();
+        let a = outcome.log.accuraterip.as_ref().unwrap();
+        assert_eq!(a.result, "not_computed");
+        assert!(a.checksum.is_none() && a.reason.as_deref().unwrap().contains("did not finish"));
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_compares_every_track_with_one_entry_file() {
+        let dir = scratch_dir();
+        let sums = track_sums();
+        let bytes = entry_bytes(&disc_ids(), [(2, sums[0].v1), (3, sums[1].v2), (4, 999)]);
+        let disc = SimDisc::new(audio_disc());
+        let a = {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("dBAR.bin"), &bytes).unwrap();
+            RipArgs {
+                entry: Some(dir.join("dBAR.bin")),
+                ..all_args(&dir)
+            }
+        };
+        let all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        let results: Vec<&str> = all
+            .ripped
+            .iter()
+            .map(|(_, o)| o.log.accuraterip.as_ref().unwrap().result.as_str())
+            .collect();
+        assert_eq!(results, vec!["matched_v1", "matched_v2", "no_match"]);
+        assert_eq!(all.exit_code, 0);
+        assert!(render_all(&all).contains("AccurateRip matched_v1"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_check_command_compares_a_finished_log_with_an_entry_file() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        rip(&disc, &CancelToken::new(), &args(&dir, 2)).unwrap();
+        let sums = track_sums();
+        fs::write(
+            dir.join("hit.bin"),
+            entry_bytes(&disc_ids(), [(1, 1), (6, sums[1].v1), (1, 3)]),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("miss.bin"),
+            entry_bytes(&disc_ids(), [(1, 1), (6, 4242), (1, 3)]),
+        )
+        .unwrap();
+        let log = dir.join("track02.rip.json");
+        let hit = crate::accuraterip_cmd::run_check(&crate::accuraterip_cmd::CheckArgs {
+            log: log.clone(),
+            entry: dir.join("hit.bin"),
+        })
+        .unwrap();
+        assert!(hit.contains("matched (v1 checksum, confidence 6)"), "{hit}");
+        let miss = crate::accuraterip_cmd::run_check(&crate::accuraterip_cmd::CheckArgs {
+            log,
+            entry: dir.join("miss.bin"),
+        })
+        .unwrap();
+        assert!(miss.contains("shows nothing either way"), "{miss}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -228,6 +228,7 @@ dependencies = [
 name = "discovery-app"
 version = "0.1.0"
 dependencies = [
+ "accuraterip",
  "cd-extraction",
  "clap",
  "drive-characterization",

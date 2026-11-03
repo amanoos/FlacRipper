@@ -453,3 +453,75 @@ fn encode_rejects_a_bad_level_a_missing_file_and_an_odd_length() {
     assert!(!dir.join("odd.flac").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_accuraterip_commands_are_documented_and_say_they_use_no_network() {
+    let help = discovery().arg("--help").output().expect("run discovery");
+    let text = String::from_utf8_lossy(&help.stdout);
+    for name in ["accuraterip-ids", "checksum", "check"] {
+        assert!(text.contains(name), "help was: {text}");
+    }
+    for sub in ["accuraterip-ids", "check"] {
+        let out = discovery()
+            .args([sub, "--help"])
+            .output()
+            .expect("run discovery");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("no network request"), "{sub}: {text}");
+    }
+    let rip = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(String::from_utf8_lossy(&rip.stdout).contains("--accuraterip-entry"));
+}
+
+#[test]
+fn checksum_prints_the_hand_computed_values_for_a_tiny_file() {
+    let dir = scratch_dir("checksum");
+    // Three frames with the 32-bit values 1, 2 and 3 on a middle track: 1*1 + 2*2 + 3*3 = 14.
+    let mut pcm = Vec::new();
+    for v in [1u32, 2, 3] {
+        pcm.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(dir.join("t.pcm"), &pcm).unwrap();
+    let out = discovery()
+        .args(["checksum", "--track", "2", "--of", "3", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("v1 0000000e, v2 0000000e"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn checksum_and_check_reject_bad_input_with_the_usage_exit_code() {
+    let dir = scratch_dir("checksum-bad");
+    std::fs::write(dir.join("t.pcm"), [0u8; 6]).unwrap();
+    for args in [
+        vec!["checksum", "--track", "4", "--of", "3", "--pcm", "x.pcm"],
+        vec![
+            "checksum",
+            "--track",
+            "1",
+            "--of",
+            "3",
+            "--pcm",
+            "no-such.pcm",
+        ],
+        vec!["check", "--log", "no-such.json", "--entry", "no-such.bin"],
+    ] {
+        let out = discovery().args(&args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    // A file that is not a whole number of frames is refused.
+    let out = discovery()
+        .args(["checksum", "--track", "1", "--of", "3", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

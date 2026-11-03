@@ -1,3 +1,4 @@
+mod accuraterip_cmd;
 mod encode_cmd;
 mod probe;
 mod read_test;
@@ -93,6 +94,36 @@ enum Cmd {
         #[arg(long)]
         media: Option<String>,
     },
+    /// Print the AccurateRip disc IDs and database file name of the disc in the drive. Reads the
+    /// table of contents only; makes no network request.
+    #[command(name = "accuraterip-ids")]
+    AccurateripIds {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+    },
+    /// Compute the AccurateRip v1 and v2 checksums of a raw PCM file, as rip writes it.
+    Checksum {
+        /// The PCM file of one whole track
+        #[arg(long)]
+        pcm: PathBuf,
+        /// The track number on the disc
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+        track: u8,
+        /// How many audio tracks the disc has
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+        of: u8,
+    },
+    /// Compare a finished rip log with a saved AccurateRip database file for the disc. Reads
+    /// files only; makes no network request.
+    Check {
+        /// The trackNN.rip.json written by rip
+        #[arg(long)]
+        log: PathBuf,
+        /// The saved database file (dBAR-...bin) for this disc
+        #[arg(long)]
+        entry: PathBuf,
+    },
     /// Make a FLAC file from a raw PCM file (16-bit stereo, 44.1 kHz, as `rip` writes) and check
     /// it by decoding it again. Needs no drive.
     Encode {
@@ -137,6 +168,10 @@ enum Cmd {
         /// Free-text description of the disc, recorded in the log
         #[arg(long)]
         media: Option<String>,
+        /// Compare each track with this saved AccurateRip database file for the disc (offline;
+        /// the file is never fetched by this tool)
+        #[arg(long)]
+        accuraterip_entry: Option<PathBuf>,
         /// Also make a FLAC file from each finished track, decode it again and compare it with
         /// the PCM that was read (the PCM is kept unless --delete-pcm is given)
         #[arg(long)]
@@ -249,6 +284,32 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::AccurateripIds { drive } => match accuraterip_cmd::run_ids(drive) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::Checksum { pcm, track, of } => {
+            let args = accuraterip_cmd::ChecksumArgs { pcm, track, of };
+            match accuraterip_cmd::run_checksum(&args) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
+        Cmd::Check { log, entry } => {
+            match accuraterip_cmd::run_check(&accuraterip_cmd::CheckArgs { log, entry }) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::Encode {
             pcm,
             out,
@@ -278,6 +339,7 @@ fn main() -> ExitCode {
             offset,
             max_reads,
             media,
+            accuraterip_entry,
             flac,
             flac_level,
             delete_pcm,
@@ -290,6 +352,7 @@ fn main() -> ExitCode {
                 offset,
                 max_reads,
                 media,
+                entry: accuraterip_entry,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,
