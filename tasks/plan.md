@@ -57,6 +57,7 @@ Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can s
 | Hardware tests untestable in CI | Med | Parsing + fake-transport coverage ≥80%; manual hardware checklist in T18 |
 
 ## Open questions
+- Drive serial number (feature 0x0108) arrives inside GET CONFIGURATION raw bytes on the DUD1N. Decide in T10 whether reports redact it (SPEC says ask first before reading serial data). Do not commit raw dumps containing it.
 - Offset snapshot source and licensing (T12 resolves; may need your decision).
 - Whether the DUD1N exposes enough via SPTI to run the cache test meaningfully (T14 resolves empirically).
 - T13 adds an HTTP client dependency — needs your OK when reached.

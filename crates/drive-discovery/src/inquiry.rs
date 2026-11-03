@@ -20,7 +20,7 @@ pub struct Inquiry {
     pub raw: Vec<u8>,
 }
 
-fn serialize_hex<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_hex<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     s.serialize_str(&hex)
 }
@@ -35,6 +35,8 @@ impl Inquiry {
 pub enum ParseError {
     #[error("response truncated: need {need} bytes, got {got}")]
     Truncated { need: usize, got: usize },
+    #[error("unexpected content: {0}")]
+    Unexpected(String),
 }
 
 #[derive(Debug, Error)]

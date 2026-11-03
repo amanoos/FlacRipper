@@ -1,9 +1,10 @@
 use std::error::Error;
 
-use drive_discovery::{read_inquiry, DriveInfo};
+use drive_discovery::{
+    probe_capabilities, read_inquiry, Capabilities, CommandOutcome, DriveInfo, MediaState,
+};
 use mmc_transport::{
-    is_elevated, optical_drive_letters, windows_device_info, CancelToken, Cdb, Command, Response,
-    SptiTransport, Transport,
+    is_elevated, optical_drive_letters, windows_device_info, CancelToken, SptiTransport,
 };
 
 /// Accept `G`, `g`, `G:` and `g:`; return the upper-case letter.
@@ -72,50 +73,119 @@ pub fn render_drive(info: &DriveInfo, elevated: bool) -> String {
     out
 }
 
-pub fn unit_ready_line(resp: &Response) -> String {
-    if resp.is_good() {
-        return "ready (media present)".to_string();
+fn yes_no(v: bool) -> &'static str {
+    if v {
+        "yes"
+    } else {
+        "no"
     }
-    match &resp.sense {
-        Some(s) => format!(
-            "not ready: {}, ASC/ASCQ {:02X}/{:02X}{}",
-            s.key_name(),
-            s.asc,
-            s.ascq,
-            if s.is_no_media() {
-                " (medium not present)"
-            } else {
-                ""
+}
+
+/// What the drive reports about its media and abilities. Nothing here has been tested yet:
+/// "advertised" means the drive said so, not that the behavior was demonstrated.
+pub fn render_capabilities(caps: &Capabilities) -> String {
+    let mut out = String::from("  Media (drive-reported)\n");
+    match &caps.media.value {
+        MediaState::Present { capacity: Some(c) } => out.push_str(&format!(
+            "    State: present (last LBA {}, block {} bytes)\n",
+            c.last_lba, c.block_len
+        )),
+        MediaState::Present { capacity: None } => {
+            out.push_str("    State: present (capacity not reported)\n")
+        }
+        MediaState::NoMedia => out.push_str("    State: no media (medium not present)\n"),
+        MediaState::NotReady {
+            key_name,
+            asc,
+            ascq,
+        } => out.push_str(&format!(
+            "    State: not ready ({key_name}, ASC/ASCQ {asc:02X}/{ascq:02X})\n"
+        )),
+        MediaState::Unknown { reason } => out.push_str(&format!("    State: unknown ({reason})\n")),
+    }
+
+    out.push_str("  Features (advertised by drive)\n");
+    match &caps.configuration.value {
+        Some(cfg) => {
+            out.push_str(&format!(
+                "    Current profile: {} ({:#06x})\n",
+                cfg.current_profile_name(),
+                cfg.current_profile
+            ));
+            let profiles: Vec<String> = cfg
+                .profiles
+                .iter()
+                .map(|p| format!("{}{}", p.name(), if p.current { "*" } else { "" }))
+                .collect();
+            out.push_str(&format!("    Profiles: {}\n", profiles.join(", ")));
+            let names: Vec<String> = cfg.features.iter().map(|f| f.name()).collect();
+            out.push_str(&format!("    Feature list: {}\n", names.join(", ")));
+            match cfg.cd_read() {
+                Some(r) => out.push_str(&format!(
+                    "    CD Read: C2 flags: {}, CD-Text: {}, digital audio play: {}\n",
+                    yes_no(r.c2_flags),
+                    yes_no(r.cd_text),
+                    yes_no(r.digital_audio_play)
+                )),
+                None => out.push_str("    CD Read: not listed by drive\n"),
             }
-        ),
-        None => format!(
-            "not ready (SCSI status {:#04x}, no sense data)",
-            resp.scsi_status
-        ),
+            if !cfg.complete {
+                out.push_str("    (response was cut short; feature list may be incomplete)\n");
+            }
+        }
+        None => out.push_str(&format!("    unknown ({})\n", caps.configuration.source)),
     }
+
+    out.push_str("  CD capabilities (advertised by drive, MODE SENSE page 2A)\n");
+    match &caps.cd_capabilities.value {
+        Some(c) => out.push_str(&format!(
+            "    CD-DA commands: {}\n    CD-DA stream accurate: {}\n    C2 pointers: {}\n    Audio play: {}, multi-session: {}\n",
+            yes_no(c.cdda_commands_supported),
+            yes_no(c.cdda_stream_accurate),
+            yes_no(c.c2_pointers_supported),
+            yes_no(c.audio_play),
+            yes_no(c.multi_session)
+        )),
+        None => out.push_str(&format!("    unknown ({})\n", caps.cd_capabilities.source)),
+    }
+
+    let failed: Vec<_> = caps.command_log.iter().filter(|r| r.is_failure()).collect();
+    if !failed.is_empty() {
+        out.push_str("  Commands that failed\n");
+        for r in failed {
+            let why = match &r.outcome {
+                CommandOutcome::CheckCondition {
+                    key_name,
+                    asc,
+                    ascq,
+                    ..
+                } => format!("{key_name}, ASC/ASCQ {asc:02X}/{ascq:02X}"),
+                CommandOutcome::TransportError { message } => message.clone(),
+                CommandOutcome::Ok { .. } => continue,
+            };
+            out.push_str(&format!("    {}: {why}\n", r.command));
+        }
+    }
+    out
 }
 
 /// Probe one drive. Returns whether the drive answered SCSI commands.
 fn probe_one(letter: char, elevated: bool) -> bool {
     let windows = windows_device_info(letter).map_err(|e| e.to_string());
     let cancel = CancelToken::new();
-    let (inquiry, unit_state, reachable) = match SptiTransport::open(letter) {
-        Ok(transport) => {
-            let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
-            let tur = Command::new(Cdb::test_unit_ready(), 0, 5_000);
-            let unit_state = match transport.execute(&tur, &cancel) {
-                Ok(resp) => unit_ready_line(&resp),
-                Err(e) => format!("unknown ({e})"),
-            };
-            let reachable = inquiry.is_ok();
-            (inquiry, Some(unit_state), reachable)
-        }
-        Err(e) => (Err(e.to_string()), None, false),
+    let (inquiry, capabilities) = match SptiTransport::open(letter) {
+        Ok(transport) => (
+            read_inquiry(&transport, &cancel).map_err(|e| e.to_string()),
+            Some(probe_capabilities(&transport, &cancel)),
+        ),
+        Err(e) => (Err(e.to_string()), None),
     };
+    let reachable = inquiry.is_ok();
     let info = DriveInfo::from_parts(letter, inquiry, windows);
     print!("{}", render_drive(&info, elevated));
-    if let Some(state) = unit_state {
-        println!("  Unit state: {state}");
+    match capabilities {
+        Some(caps) => print!("{}", render_capabilities(&caps)),
+        None => println!("  Capabilities: unknown (drive could not be opened)"),
     }
     reachable
 }
@@ -148,7 +218,8 @@ pub fn run(drive: Option<char>) -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use drive_discovery::parse_inquiry;
-    use mmc_transport::{BusType, Response, Sense, WindowsDeviceInfo};
+    use drive_discovery::{probe_capabilities, Capabilities};
+    use mmc_transport::{BusType, FakeTransport, Reply, Sense, WindowsDeviceInfo};
 
     const INQUIRY: &[u8] =
         include_bytes!("../../../tests/fixtures/inquiry/synthetic_cd_dvd_rom.bin");
@@ -214,40 +285,92 @@ mod tests {
         assert!(text.contains("Elevated: yes"), "{text}");
     }
 
+    fn caps_with(replies: Vec<Reply>) -> Capabilities {
+        let fake = FakeTransport::new();
+        for r in replies {
+            fake.push(r);
+        }
+        probe_capabilities(&fake, &CancelToken::new())
+    }
+
+    const CONFIG: &[u8] =
+        include_bytes!("../../../tests/fixtures/get_config/synthetic_cd_rom_dvd_rom.bin");
+    const PAGE_2A: &[u8] =
+        include_bytes!("../../../tests/fixtures/mode_sense/synthetic_page_2a.bin");
+    const NO_MEDIA: &[u8] =
+        include_bytes!("../../../tests/fixtures/sense/fixed_not_ready_no_media.bin");
+
     #[test]
-    fn unit_ready_line_for_good_status() {
-        let resp = Response {
-            data: vec![],
-            scsi_status: 0,
-            sense: None,
-        };
-        assert_eq!(unit_ready_line(&resp), "ready (media present)");
+    fn capabilities_report_lists_media_profile_features_and_page_2a_bits() {
+        let caps = caps_with(vec![
+            Reply::Data(vec![]),
+            Reply::Data(vec![0x00, 0x03, 0xFA, 0x01, 0x00, 0x00, 0x08, 0x00]),
+            Reply::Data(CONFIG.to_vec()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ]);
+        let text = render_capabilities(&caps);
+        assert!(text.contains("Media (drive-reported)"), "{text}");
+        assert!(text.contains("State: present"), "{text}");
+        assert!(text.contains("last LBA 260609"), "{text}");
+        assert!(text.contains("block 2048"), "{text}");
+        assert!(text.contains("advertised by drive"), "{text}");
+        assert!(text.contains("Current profile: CD-ROM"), "{text}");
+        assert!(text.contains("CD Read"), "{text}");
+        assert!(text.contains("C2 flags: yes"), "{text}");
+        assert!(text.contains("CD-Text: yes"), "{text}");
+        assert!(text.contains("CD-DA stream accurate: yes"), "{text}");
+        assert!(text.contains("C2 pointers: yes"), "{text}");
+        assert!(!text.contains("Commands that failed"), "{text}");
     }
 
     #[test]
-    fn unit_ready_line_decodes_no_media_sense() {
-        let sense = Sense::parse(include_bytes!(
-            "../../../tests/fixtures/sense/fixed_not_ready_no_media.bin"
-        ))
-        .unwrap();
-        let resp = Response {
-            data: vec![],
-            scsi_status: 2,
-            sense: Some(sense),
-        };
-        let line = unit_ready_line(&resp);
-        assert!(line.contains("NOT READY"), "{line}");
-        assert!(line.contains("medium not present"), "{line}");
-        assert!(line.contains("3A/00"), "{line}");
+    fn failed_commands_are_listed_with_their_sense_and_the_fact_is_unknown() {
+        let illegal =
+            Sense::parse(&[0x70, 0, 5, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0x20, 0, 0, 0, 0, 0]).unwrap();
+        let caps = caps_with(vec![
+            Reply::Data(vec![]),
+            Reply::Data(vec![0x00, 0x03, 0xFA, 0x01, 0x00, 0x00, 0x08, 0x00]),
+            Reply::CheckCondition(illegal),
+            Reply::Data(PAGE_2A.to_vec()),
+        ]);
+        let text = render_capabilities(&caps);
+        assert!(text.contains("Commands that failed"), "{text}");
+        assert!(
+            text.contains("GET CONFIGURATION: ILLEGAL REQUEST, ASC/ASCQ 20/00"),
+            "{text}"
+        );
+        assert!(text.contains("unknown (GET CONFIGURATION failed"), "{text}");
+        assert!(text.contains("CD-DA stream accurate: yes"), "{text}");
     }
 
     #[test]
-    fn unit_ready_line_without_sense_still_reports_status() {
-        let resp = Response {
-            data: vec![],
-            scsi_status: 8,
-            sense: None,
-        };
-        assert!(unit_ready_line(&resp).contains("0x08"));
+    fn empty_tray_is_reported_as_no_media() {
+        let sense = Sense::parse(NO_MEDIA).unwrap();
+        let caps = caps_with(vec![
+            Reply::CheckCondition(sense),
+            Reply::Data(CONFIG.to_vec()),
+            Reply::Data(PAGE_2A.to_vec()),
+        ]);
+        let text = render_capabilities(&caps);
+        assert!(
+            text.contains("State: no media (medium not present)"),
+            "{text}"
+        );
+        assert!(text.contains("Current profile: CD-ROM"), "{text}");
+    }
+
+    #[test]
+    fn page_2a_bits_that_are_clear_read_no_not_unknown() {
+        let mut page = PAGE_2A.to_vec();
+        page[8 + 5] = 0;
+        let caps = caps_with(vec![
+            Reply::Data(vec![]),
+            Reply::Data(vec![0x00, 0x03, 0xFA, 0x01, 0x00, 0x00, 0x08, 0x00]),
+            Reply::Data(CONFIG.to_vec()),
+            Reply::Data(page),
+        ]);
+        let text = render_capabilities(&caps);
+        assert!(text.contains("CD-DA stream accurate: no"), "{text}");
+        assert!(text.contains("C2 pointers: no"), "{text}");
     }
 }

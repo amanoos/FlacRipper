@@ -35,7 +35,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (INQUIRY fixtures, malformed input); HW `probe_identifies_drive`.
   - Deps: T3 · Files: `crates/drive-discovery/src/{lib,enumerate,identity,windows_info,evidence}.rs`, `crates/discovery-app/src/probe.rs`
 
-- [ ] **T5: Features + media state in `probe`** (M)
+- [x] **T5: Features + media state in `probe`** (M)
   - GET CONFIGURATION (profiles + features, raw bytes kept), READ CAPACITY/media presence, advertised read-command variants; failed/unsupported commands recorded with sense.
   - Accept: features parsed typed; truncated/garbage payloads → `ParseError`; unsupported command shown as `Unknown`/failure entry, not omitted; all values labeled `Advertised`.
   - Verify: Test (fixtures incl. malformed); HW `features_dump`.
