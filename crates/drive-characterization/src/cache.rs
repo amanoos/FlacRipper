@@ -148,6 +148,8 @@ pub struct CacheTrialRecord {
     pub speedup: f64,
     pub counted_as_cached: bool,
     pub data_matched: bool,
+    /// First sector where a re-read differed from the first read, if any did.
+    pub first_mismatch_lba: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -215,6 +217,7 @@ pub fn run_cache_test<T: Transport + ?Sized>(
     }
 
     let mut trials = Vec::new();
+    let mut first_mismatches: Vec<Option<u32>> = Vec::new();
     for trial in 1..=plan.trials {
         progress(trial, plan.trials);
         let fail = |step: &str, e: String| {
@@ -269,6 +272,11 @@ pub fn run_cache_test<T: Transport + ?Sized>(
             Ok(r) => r,
             Err(e) => return fail("while re-reading the target after the flush", e),
         };
+        first_mismatches.push(first_mismatch_lba(
+            plan.target_lba,
+            &primed,
+            &[&warm, &cold],
+        ));
         trials.push(CacheTrial {
             cold_ms,
             rewarm_ms,
@@ -291,6 +299,15 @@ pub fn run_cache_test<T: Transport + ?Sized>(
              trial(s)",
             trials.len()
         ));
+    }
+
+    for (i, lba) in first_mismatches.iter().enumerate() {
+        if let Some(lba) = lba {
+            notes.push(format!(
+                "trial {}: the re-read audio first differed from the first read at LBA {lba}",
+                i + 1
+            ));
+        }
     }
 
     let (evidence, source) = match assessment.verdict {
@@ -329,12 +346,14 @@ pub fn run_cache_test<T: Transport + ?Sized>(
         flush_sectors: plan.flush_sectors,
         trials: trials
             .iter()
-            .map(|t| CacheTrialRecord {
+            .zip(&first_mismatches)
+            .map(|(t, first_mismatch_lba)| CacheTrialRecord {
                 cold_ms: t.cold_ms,
                 rewarm_ms: t.rewarm_ms,
                 speedup: t.speedup(),
                 counted_as_cached: t.counts_as_cached(),
                 data_matched: t.data_matched,
+                first_mismatch_lba: *first_mismatch_lba,
             })
             .collect(),
         verdict: assessment.verdict,
@@ -345,4 +364,19 @@ pub fn run_cache_test<T: Transport + ?Sized>(
         notes,
     };
     Evidenced::new(Some(result), evidence, source)
+}
+
+/// The first sector (as an LBA) at which any of `others` differs from `first`.
+fn first_mismatch_lba(target_lba: u32, first: &[u8], others: &[&Vec<u8>]) -> Option<u32> {
+    others
+        .iter()
+        .filter_map(|other| {
+            first
+                .iter()
+                .zip(other.iter())
+                .position(|(a, b)| a != b)
+                .or_else(|| (first.len() != other.len()).then(|| first.len().min(other.len())))
+        })
+        .min()
+        .map(|byte| target_lba + (byte / cd_extraction::BYTES_PER_SECTOR) as u32)
 }

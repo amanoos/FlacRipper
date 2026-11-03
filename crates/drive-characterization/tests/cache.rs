@@ -365,3 +365,32 @@ fn the_result_serializes_with_raw_timings_and_a_plain_verdict() {
     assert_eq!(json["target_lba"], 100);
     assert!(json["notes"].is_array());
 }
+
+#[test]
+fn a_mismatch_records_the_first_differing_lba_in_the_trial_and_the_notes() {
+    let plan = small_plan();
+    let fake = FakeTransport::new();
+    for _ in 0..plan.trials {
+        push_trial(&fake, &plan, Duration::ZERO, Duration::ZERO, true);
+    }
+    let result = run(&fake, &plan, &CancelToken::new()).value.unwrap();
+    // The fake flips one byte in the first sector of the target (LBA 100).
+    assert!(result
+        .trials
+        .iter()
+        .all(|t| t.first_mismatch_lba == Some(100)));
+    assert!(
+        result.notes.iter().any(|n| n.contains("LBA 100")),
+        "{:?}",
+        result.notes
+    );
+}
+
+#[test]
+fn matching_trials_record_no_mismatch_location() {
+    let plan = small_plan();
+    let result = run(&caching_drive(&plan), &plan, &CancelToken::new())
+        .value
+        .unwrap();
+    assert!(result.trials.iter().all(|t| t.first_mismatch_lba.is_none()));
+}

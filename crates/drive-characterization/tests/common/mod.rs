@@ -206,6 +206,7 @@ pub fn cache_fact(
         speedup: cold / rewarm,
         counted_as_cached: detected,
         data_matched: true,
+        first_mismatch_lba: None,
     };
     let result = CacheTestResult {
         target_lba: 200,
