@@ -165,3 +165,21 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [x] Human reviews a real rip log (2026-11-03) · [ ] Human decides next module (flac-output, verification)
 
 - [x] **R6: `rip --all`** (S, user request 2026-11-03) — whole-disc rip with up-front checks; fake-transport tests for all tracks, data tracks skipped, existing output, unreachable offset, a bad sector in one track, cancel with tracks not started. Hardware run: see `docs/acceptance-secure-rip.md`.
+
+## Deliverable B — `flac-output` (spec: `SPEC-flac-output.md`, approved 2026-11-03)
+
+Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (two new pure-Rust dependencies); log schema 1.1 with an optional `flac` block; PCM kept by default, `--delete-pcm` opt-in; default level 5; minimal tags (TRACKNUMBER, ENCODER, COMMENT).
+
+- [ ] **F1: `flac-output` crate: encode + decode-back** (M) — `encode_and_verify(pcm, out, opts)`: writes `.partial`, decodes with claxon, compares SHA-256/length/STREAMINFO MD5, renames only on success.
+  - Accept: round trips (silence, sine, square, noise, 1 sample, 1 sector, odd block lengths) byte-identical; odd-length PCM and missing file rejected.
+  - Files: `crates/flac-output/{Cargo.toml,src/{lib,encode,verify,error}.rs,tests/roundtrip.rs}`
+- [ ] **F2: Tags and corruption detection** (S) — Vorbis comments; flipped byte / truncated file / altered decoder output (mutation) all fail and leave no final `.flac`.
+  - Files: `crates/flac-output/src/tags.rs`, `tests/{tags,corruption}.rs`
+- [ ] **F3: Rip log schema 1.1** (S) — optional `flac` block, validator rules, Markdown, docs.
+  - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
+- [ ] **F4: `encode` command and `rip --flac`** (M) — `--flac`, `--flac-level`, `--delete-pcm`; exit 3 on `encode_failed`; fake-transport CLI tests.
+  - Files: `crates/discovery-app/src/{main,rip_cmd,encode_cmd}.rs`, `tests/cli.rs`
+- [ ] **F5: Hardware run and sign-off** (S) — tracks 2 and 4 to FLAC; decoded hashes equal `87cc8844...`, `93f5e3b1...`; `docs/acceptance-flac-output.md`.
+
+### Checkpoint 6 — flac-output complete (gate)
+- [ ] All spec criteria met · [ ] Human reviews a real FLAC log · [ ] Human decides next module (AccurateRip check, metadata)
