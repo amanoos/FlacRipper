@@ -18,6 +18,8 @@ use crate::flush::FLUSH_SECTORS;
 pub const SCHEMA_VERSION: &str = "1.0";
 /// Logs that carry a `flac` block; logs without one stay at [`SCHEMA_VERSION`].
 pub const SCHEMA_VERSION_FLAC: &str = "1.1";
+/// Logs that carry an `accuraterip` block.
+pub const SCHEMA_VERSION_ACCURATERIP: &str = "1.2";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackInfo {
@@ -168,6 +170,56 @@ pub struct FlacRecord {
     pub meaning: String,
 }
 
+/// What an AccurateRip result means, in words. Always says what a miss does not mean.
+pub fn accuraterip_meaning() -> &'static str {
+    "AccurateRip compares a checksum of this track with checksums submitted by other people who \
+     ripped the same pressing. A match shows they produced the same audio, which is independent \
+     evidence that this rip, at this offset, is right. No match, or a disc that is not in the \
+     database, shows nothing either way: the pressing or the alignment may differ. It is not a \
+     check of this tool's own reads."
+}
+
+/// The disc identifiers AccurateRip derives from the table of contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccurateRipDisc {
+    pub track_count: u8,
+    /// Eight lowercase hexadecimal digits each.
+    pub id1: String,
+    pub id2: String,
+    pub cddb: String,
+    /// The database file name for this disc.
+    pub file_name: String,
+}
+
+/// This track's two AccurateRip checksums, eight lowercase hexadecimal digits each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccurateRipChecksum {
+    pub v1: String,
+    pub v2: String,
+}
+
+/// The AccurateRip comparison for the ripped track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccurateRipRecord {
+    /// Absent only when the IDs could not be computed (`not_computed`).
+    pub disc: Option<AccurateRipDisc>,
+    /// Absent when the checksum could not be computed (`not_computed`).
+    pub checksum: Option<AccurateRipChecksum>,
+    /// `not_looked_up`, `not_computed`, `matched_v1`, `matched_v2`, `matched_v1_and_v2`,
+    /// `no_match` or `disc_not_in_database`.
+    pub result: String,
+    /// Highest number of agreeing submissions behind a matching entry.
+    pub v1_confidence: Option<u32>,
+    pub v2_confidence: Option<u32>,
+    /// `none` when no database entry was consulted, otherwise where it came from (`file`).
+    pub entry_source: String,
+    /// Why nothing could be computed, when `result` is `not_computed`.
+    pub reason: Option<String>,
+    /// The sample offset applied to this output; a checksum only matches at the right one.
+    pub offset_samples: i32,
+    pub meaning: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
@@ -187,6 +239,9 @@ pub struct RipLog {
     /// Present only when a FLAC file was made (schema 1.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flac: Option<FlacRecord>,
+    /// Present only when AccurateRip IDs and checksums were handled (schema 1.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accuraterip: Option<AccurateRipRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -251,8 +306,45 @@ pub fn status_meaning(status: TrackStatus) -> &'static str {
 impl RipLog {
     /// Attach the FLAC record; the log becomes schema 1.1.
     pub fn with_flac(mut self, flac: FlacRecord) -> Self {
-        self.schema_version = SCHEMA_VERSION_FLAC.to_string();
+        if self.schema_version == SCHEMA_VERSION {
+            self.schema_version = SCHEMA_VERSION_FLAC.to_string();
+        }
         self.flac = Some(flac);
+        self
+    }
+
+    /// Attach the AccurateRip record; the log becomes schema 1.2. A match is the only thing that
+    /// changes `external_verification`, and it is recorded as `database` evidence (a third-party
+    /// reference agrees), never as `confirmed`, which is reserved for tests on the drive itself.
+    pub fn with_accuraterip(mut self, record: AccurateRipRecord) -> Self {
+        self.schema_version = SCHEMA_VERSION_ACCURATERIP.to_string();
+        self.external_verification = match record.result.as_str() {
+            "matched_v1" | "matched_v2" | "matched_v1_and_v2" => {
+                let mut parts = Vec::new();
+                if let Some(c) = record.v1_confidence {
+                    parts.push(format!("v1 checksum, confidence {c}"));
+                }
+                if let Some(c) = record.v2_confidence {
+                    parts.push(format!("v2 checksum, confidence {c}"));
+                }
+                Evidenced::new(
+                    Some(format!("matches the AccurateRip entry ({})", parts.join("; "))),
+                    Evidence::Database,
+                    "AccurateRip database entry for this disc, compared offline",
+                )
+            }
+            "no_match" | "disc_not_in_database" => Evidenced::new(
+                None,
+                Evidence::Unknown,
+                "an AccurateRip entry was consulted but gave no match; this shows nothing either way",
+            ),
+            _ => Evidenced::new(
+                None,
+                Evidence::NotTested,
+                "no database check (AccurateRip, CTDB) was made for this track",
+            ),
+        };
+        self.accuraterip = Some(record);
         self
     }
 
@@ -375,6 +467,7 @@ impl RipLog {
                 ),
             ),
             flac: None,
+            accuraterip: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

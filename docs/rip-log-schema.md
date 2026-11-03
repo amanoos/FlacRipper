@@ -1,4 +1,4 @@
-# Rip log schema (version 1.0, and 1.1 when a FLAC file was made)
+# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block)
 
 Written by `discovery rip` next to the PCM file as `<name>.json` (this schema) and `<name>.md` (the same facts for people). Produced by `secure_rip::RipLog`, checked by `secure_rip::validate_rip_log_json`. Spec: `SPEC-secure-rip.md`.
 
@@ -10,7 +10,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `"1.0"`, or `"1.1"` when the log has a `flac` block. Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`). Major bump = breaking change, minor = additions |
 | `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
@@ -24,7 +24,8 @@ A track is called **secure** when every sector was read at least twice, with the
 | `output` | object | `file`, `bytes`, `sha256`, `crc32`, and `scope` (what the checksums cover) |
 | `external_verification` | fact | `{value, evidence, source}`, always `not_tested` |
 | `notes` | list of strings | Caveats such as incomplete cache flushes, silence written, partial output |
-| `flac` | object, optional | Only in schema 1.1: the FLAC file made from the PCM and the result of decoding it back. See below |
+| `accuraterip` | object, optional | Only in schema 1.2: the AccurateRip disc IDs, this track's checksums and the comparison result. See below |
+| `flac` | object, optional | Only in schema 1.1 or later: the FLAC file made from the PCM and the result of decoding it back. See below |
 
 ## `result`
 
@@ -49,6 +50,20 @@ Written when `discovery rip --flac` made a FLAC file (spec: `SPEC-flac-output.md
 - `pcm_kept`: false only when `--delete-pcm` removed the PCM after a passed check.
 - `meaning`: what the check proves and does not prove. It shows the FLAC holds exactly the PCM that was read; it does not show the PCM matches the disc as pressed.
 
+## `accuraterip` (schema 1.2, optional)
+
+Spec: `SPEC-accuraterip.md` (Part A, offline; nothing here comes from a network request).
+
+- `disc`: `track_count`, `id1`, `id2`, `cddb` (eight lowercase hex digits each) and `file_name` (the database file for this disc). Absent only when `result` is `not_computed`.
+- `checksum`: `v1` and `v2`, eight hex digits each; absent only when `result` is `not_computed`.
+- `result`: `not_looked_up` (checksums computed, no database entry consulted), `not_computed` (with `reason`, for example a last track at a positive offset), `matched_v1`, `matched_v2`, `matched_v1_and_v2`, `no_match` (the disc is in the entry, no submission has this checksum) or `disc_not_in_database`.
+- `v1_confidence`, `v2_confidence`: the highest number of agreeing submissions behind a matching entry; present exactly for the versions that matched, always above zero.
+- `entry_source`: `none` when no entry was consulted, otherwise `file`.
+- `offset_samples`: the offset applied to this output. A checksum only matches at the right one.
+- `meaning`: what a match shows, and that a miss shows nothing either way.
+
+A match is the only thing that changes `external_verification`: it becomes `database` evidence (a third-party reference agrees) with a value naming the version and confidence. It is never `confirmed`, which stays reserved for tests on the physical drive. No match leaves the value empty with evidence `unknown`.
+
 ## Validation rules
 
 1. Every required key is present and `schema_version` is `"1.0"` or `"1.1"`.
@@ -58,7 +73,8 @@ Written when `discovery rip --flac` made a FLAC file (spec: `SPEC-flac-output.md
 5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `settings.read_sectors`.
 6. A `secure` status requires no retries, problems or partial run; `secure_after_retries` and `uncertain` are contradicted by worse counts.
 7. `issues` has one entry per non-clean sector, each inside the sectors read, and the number of entries per outcome matches the counts.
-8. A `flac` block needs schema 1.1; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
+8. A `flac` block needs schema 1.1 or 1.2; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
+9. An `accuraterip` block needs schema 1.2 and a known `result`. Every result except `not_computed` carries the three IDs, the file name and both checksums as hex; `not_computed` carries a `reason`. `entry_source` is `none` exactly for `not_looked_up` and `not_computed`. Confidences are positive for the matched versions and empty otherwise. `external_verification` is `database` evidence with a value exactly when the result is a match.
 
 ## Changing the schema
 

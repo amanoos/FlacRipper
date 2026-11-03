@@ -198,6 +198,33 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- {}", f.meaning);
     }
 
+    if let Some(a) = &log.accuraterip {
+        let _ = writeln!(out, "\n## AccurateRip\n");
+        let _ = writeln!(out, "- Result: {}", a.result);
+        if let Some(c) = a.v1_confidence {
+            let _ = writeln!(out, "- v1 checksum matches an entry with confidence {c}");
+        }
+        if let Some(c) = a.v2_confidence {
+            let _ = writeln!(out, "- v2 checksum matches an entry with confidence {c}");
+        }
+        if let Some(why) = &a.reason {
+            let _ = writeln!(out, "- Not computed: {why}");
+        }
+        if let Some(d) = &a.disc {
+            let _ = writeln!(
+                out,
+                "- Disc IDs: {:03}-{}-{}-{} (file {})",
+                d.track_count, d.id1, d.id2, d.cddb, d.file_name
+            );
+        }
+        if let Some(c) = &a.checksum {
+            let _ = writeln!(out, "- This track: v1 {}, v2 {}", c.v1, c.v2);
+        }
+        let _ = writeln!(out, "- Offset applied: {} samples", a.offset_samples);
+        let _ = writeln!(out, "- Database entry: {}", a.entry_source);
+        let _ = writeln!(out, "- {}", a.meaning);
+    }
+
     let d = &log.drive;
     let _ = writeln!(out, "\n## Drive\n");
     match &d.identity.value {

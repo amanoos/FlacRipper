@@ -5,7 +5,8 @@ use drive_characterization::{SystemInfo, ToolInfo};
 use drive_discovery::{parse_inquiry, DriveInfo};
 use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
-    digest, flac_check_meaning, render_rip_markdown, to_json, validate_rip_log_json, Counts,
+    accuraterip_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
+    validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
     FlacRecord, LbaRange, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
     SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
@@ -486,4 +487,204 @@ fn the_flac_meaning_text_never_says_verified_or_accurate() {
         !lower.contains("verified") && !lower.contains("accurate"),
         "{lower}"
     );
+}
+
+// ---- AccurateRip block (schema 1.2) ----
+
+fn ar_disc() -> AccurateRipDisc {
+    AccurateRipDisc {
+        track_count: 3,
+        id1: "00001b58".into(),
+        id2: "00005dc0".into(),
+        cddb: "0f00a203".into(),
+        file_name: "dBAR-003-00001b58-00005dc0-0f00a203.bin".into(),
+    }
+}
+
+fn ar_record(result: &str) -> AccurateRipRecord {
+    let matched = result.starts_with("matched");
+    let looked_up = !matches!(result, "not_looked_up" | "not_computed");
+    AccurateRipRecord {
+        disc: (result != "not_computed").then(ar_disc),
+        checksum: (result != "not_computed").then(|| AccurateRipChecksum {
+            v1: "0a0b0c0d".into(),
+            v2: "1a1b1c1d".into(),
+        }),
+        result: result.into(),
+        v1_confidence: matches!(result, "matched_v1" | "matched_v1_and_v2").then_some(12),
+        v2_confidence: matches!(result, "matched_v2" | "matched_v1_and_v2").then_some(5),
+        entry_source: if looked_up { "file" } else { "none" }.into(),
+        reason: matches!(result, "not_computed")
+            .then(|| "the last track at a positive offset".into()),
+        offset_samples: 0,
+        meaning: accuraterip_meaning().into(),
+    }
+    .tap(|r| assert_eq!(r.result.starts_with("matched"), matched))
+}
+
+trait Tap: Sized {
+    fn tap(self, f: impl FnOnce(&Self)) -> Self {
+        f(&self);
+        self
+    }
+}
+impl<T> Tap for T {}
+
+fn ar_log(result: &str) -> RipLog {
+    log_for(&clean_result(), OffsetApplied::none()).with_accuraterip(ar_record(result))
+}
+
+const AR_RESULTS: [&str; 7] = [
+    "not_looked_up",
+    "not_computed",
+    "matched_v1",
+    "matched_v2",
+    "matched_v1_and_v2",
+    "no_match",
+    "disc_not_in_database",
+];
+
+#[test]
+fn every_accuraterip_result_makes_a_valid_schema_1_2_log() {
+    for result in AR_RESULTS {
+        let json = json_of(&ar_log(result));
+        assert_eq!(json["schema_version"], "1.2", "{result}");
+        assert_eq!(json["accuraterip"]["result"], result);
+        assert_eq!(validate_rip_log_json(&json), Ok(()), "{result}");
+    }
+}
+
+#[test]
+fn a_match_is_the_only_thing_that_changes_external_verification() {
+    for result in AR_RESULTS {
+        let ev = &ar_log(result).external_verification;
+        if result.starts_with("matched") {
+            assert_eq!(ev.evidence.as_str(), "database", "{result}");
+            assert!(ev.value.is_some(), "{result}");
+        } else {
+            assert!(ev.value.is_none(), "{result}");
+            assert_ne!(ev.evidence.as_str(), "database", "{result}");
+        }
+    }
+    assert_eq!(
+        ar_log("not_looked_up")
+            .external_verification
+            .evidence
+            .as_str(),
+        "not_tested"
+    );
+}
+
+#[test]
+fn a_flac_block_keeps_a_schema_1_2_log_at_1_2() {
+    let log = ar_log("no_match");
+    let flac = flac_passed(&log);
+    assert_eq!(json_of(&log.with_flac(flac))["schema_version"], "1.2");
+}
+
+fn ar_mutated(result: &str, f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&ar_log(result));
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_match_without_the_external_verification_to_go_with_it() {
+    let errors = ar_mutated("matched_v1", |v| {
+        v["external_verification"]["evidence"] = "not_tested".into();
+        v["external_verification"]["value"] = Value::Null;
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("external_verification")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_external_verification_claimed_without_a_match() {
+    let errors = ar_mutated("no_match", |v| {
+        v["external_verification"]["evidence"] = "database".into();
+        v["external_verification"]["value"] = "AccurateRip".into();
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("external_verification")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_confidences_that_contradict_the_result() {
+    let errors = ar_mutated("matched_v1", |v| {
+        v["accuraterip"]["v1_confidence"] = Value::Null
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+    let errors = ar_mutated("no_match", |v| v["accuraterip"]["v2_confidence"] = 3.into());
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+    let errors = ar_mutated("matched_v2", |v| {
+        v["accuraterip"]["v2_confidence"] = 0.into()
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_result_it_does_not_know_and_a_lookup_that_never_happened() {
+    let errors = ar_mutated("no_match", |v| {
+        v["accuraterip"]["result"] = "accurate".into()
+    });
+    assert!(errors.iter().any(|e| e.contains("result")), "{errors:?}");
+    let errors = ar_mutated("not_looked_up", |v| {
+        v["accuraterip"]["result"] = "no_match".into()
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("entry_source")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_missing_ids_checksums_and_reasons() {
+    let errors = ar_mutated("no_match", |v| v["accuraterip"]["disc"] = Value::Null);
+    assert!(errors.iter().any(|e| e.contains("disc")), "{errors:?}");
+    let errors = ar_mutated("no_match", |v| {
+        v["accuraterip"]["checksum"]["v1"] = "xyz".into()
+    });
+    assert!(errors.iter().any(|e| e.contains("checksum")), "{errors:?}");
+    let errors = ar_mutated("not_computed", |v| v["accuraterip"]["reason"] = Value::Null);
+    assert!(errors.iter().any(|e| e.contains("reason")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_an_accuraterip_block_in_an_older_schema() {
+    let errors = ar_mutated("no_match", |v| v["schema_version"] = "1.1".into());
+    assert!(errors.iter().any(|e| e.contains("1.2")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_reports_the_result_without_calling_anything_verified() {
+    for result in AR_RESULTS {
+        let text = render_rip_markdown(&ar_log(result));
+        assert!(text.contains("## AccurateRip"), "{text}");
+        assert!(text.contains(&format!("Result: {result}")), "{text}");
+        let lower = text.to_lowercase();
+        assert!(!lower.contains("accuraterip verified"), "{text}");
+        assert!(!lower.contains("status: verified"), "{text}");
+    }
+    let matched = render_rip_markdown(&ar_log("matched_v2"));
+    assert!(matched.contains("confidence 5"), "{matched}");
+}
+
+#[test]
+fn the_accuraterip_meaning_never_says_verified_and_says_what_a_miss_means() {
+    let lower = accuraterip_meaning().to_lowercase();
+    assert!(!lower.contains("verified"), "{lower}");
+    assert!(lower.contains("no match"), "{lower}");
 }

@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::log::{SCHEMA_VERSION, SCHEMA_VERSION_FLAC};
+use crate::log::{SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_FLAC};
 
 const REQUIRED_KEYS: [&str; 15] = [
     "schema_version",
@@ -47,18 +47,29 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         }
     }
     let version = map.get("schema_version").and_then(Value::as_str);
-    if version != Some(SCHEMA_VERSION) && version != Some(SCHEMA_VERSION_FLAC) {
-        errors.push(format!(
-            "schema_version must be \"{SCHEMA_VERSION}\" or \"{SCHEMA_VERSION_FLAC}\""
-        ));
+    let versions = [
+        SCHEMA_VERSION,
+        SCHEMA_VERSION_FLAC,
+        SCHEMA_VERSION_ACCURATERIP,
+    ];
+    if !version.is_some_and(|v| versions.contains(&v)) {
+        errors.push(format!("schema_version must be one of {versions:?}"));
     }
     if map.contains_key("flac") {
-        if version != Some(SCHEMA_VERSION_FLAC) {
+        if version != Some(SCHEMA_VERSION_FLAC) && version != Some(SCHEMA_VERSION_ACCURATERIP) {
             errors.push(format!(
-                "a flac block needs schema_version \"{SCHEMA_VERSION_FLAC}\""
+                "a flac block needs schema_version \"{SCHEMA_VERSION_FLAC}\" or later"
             ));
         }
         check_flac(log, &mut errors);
+    }
+    if map.contains_key("accuraterip") {
+        if version != Some(SCHEMA_VERSION_ACCURATERIP) {
+            errors.push(format!(
+                "an accuraterip block needs schema_version \"{SCHEMA_VERSION_ACCURATERIP}\""
+            ));
+        }
+        check_accuraterip(log, &mut errors);
     }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
@@ -161,6 +172,92 @@ fn check_flac(log: &Value, errors: &mut Vec<String>) {
             }
         }
         _ => errors.push("$.flac.decode_back must be \"passed\" or \"failed\"".to_string()),
+    }
+}
+
+const AR_RESULTS: [&str; 7] = [
+    "not_looked_up",
+    "not_computed",
+    "matched_v1",
+    "matched_v2",
+    "matched_v1_and_v2",
+    "no_match",
+    "disc_not_in_database",
+];
+
+/// An AccurateRip result must be backed by what it claims: a match needs checksums and
+/// confidences, and only a match may change `external_verification`.
+fn check_accuraterip(log: &Value, errors: &mut Vec<String>) {
+    let ar = &log["accuraterip"];
+    let result = ar["result"].as_str();
+    let Some(result) = result.filter(|r| AR_RESULTS.contains(r)) else {
+        errors.push(format!(
+            "$.accuraterip.result must be one of {AR_RESULTS:?}"
+        ));
+        return;
+    };
+    let is_hex8 = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let computed = result != "not_computed";
+    if computed {
+        let disc = &ar["disc"];
+        if !(is_hex8(&disc["id1"])
+            && is_hex8(&disc["id2"])
+            && is_hex8(&disc["cddb"])
+            && disc["file_name"].is_string()
+            && disc["track_count"].is_u64())
+        {
+            errors.push(
+                "$.accuraterip.disc must hold the three IDs, track count and file name".into(),
+            );
+        }
+        if !(is_hex8(&ar["checksum"]["v1"]) && is_hex8(&ar["checksum"]["v2"])) {
+            errors
+                .push("$.accuraterip.checksum must hold v1 and v2 as 8 hexadecimal digits".into());
+        }
+    } else if !ar["reason"].is_string() {
+        errors.push("$.accuraterip.reason must say why nothing was computed".to_string());
+    }
+
+    let looked_up = !matches!(result, "not_looked_up" | "not_computed");
+    let source = ar["entry_source"].as_str();
+    if looked_up == (source == Some("none") || source.is_none()) {
+        errors.push(
+            "$.accuraterip.entry_source must be \"none\" exactly when no entry was consulted"
+                .into(),
+        );
+    }
+
+    let confidence = |key: &str| ar[key].as_u64();
+    let wants_v1 = matches!(result, "matched_v1" | "matched_v1_and_v2");
+    let wants_v2 = matches!(result, "matched_v2" | "matched_v1_and_v2");
+    for (key, wanted) in [("v1_confidence", wants_v1), ("v2_confidence", wants_v2)] {
+        let ok = if wanted {
+            confidence(key).is_some_and(|c| c > 0)
+        } else {
+            ar[key].is_null()
+        };
+        if !ok {
+            errors.push(format!(
+                "$.accuraterip.{key} must be a positive number for a match on that version and empty otherwise"
+            ));
+        }
+    }
+
+    let evidence = log["external_verification"]["evidence"].as_str();
+    let value = &log["external_verification"]["value"];
+    let matched = wants_v1 || wants_v2;
+    if matched != (evidence == Some("database") && value.is_string()) {
+        errors.push(
+            "$.external_verification must be database evidence with a value exactly when \
+             accuraterip.result is a match"
+                .to_string(),
+        );
+    }
+    if !matched && evidence == Some("database") {
+        errors.push("$.external_verification may only be database evidence after a match".into());
     }
 }
 
