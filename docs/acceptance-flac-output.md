@@ -13,14 +13,11 @@ Commands: `discovery rip --drive G: --track 2 --flac --out reports/flac-a --medi
 
 Both rip logs are schema 1.1, validate, and have `flac.source_sha256 == flac.decoded_sha256 == output.sha256`. The PCM files were kept. Running `discovery encode` on the same PCM again decoded to the same hashes.
 
-## Finding: the independent decoder was not used on real audio
+## Finding (resolved): the first independent decoder could not read real audio
 
-Both tracks were decoded by the **encoder's own library** (flac-codec), not by claxon. The log says so in `flac.decoder`. claxon stops after two frames with "unencoded binary is not yet implemented": flac-codec writes a residual coding that claxon does not read, and it does so early in real tracks (probably the silent lead-in). The fallback path was designed for rare cases; on real discs it is the normal case, so today the decode-back check is **not independent** of the encoder. It still proves the FLAC decodes (frame CRCs checked) to the exact PCM that was read, but a bug shared by flac-codec's encoder and decoder could go unnoticed.
+The first run (commit 94a0696) was checked by the encoder's own library, because claxon stops after two frames on real tracks ("unencoded binary is not yet implemented"). The owner chose to add `rusty_flac` as the independent decoder. Re-encoding the same two PCM files with it (`discovery encode`, release build) decoded to the recorded hashes: `87cc8844...67a3` (51 584 064 bytes) and `93f5e3b1...e784` (68 683 104 bytes), both reported as decoded by `rusty_flac 0.2.2`. The two FLAC files made during the rip (first run) were not re-decoded with rusty_flac; they came from the same encoder and settings.
 
-Options (need the owner's decision, because each adds or changes a dependency):
-1. Add `rusty_flac` (pure Rust, new 0.1.0 crate) as the independent decoder.
-2. Switch to libFLAC (reference implementation, `flac-bound`, needs a C build) for encoding or decoding.
-3. Keep the fallback as it is and check files with the reference `flac -t` by hand (not installed on this machine).
+Then a fresh `rip --flac` of track 2 on the DUD1N with the release build (`reports/flac-b`): status `secure`, exit 0, rip log schema 1.1, `flac.decoder` = `rusty_flac 0.2.2`, `decode_back` passed, decoded SHA-256 equal to the PCM's `87cc8844...67a3`. Track 4 was not ripped again with the new decoder.
 
 ## Spec criteria (SPEC-flac-output.md)
 
@@ -31,9 +28,8 @@ Options (need the owner's decision, because each adds or changes a dependency):
 | 3 | Tags only as listed; log block validates; validator rejects inconsistent blocks | Pass |
 | 4 | Mutation test fails the check | Pass |
 | 5 | Lint, format, workspace tests; hardware hashes match | Pass for lint, format, tests and hashes. The ignored hardware suite was not re-run |
-| 6 | New dependencies exactly the approved ones | Pass (flac-codec, claxon; MD5 comparison dropped to avoid a third) |
+| 6 | New dependencies exactly the approved ones | Pass: flac-codec, rusty_flac (added on the owner's decision); claxon only as a dev-dependency for reading tags in tests; the MD5 comparison was dropped to avoid another |
 
 ## Not demonstrated
-- Independent decoding of real audio (see the finding).
 - Real Ctrl-C during `rip --flac`; `--delete-pcm` on hardware (fake disc only); the reference `flac -t` (not installed).
 - `rip --all --flac` on hardware.

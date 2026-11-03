@@ -266,7 +266,7 @@ fn the_reported_library_versions_match_the_lockfile() {
     let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
     for (name, label) in [
         ("flac-codec", flac_output::ENCODER),
-        ("claxon", flac_output::DECODER),
+        ("rusty_flac", flac_output::DECODER),
     ] {
         let version = label.strip_prefix(&format!("{name} ")).expect(label);
         let wanted = format!("name = \"{name}\"\nversion = \"{version}\"");
@@ -278,9 +278,10 @@ fn the_reported_library_versions_match_the_lockfile() {
 }
 
 #[test]
-fn incompressible_audio_is_still_checked_when_the_independent_decoder_cannot_read_it() {
-    // Full-scale noise makes the encoder store residuals unencoded, which claxon cannot decode.
-    let dir = Scratch::new("fallback");
+fn incompressible_audio_is_checked_by_the_independent_decoder_too() {
+    // Full-scale square waves make flac-codec store residuals "unencoded", which claxon cannot
+    // read; the independent decoder must handle them.
+    let dir = Scratch::new("unencoded");
     let data = square(588 * 4);
     fs::write(dir.path("in.pcm"), &data).unwrap();
     let report = encode_and_verify(
@@ -290,13 +291,24 @@ fn incompressible_audio_is_still_checked_when_the_independent_decoder_cannot_rea
     )
     .unwrap();
     assert_eq!(report.decoded.sha256, sha(&data));
-    assert!(
-        report
-            .decoder
-            .contains("independent decoder does not support"),
-        "the report must say the fallback decoder was used: {}",
-        report.decoder
-    );
+    assert_eq!(report.decoder, flac_output::DECODER);
+}
+
+#[test]
+fn a_track_that_starts_in_silence_is_checked_by_the_independent_decoder() {
+    // Real tracks begin with digital silence; this is what made claxon give up on real discs.
+    let dir = Scratch::new("silent-start");
+    let mut data = vec![0u8; 588 * 4 * 6];
+    data.extend(sine(588 * 8));
+    fs::write(dir.path("in.pcm"), &data).unwrap();
+    let report = encode_and_verify(
+        &dir.path("in.pcm"),
+        &dir.path("o.flac"),
+        &EncodeOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(report.decoded.sha256, sha(&data));
+    assert_eq!(report.decoder, flac_output::DECODER);
 }
 
 #[test]

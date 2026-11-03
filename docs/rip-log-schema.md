@@ -42,7 +42,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 Written when `discovery rip --flac` made a FLAC file (spec: `SPEC-flac-output.md`).
 
-- `file`, `bytes`, `level` (0 to 8), `encoder` (library and version), `decoder` (the library that decoded the file again; the independent decoder unless it cannot read the stream, in which case the name says the encoder's own library was used).
+- `file`, `bytes`, `level` (0 to 8), `encoder` (library and version), `decoder` (the library that decoded the file again, an implementation separate from the encoder).
 - `source_sha256`: SHA-256 of the PCM that was encoded. Always equal to `output.sha256`.
 - `decoded_sha256`: SHA-256 of the audio obtained by decoding the finished file (absent if decoding failed).
 - `decode_back`: `passed` (hashes and lengths equal) or `failed`. After `failed`, `file` is the `.flac.partial` left for inspection and `error` says why.

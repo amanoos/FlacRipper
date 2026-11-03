@@ -17,8 +17,9 @@ pub use verify::decode_digest;
 
 /// The library that writes the FLAC file. Must match `Cargo.lock` (a test checks this).
 pub const ENCODER: &str = "flac-codec 1.3.3";
-/// The independent library that decodes the file again. Must match `Cargo.lock`.
-pub const DECODER: &str = "claxon 0.4.3";
+/// The independent library that decodes the file again; it shares no code with the encoder.
+/// Must match `Cargo.lock`.
+pub const DECODER: &str = "rusty_flac 0.2.2";
 
 /// Length and SHA-256 of a run of PCM bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
