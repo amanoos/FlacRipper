@@ -68,7 +68,7 @@ pub struct Capabilities {
 }
 
 /// Send one command, log how it went, and return its data or a one-line failure reason.
-fn run<T: Transport + ?Sized>(
+pub(crate) fn run<T: Transport + ?Sized>(
     transport: &T,
     cancel: &CancelToken,
     log: &mut Vec<CommandRecord>,

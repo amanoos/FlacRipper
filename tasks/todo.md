@@ -41,7 +41,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test (fixtures incl. malformed); HW `features_dump`.
   - Deps: T4 · Files: `crates/drive-discovery/src/{features,media}.rs`, `tests/fixtures/get_config/*`
 
-- [ ] **T6: TOC + CD-Text in `probe`** (M)
+- [x] **T6: TOC + CD-Text in `probe`** (M)
   - READ TOC (full), track list audio/data, mixed-mode flag, pre-emphasis flag; CD-Text if present (Should).
   - Accept: audio-only, mixed-mode, 99-track, no-disc fixtures behave correctly; TOC of clean CD printed with LBA/MSF/duration.
   - Verify: Test; HW `toc_matches_disc`.

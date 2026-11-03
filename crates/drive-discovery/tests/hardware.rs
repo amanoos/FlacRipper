@@ -61,3 +61,41 @@ fn probe_capabilities_labels_what_it_reads_as_advertised() {
     assert_ne!(caps.cd_capabilities.evidence, Evidence::Confirmed);
     println!("{}", serde_json::to_string_pretty(&caps).unwrap());
 }
+
+#[test]
+#[ignore = "needs an optical drive with a CD in it"]
+fn real_toc_is_consistent_with_the_reported_capacity() {
+    use drive_discovery::{probe_disc, MediaState};
+
+    let t = open();
+    let cancel = CancelToken::new();
+    let caps = probe_capabilities(&t, &cancel);
+    let disc = probe_disc(&t, &cancel);
+
+    let toc = disc.toc.value.as_ref().expect("TOC should be readable");
+    let cfg = caps.configuration.value.as_ref().expect("features");
+    assert_eq!(
+        cfg.current_profile, 0x0008,
+        "put a CD (not a DVD) in the drive"
+    );
+
+    // Lead-out starts right after the last addressable sector.
+    let MediaState::Present {
+        capacity: Some(cap),
+    } = caps.media.value
+    else {
+        panic!("expected media with a capacity");
+    };
+    assert_eq!(toc.leadout_lba, Some(cap.last_lba + 1));
+
+    // Track lengths tile the disc from the first track to the lead-out.
+    let total: u32 = toc.tracks.iter().filter_map(|t| t.length_sectors).sum();
+    assert_eq!(total, toc.leadout_lba.unwrap() - toc.tracks[0].lba_start);
+    assert_eq!(
+        toc.tracks.len(),
+        usize::from(toc.last_track - toc.first_track) + 1
+    );
+    if let Ok(expected) = std::env::var("FLAC_EXPECT_TRACKS") {
+        assert_eq!(toc.tracks.len().to_string(), expected);
+    }
+}
