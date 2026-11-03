@@ -12,7 +12,7 @@ use crate::repeat::RepeatReadResult;
 use crate::stream::{assess_accurate_stream, AccurateStreamAssessment};
 
 /// Bump the major number for a breaking change to the JSON layout, the minor for additions.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToolInfo {
@@ -63,6 +63,8 @@ pub struct ReportInput {
     pub pregap_probe: Option<EdgeRead>,
     /// A read at the lead-out, if the edge probes were run.
     pub lead_out_probe: Option<EdgeRead>,
+    /// True if the run was stopped by the user before it finished.
+    pub cancelled: bool,
 }
 
 /// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
@@ -88,6 +90,8 @@ pub struct Findings {
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub schema_version: String,
+    /// `completed`, or `cancelled` if the run was stopped before it finished (added in 1.2).
+    pub run_status: String,
     pub tool: ToolInfo,
     pub generated_utc: String,
     pub system: SystemInfo,
@@ -154,6 +158,12 @@ impl Report {
 
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
+            run_status: if input.cancelled {
+                "cancelled"
+            } else {
+                "completed"
+            }
+            .to_string(),
             tool: input.tool,
             generated_utc: input.generated_utc,
             system: input.system,

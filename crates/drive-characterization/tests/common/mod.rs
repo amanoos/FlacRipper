@@ -109,6 +109,7 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         overlap_test: None,
         pregap_probe: None,
         lead_out_probe: None,
+        cancelled: false,
         read_offset: Some(find_offset(
             &OffsetSnapshot::bundled(),
             Some(&parse_inquiry(INQUIRY).unwrap()),

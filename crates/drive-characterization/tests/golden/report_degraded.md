@@ -4,6 +4,7 @@
 - **Tool:** discovery 0.1.0 (rustc 1.99.1 (test build), x86_64-pc-windows-msvc, commit abc1234)
 - **System:** Windows 10.0.26300 (x86_64), elevated: no
 - **Media:** Synthetic test disc
+- **Run:** completed
 
 ## Summary
 

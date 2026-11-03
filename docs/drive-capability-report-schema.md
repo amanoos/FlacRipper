@@ -1,6 +1,6 @@
-# Drive capability report schema (version 1.1)
+# Drive capability report schema (version 1.2)
 
-**Changes:** 1.1 added the required `findings` section (results of behaviour tests). Version 1.0 reports, which have no `findings`, still validate.
+**Changes:** 1.2 added the required `run_status` (`completed` or `cancelled`). 1.1 added the required `findings` section (results of behaviour tests). Version 1.0 reports, which have no `findings`, still validate.
 
 `discovery report` writes two files per run into the output directory (default `reports/`):
 
@@ -28,7 +28,7 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 ## Top-level fields (all required)
 | Field | Type | Notes |
 |---|---|---|
-| `schema_version` | string | `"1.1"` (`"1.0"` is still accepted). Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.2"` (`"1.0"` and `"1.1"` are still accepted). Major bump = breaking change, minor = additions |
 | `tool` | object | `name`, `version`, `rustc`, `git_commit` (nullable; `-dirty` suffix if the tree had uncommitted changes), `target` |
 | `generated_utc` | string | `YYYY-MM-DDTHH:MM:SSZ` |
 | `system` | object | `windows_version` (nullable, `major.minor.build`), `architecture`, `elevated` (bool) |
@@ -36,6 +36,7 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 | `drive` | object | Identity of the drive, see below |
 | `capabilities` | object | What the drive advertises, plus a log of every command |
 | `disc` | object | Table of contents and CD-Text |
+| `run_status` | string | `"completed"`, or `"cancelled"` if the user stopped the run; a cancelled report is partial (1.2+) |
 | `findings` | object | Results of behaviour tests (1.1+), see below. A test that has not run is `null` |
 | `command_failures` | array | Every command that failed (also present in the logs) |
 | `not_tested` | array | `{ "id", "reason" }` for each behaviour test that has not run |
@@ -75,7 +76,7 @@ Each key is a behaviour test. The value is `null` when the test did not run (it 
 The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the feature's `data` and in `raw`, keeping the byte layout, and a note is added to `redactions`. There is no option to include it in a report.
 
 ## Validation rules (`validate_report_json`)
-1. Top level is an object containing every required field (`findings` only from 1.1); `schema_version` is `"1.0"` or `"1.1"`.
+1. Top level is an object containing every required field (`findings` only from 1.1); `schema_version` is `"1.0"`, `"1.1"` or `"1.2"`; from 1.2 `run_status` is `"completed"` or `"cancelled"`.
 2. Every object with an `evidence` key has a valid state, a string `source`, and a `value` key.
 3. If `evidence` is `"unknown"`, `value` is `null` or an object (never a boolean, number or string).
 4. Every `raw` string is even-length hexadecimal.
@@ -116,3 +117,17 @@ New keys under `findings` are additive and do not change `schema_version`; reade
 **`lead_out_overread`** (always present) — a read of 24 sectors at the lead-out. Same `read` record and evidence mapping. A drive that refuses cannot reach the last samples of the disc when its read offset is positive.
 
 `not_tested` no longer lists `lead_in_out_overread`; it lists `lead_in_overread` (never attempted: audio before the pregap cannot be addressed with READ CD) instead.
+
+## Exit codes of `discovery report`
+
+The exit code is decided from the finished report (`drive_characterization::judge`). A report is written in every case except the first row, and the reasons for a non-zero code are printed to stderr.
+
+| Code | Meaning |
+|---|---|
+| 0 | Completed; nothing wrong |
+| 1 | Completed with findings: a failed command, a repeat or overlap read that disagreed, or a requested test that could not finish |
+| 2 | Usage error (bad arguments); no report |
+| 3 | The drive could not be opened (no report), or there is no readable disc (no media, or the table of contents could not be read; the report is written with what the drive did answer) |
+| 130 | Cancelled with Ctrl-C; the report is partial and `run_status` is `cancelled`. Commands in flight are cancelled, later tests are skipped and listed under `not_tested` |
+
+Cancellation outranks no readable disc, which outranks findings. A drive refusing an edge read (before LBA 0, past the lead-out) is a normal capability answer, not a finding.

@@ -132,7 +132,7 @@ fn main() -> ExitCode {
                 skip_edge_probes,
             };
             match report_cmd::run(drive, &out, &offsets, media, &tests) {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(code) => ExitCode::from(code),
                 Err(e) => {
                     eprintln!("error: {e}");
                     ExitCode::from(EXIT_DEVICE)

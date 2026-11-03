@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use crate::report::SCHEMA_VERSION;
 
-/// Versions this validator understands. 1.0 predates the `findings` section.
-const SUPPORTED_VERSIONS: [&str; 2] = ["1.0", SCHEMA_VERSION];
+/// Versions this validator understands. 1.0 predates `findings`; 1.1 predates `run_status`.
+const SUPPORTED_VERSIONS: [&str; 3] = ["1.0", "1.1", SCHEMA_VERSION];
 
 const REQUIRED_KEYS: [&str; 11] = [
     "schema_version",
@@ -53,8 +53,18 @@ pub fn validate_report_json(report: &Value) -> Result<(), Vec<String>> {
         }
         None => {}
     }
-    if version == Some(SCHEMA_VERSION) && !map.contains_key("findings") {
+    let has_findings = matches!(version, Some("1.1") | Some("1.2"));
+    if has_findings && !map.contains_key("findings") {
         errors.push("missing required key findings".to_string());
+    }
+    if version == Some("1.2") {
+        match map.get("run_status").and_then(Value::as_str) {
+            Some("completed") | Some("cancelled") => {}
+            Some(other) => errors.push(format!(
+                "run_status \"{other}\" is not one of \"completed\", \"cancelled\""
+            )),
+            None => errors.push("missing required key run_status".to_string()),
+        }
     }
 
     check_offset_not_overclaimed(report, &mut errors);

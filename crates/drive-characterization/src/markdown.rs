@@ -107,9 +107,14 @@ fn header(out: &mut String, r: &Report) {
         yes_no(r.system.elevated)
     ));
     out.push_str(&format!(
-        "- **Media:** {}\n\n",
+        "- **Media:** {}\n",
         r.media_label.as_deref().unwrap_or("not labelled")
     ));
+    if r.run_status == "cancelled" {
+        out.push_str("- **Run:** cancelled before it finished; this report is partial\n\n");
+    } else {
+        out.push_str("- **Run:** completed\n\n");
+    }
 }
 
 fn summary(out: &mut String, r: &Report) {

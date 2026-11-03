@@ -126,11 +126,11 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
 ---
 ## Phase 4 — Hardening & sign-off
 
-- [ ] **T17: Fail-safe paths, exit codes, partial reports** (S)
+- [x] **T17: Fail-safe paths, exit codes, partial reports** (S)
   - Exit codes 0/1/2/3/130; no drive, no disc, unreadable disc, unsupported command, cancel; partial report always written once tests start.
   - Accept: integration tests with fake transport for each case assert message, exit code, partial file.
   - Verify: Test.
-  - Deps: T9, T10 · Files: `crates/discovery-app/src/{main,exit}.rs`, `crates/discovery-app/tests/failsafe.rs`
+  - Deps: T9, T10 · Files: `crates/drive-characterization/src/outcome.rs`, `crates/discovery-app/src/{main,report_cmd}.rs` (fake-transport tests live in `report_cmd`)
 
 - [ ] **T18: Full DUD1N run & acceptance sign-off** (S)
   - `discovery report --drive X: --media "<clean CD label>"` on reference workstation; verify all 10 criteria in `SPEC.md`; commit sample report to `docs/samples/` after personal-data review; update `docs/` and note scratched-disc tests "pending media".

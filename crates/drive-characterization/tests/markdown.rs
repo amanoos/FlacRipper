@@ -269,3 +269,19 @@ fn edge_probe_results_are_described_with_what_they_mean() {
     );
     assert!(md.contains("positive read offset"), "{md}");
 }
+
+#[test]
+fn a_cancelled_run_is_labelled_partial_in_the_header() {
+    let mut input = healthy_input();
+    input.cancelled = true;
+    let md = render_markdown(&Report::build(input));
+    assert!(
+        md.contains("- **Run:** cancelled before it finished; this report is partial"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_completed_run_says_completed() {
+    assert!(render_markdown(&healthy_report()).contains("- **Run:** completed"));
+}

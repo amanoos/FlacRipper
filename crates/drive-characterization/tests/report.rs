@@ -25,7 +25,7 @@ fn as_json(report: &Report) -> Value {
 fn the_report_carries_version_tool_system_and_media_label() {
     let report = healthy_report();
     assert_eq!(report.schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, "1.1");
+    assert_eq!(SCHEMA_VERSION, "1.2");
     assert_eq!(report.tool.name, "discovery");
     assert_eq!(report.system.windows_version.as_deref(), Some("10.0.26300"));
     assert_eq!(report.generated_utc, "2026-11-02T21:30:00Z");
@@ -567,4 +567,31 @@ fn lead_in_overread_is_listed_as_never_attempted_with_the_reason() {
         .not_tested
         .iter()
         .any(|n| n.id == "lead_in_out_overread"));
+}
+
+#[test]
+fn the_report_records_whether_the_run_completed_or_was_cancelled() {
+    let json = as_json(&healthy_report());
+    assert_eq!(json["run_status"], "completed");
+    let mut input = healthy_input();
+    input.cancelled = true;
+    assert_eq!(as_json(&Report::build(input))["run_status"], "cancelled");
+}
+
+#[test]
+fn version_1_2_requires_a_valid_run_status() {
+    let errs = errors_for(|j| {
+        j.as_object_mut().unwrap().remove("run_status");
+    });
+    assert!(errs.iter().any(|e| e.contains("run_status")), "{errs:?}");
+    let errs = errors_for(|j| j["run_status"] = json!("finished-ish"));
+    assert!(errs.iter().any(|e| e.contains("finished-ish")), "{errs:?}");
+}
+
+#[test]
+fn version_1_1_reports_without_run_status_still_validate() {
+    let mut json = as_json(&healthy_report());
+    json["schema_version"] = json!("1.1");
+    json.as_object_mut().unwrap().remove("run_status");
+    assert_eq!(validate_report_json(&json), Ok(()));
 }

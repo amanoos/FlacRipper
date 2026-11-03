@@ -5,6 +5,7 @@ mod cache;
 mod edges;
 mod markdown;
 mod offset;
+mod outcome;
 mod overlap;
 mod repeat;
 mod report;
@@ -23,6 +24,7 @@ pub use edges::{
 };
 pub use markdown::render_markdown;
 pub use offset::{find_offset, OffsetEntry, OffsetFinding, OffsetSnapshot};
+pub use outcome::{judge, RunVerdict};
 pub use overlap::{
     choose_overlap_positions, run_overlap_test, OverlapComparison, OverlapPlan, OverlapPosition,
     OverlapTestResult,
