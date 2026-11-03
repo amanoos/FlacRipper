@@ -3,10 +3,16 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cd_extraction::ReadOptions;
 use drive_characterization::{
-    compact_utc, format_utc, render_markdown, to_json, Report, ReportInput, SystemInfo, ToolInfo,
+    compact_utc, format_utc, render_markdown, run_repeat_read, to_json, RepeatReadResult, Report,
+    ReportInput, SystemInfo, ToolInfo,
 };
-use drive_discovery::{probe_capabilities, probe_disc, read_inquiry, DriveInfo};
+use drive_discovery::{
+    probe_capabilities, probe_disc, read_inquiry, DriveInfo, Evidence, Evidenced,
+};
+
+use crate::read_test::{limit_sectors, select_track};
 use mmc_transport::{
     cancel_on_ctrl_c, is_elevated, windows_device_info, windows_version, CancelToken, SptiTransport,
 };
@@ -58,8 +64,67 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// A repeat-read test to include in the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepeatPlan {
+    pub track: u8,
+    pub passes: u32,
+    /// Sectors from the start of the track to cover.
+    pub sectors: u32,
+}
+
+/// Run the planned repeat-read test. A track that cannot be used makes the result `Unknown`
+/// with the reason, so the report is still written.
+fn repeat_read_finding(
+    transport: &SptiTransport,
+    cancel: &CancelToken,
+    disc: &drive_discovery::DiscInfo,
+    plan: RepeatPlan,
+    media_label: Option<&str>,
+) -> Evidenced<Option<RepeatReadResult>> {
+    let unknown = |reason: String| Evidenced::new(None, Evidence::Unknown, reason);
+    let Some(toc) = disc.toc.value.as_ref() else {
+        return unknown(format!(
+            "repeat read not run: the table of contents is unknown ({})",
+            disc.toc.source
+        ));
+    };
+    let (first_lba, track_sectors) = match select_track(toc, plan.track) {
+        Ok(range) => range,
+        Err(e) => return unknown(format!("repeat read not run: {e}")),
+    };
+    let sectors = limit_sectors(track_sectors, Some(plan.sectors));
+
+    eprintln!(
+        "Repeat read: track {}, {} sectors, {} passes...",
+        plan.track, sectors, plan.passes
+    );
+    let mut last_pass = 0;
+    run_repeat_read(
+        transport,
+        cancel,
+        first_lba,
+        sectors,
+        plan.passes,
+        &ReadOptions::default(),
+        media_label,
+        &mut |_| Ok(()),
+        &mut |pass, done, total| {
+            if pass != last_pass && done == total {
+                last_pass = pass;
+                eprintln!("  pass {pass} of {} done", plan.passes);
+            }
+        },
+    )
+}
+
 /// Probe the drive and write `drive-report-<timestamp>.json` and `.md` into `out_dir`.
-pub fn run(drive: char, out_dir: &Path, media_label: Option<String>) -> Result<(), String> {
+pub fn run(
+    drive: char,
+    out_dir: &Path,
+    media_label: Option<String>,
+    repeat: Option<RepeatPlan>,
+) -> Result<(), String> {
     let windows = windows_device_info(drive).map_err(|e| e.to_string());
     let transport = SptiTransport::open(drive).map_err(|e| e.to_string())?;
     let cancel = CancelToken::new();
@@ -71,6 +136,8 @@ pub fn run(drive: char, out_dir: &Path, media_label: Option<String>) -> Result<(
     let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
     let capabilities = probe_capabilities(&transport, &cancel);
     let disc = probe_disc(&transport, &cancel);
+    let repeat_read = repeat
+        .map(|plan| repeat_read_finding(&transport, &cancel, &disc, plan, media_label.as_deref()));
 
     let now = unix_now();
     let report = Report::build(ReportInput {
@@ -85,6 +152,7 @@ pub fn run(drive: char, out_dir: &Path, media_label: Option<String>) -> Result<(
         drive: DriveInfo::from_parts(drive, inquiry, windows),
         capabilities,
         disc,
+        repeat_read,
     });
 
     let (json_path, md_path) =
@@ -200,6 +268,7 @@ mod tests {
             drive: DriveInfo::from_parts('G', Ok(inquiry), Ok(windows)),
             capabilities,
             disc,
+            repeat_read: None,
         })
     }
 }

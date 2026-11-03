@@ -110,3 +110,30 @@ fn a_fully_readable_drive_lists_everything_as_read_and_nothing_as_unreadable() {
     );
     assert!(!md.contains("Could not be read"), "{md}");
 }
+
+#[test]
+fn identical_repeat_reads_are_described_with_their_limits() {
+    let report = Report::build(input_with_repeat(repeat_fact(None)));
+    let md = render_markdown(&report);
+    assert!(md.contains("## Repeat-read consistency"), "{md}");
+    assert!(md.contains("identical across 2 passes"), "{md}");
+    assert!(md.contains("cache"), "{md}");
+    assert_golden("report_with_repeat_read.md", &md);
+}
+
+#[test]
+fn differing_repeat_reads_name_the_sectors() {
+    let report = Report::build(input_with_repeat(repeat_fact(Some(30))));
+    let md = render_markdown(&report);
+    assert!(
+        md.contains("1 sector(s) differ from the first pass"),
+        "{md}"
+    );
+    assert!(md.contains("LBA 30"), "{md}");
+}
+
+#[test]
+fn a_report_without_a_repeat_read_has_no_such_section() {
+    let md = render_markdown(&healthy_report());
+    assert!(!md.contains("## Repeat-read consistency"), "{md}");
+}

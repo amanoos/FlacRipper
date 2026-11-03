@@ -94,3 +94,60 @@ fn report_help_documents_media_label_and_output_directory() {
     assert!(text.contains("--media"), "help was: {text}");
     assert!(text.contains("--out"), "help was: {text}");
 }
+
+#[test]
+fn read_test_repeat_needs_between_two_and_twenty_passes() {
+    for bad in ["0", "1", "21"] {
+        let out = discovery()
+            .args(["read-test", "--drive", "G", "--track", "1", "--repeat", bad])
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "--repeat {bad}");
+    }
+}
+
+#[test]
+fn read_test_sectors_must_be_positive() {
+    let out = discovery()
+        .args([
+            "read-test",
+            "--drive",
+            "G",
+            "--track",
+            "1",
+            "--sectors",
+            "0",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn report_help_documents_the_repeat_read_options() {
+    let out = discovery()
+        .args(["report", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    for flag in ["--repeat-track", "--repeat-passes", "--repeat-sectors"] {
+        assert!(text.contains(flag), "{flag} missing from: {text}");
+    }
+}
+
+#[test]
+fn report_repeat_passes_needs_between_two_and_twenty() {
+    let out = discovery()
+        .args([
+            "report",
+            "--drive",
+            "G",
+            "--repeat-track",
+            "1",
+            "--repeat-passes",
+            "1",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+}

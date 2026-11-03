@@ -183,10 +183,12 @@ dependencies = [
 name = "drive-characterization"
 version = "0.1.0"
 dependencies = [
+ "cd-extraction",
  "drive-discovery",
  "mmc-transport",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

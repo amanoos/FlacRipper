@@ -1,4 +1,6 @@
-# Drive capability report schema (version 1.0)
+# Drive capability report schema (version 1.1)
+
+**Changes:** 1.1 added the required `findings` section (results of behaviour tests). Version 1.0 reports, which have no `findings`, still validate.
 
 `discovery report` writes two files per run into the output directory (default `reports/`):
 
@@ -26,7 +28,7 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 ## Top-level fields (all required)
 | Field | Type | Notes |
 |---|---|---|
-| `schema_version` | string | `"1.0"`. Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.1"` (`"1.0"` is still accepted). Major bump = breaking change, minor = additions |
 | `tool` | object | `name`, `version`, `rustc`, `git_commit` (nullable; `-dirty` suffix if the tree had uncommitted changes), `target` |
 | `generated_utc` | string | `YYYY-MM-DDTHH:MM:SSZ` |
 | `system` | object | `windows_version` (nullable, `major.minor.build`), `architecture`, `elevated` (bool) |
@@ -34,6 +36,7 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 | `drive` | object | Identity of the drive, see below |
 | `capabilities` | object | What the drive advertises, plus a log of every command |
 | `disc` | object | Table of contents and CD-Text |
+| `findings` | object | Results of behaviour tests (1.1+), see below. A test that has not run is `null` |
 | `command_failures` | array | Every command that failed (also present in the logs) |
 | `not_tested` | array | `{ "id", "reason" }` for each behaviour test that has not run |
 | `redactions` | array of strings | Data removed from the report on purpose |
@@ -55,6 +58,11 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 - `cd_text` — fact; `value` is `null` both when the disc has none (`evidence: "advertised"`, source says so) and when the read failed (`evidence: "unknown"`).
 - `command_log` — as above.
 
+## `findings`
+Each key is a behaviour test. The value is `null` when the test did not run (it is then listed in `not_tested`), otherwise a fact. A test that was attempted and failed is a fact with `evidence: "unknown"` and the reason in `source`; it is no longer listed in `not_tested`.
+
+- `repeat_read_consistency` — the same sectors read several times and compared sector by sector. `value` (nullable): `first_lba`, `sectors`, `passes`, `identical`, `mismatched_sector_count` (exact), `mismatched_lbas` (capped at 200), `mismatch_ranges` (inclusive `[first, last]`, capped at 50), `lists_truncated`, `pass_sha256` (one per pass), `media_label`, and `caveat`. `evidence` is `"confirmed"` because the comparison was measured, **not** because the audio is known to be correct: matching passes can come from the drive's cache, which is a separate test.
+
 ## Command outcomes
 `outcome.result` is one of:
 - `ok` — `bytes`.
@@ -67,7 +75,7 @@ Files are never overwritten. The code that defines the JSON is `crates/drive-cha
 The drive serial number (GET CONFIGURATION feature `0x0108`) is zeroed in the feature's `data` and in `raw`, keeping the byte layout, and a note is added to `redactions`. There is no option to include it in a report.
 
 ## Validation rules (`validate_report_json`)
-1. Top level is an object containing every required field; `schema_version` is `"1.0"`.
+1. Top level is an object containing every required field (`findings` only from 1.1); `schema_version` is `"1.0"` or `"1.1"`.
 2. Every object with an `evidence` key has a valid state, a string `source`, and a `value` key.
 3. If `evidence` is `"unknown"`, `value` is `null` or has `state == "unknown"`.
 4. Every `raw` string is even-length hexadecimal.

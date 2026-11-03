@@ -25,7 +25,7 @@ fn as_json(report: &Report) -> Value {
 fn the_report_carries_version_tool_system_and_media_label() {
     let report = healthy_report();
     assert_eq!(report.schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, "1.0");
+    assert_eq!(SCHEMA_VERSION, "1.1");
     assert_eq!(report.tool.name, "discovery");
     assert_eq!(report.system.windows_version.as_deref(), Some("10.0.26300"));
     assert_eq!(report.generated_utc, "2026-11-02T21:30:00Z");
@@ -233,4 +233,68 @@ fn timestamps_format_as_utc() {
     assert_eq!(format_utc(1_000_000_000), "2001-09-09T01:46:40Z");
     assert_eq!(format_utc(951_782_400), "2000-02-29T00:00:00Z");
     assert_eq!(compact_utc(1_000_000_000), "20010909T014640Z");
+}
+
+#[test]
+fn a_repeat_read_finding_appears_under_findings_and_leaves_the_not_tested_list() {
+    let report = Report::build(input_with_repeat(repeat_fact(None)));
+    let json = as_json(&report);
+
+    let finding = &json["findings"]["repeat_read_consistency"];
+    assert_eq!(finding["evidence"], "confirmed");
+    assert_eq!(finding["value"]["identical"], true);
+    assert_eq!(finding["value"]["passes"], 2);
+    assert_eq!(finding["value"]["media_label"], "Synthetic test disc");
+    let ids: Vec<&str> = report.not_tested.iter().map(|n| n.id.as_str()).collect();
+    assert!(!ids.contains(&"repeat_read_consistency"), "{ids:?}");
+    assert!(ids.contains(&"audio_cache"));
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn without_a_repeat_read_the_finding_is_null_and_the_test_stays_listed_as_not_run() {
+    let report = healthy_report();
+    let json = as_json(&report);
+    assert!(json["findings"]["repeat_read_consistency"].is_null());
+    assert!(report
+        .not_tested
+        .iter()
+        .any(|n| n.id == "repeat_read_consistency"));
+}
+
+#[test]
+fn a_failed_repeat_read_is_an_unknown_finding_with_a_reason_not_an_untested_one() {
+    let failed = drive_discovery::Evidenced::new(
+        None,
+        drive_discovery::Evidence::Unknown,
+        "repeat read could not be completed: pass 2 of 3 failed: example",
+    );
+    let report = Report::build(input_with_repeat(failed));
+    let json = as_json(&report);
+    assert_eq!(
+        json["findings"]["repeat_read_consistency"]["evidence"],
+        "unknown"
+    );
+    assert!(json["findings"]["repeat_read_consistency"]["value"].is_null());
+    assert!(!report
+        .not_tested
+        .iter()
+        .any(|n| n.id == "repeat_read_consistency"));
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn version_1_0_reports_without_findings_still_validate() {
+    let mut json = as_json(&healthy_report());
+    json["schema_version"] = json!("1.0");
+    json.as_object_mut().unwrap().remove("findings");
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn version_1_1_requires_the_findings_section() {
+    let errs = errors_for(|j| {
+        j.as_object_mut().unwrap().remove("findings");
+    });
+    assert!(errs.iter().any(|e| e.contains("findings")), "{errs:?}");
 }

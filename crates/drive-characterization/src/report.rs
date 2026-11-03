@@ -1,8 +1,10 @@
-use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo};
+use drive_discovery::{Capabilities, CommandRecord, DiscInfo, DriveInfo, Evidenced};
 use serde::Serialize;
 
+use crate::repeat::RepeatReadResult;
+
 /// Bump the major number for a breaking change to the JSON layout, the minor for additions.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToolInfo {
@@ -39,6 +41,14 @@ pub struct ReportInput {
     pub drive: DriveInfo,
     pub capabilities: Capabilities,
     pub disc: DiscInfo,
+    /// Result of the repeat-read test, if it was run.
+    pub repeat_read: Option<Evidenced<Option<RepeatReadResult>>>,
+}
+
+/// Results of behaviour tests. A test that has not run is `null` here and listed in `not_tested`.
+#[derive(Debug, Clone, Serialize)]
+pub struct Findings {
+    pub repeat_read_consistency: Option<Evidenced<Option<RepeatReadResult>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +61,7 @@ pub struct Report {
     pub drive: DriveInfo,
     pub capabilities: Capabilities,
     pub disc: DiscInfo,
+    pub findings: Findings,
     /// Every command that failed, repeated here so failures are easy to find.
     pub command_failures: Vec<CommandRecord>,
     pub not_tested: Vec<NotTested>,
@@ -80,6 +91,11 @@ impl Report {
             .cloned()
             .collect();
 
+        let mut not_tested = default_not_tested();
+        if input.repeat_read.is_some() {
+            not_tested.retain(|n| n.id != "repeat_read_consistency");
+        }
+
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
             tool: input.tool,
@@ -90,7 +106,10 @@ impl Report {
             capabilities: input.capabilities,
             disc: input.disc,
             command_failures,
-            not_tested: default_not_tested(),
+            findings: Findings {
+                repeat_read_consistency: input.repeat_read,
+            },
+            not_tested,
             redactions,
         }
     }

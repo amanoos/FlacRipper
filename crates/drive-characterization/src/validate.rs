@@ -4,6 +4,9 @@ use serde_json::Value;
 
 use crate::report::SCHEMA_VERSION;
 
+/// Versions this validator understands. 1.0 predates the `findings` section.
+const SUPPORTED_VERSIONS: [&str; 2] = ["1.0", SCHEMA_VERSION];
+
 const REQUIRED_KEYS: [&str; 11] = [
     "schema_version",
     "tool",
@@ -39,12 +42,19 @@ pub fn validate_report_json(report: &Value) -> Result<(), Vec<String>> {
             errors.push(format!("missing required key {key}"));
         }
     }
-    if let Some(version) = map.get("schema_version") {
-        if version != SCHEMA_VERSION {
-            errors.push(format!(
-                "schema_version {version} is not supported (expected \"{SCHEMA_VERSION}\")"
-            ));
+    let version = map.get("schema_version").and_then(Value::as_str);
+    match version {
+        Some(v) if SUPPORTED_VERSIONS.contains(&v) => {}
+        Some(v) => errors.push(format!(
+            "schema_version \"{v}\" is not supported (supported: {SUPPORTED_VERSIONS:?})"
+        )),
+        None if map.contains_key("schema_version") => {
+            errors.push("schema_version must be a string".to_string())
         }
+        None => {}
+    }
+    if version == Some(SCHEMA_VERSION) && !map.contains_key("findings") {
+        errors.push("missing required key findings".to_string());
     }
 
     walk(report, "$", &mut errors);

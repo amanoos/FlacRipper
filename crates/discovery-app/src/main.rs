@@ -38,6 +38,15 @@ enum Cmd {
         /// Free-text description of the disc in the drive, recorded in the report
         #[arg(long)]
         media: Option<String>,
+        /// Also run the repeat-read test on this audio track (reads the disc several times)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+        repeat_track: Option<u8>,
+        /// Number of passes for the repeat-read test
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(2..=20))]
+        repeat_passes: u32,
+        /// How many sectors from the start of the track the repeat-read test covers
+        #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u32).range(1..))]
+        repeat_sectors: u32,
     },
     /// Read one audio track to a raw PCM file and print its checksums.
     ReadTest {
@@ -53,6 +62,15 @@ enum Cmd {
         /// Replace an existing output file instead of refusing
         #[arg(long)]
         overwrite: bool,
+        /// Read the track this many times and compare the passes (2 to 20)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(2..=20))]
+        repeat: Option<u32>,
+        /// Only read the first N sectors of the track
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        sectors: Option<u32>,
+        /// Free-text description of the disc, recorded with a repeat-read result
+        #[arg(long)]
+        media: Option<String>,
     },
 }
 
@@ -68,19 +86,44 @@ fn main() -> ExitCode {
                 ExitCode::from(EXIT_DEVICE)
             }
         },
-        Cmd::Report { drive, out, media } => match report_cmd::run(drive, &out, media) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("error: {e}");
-                ExitCode::from(EXIT_DEVICE)
+        Cmd::Report {
+            drive,
+            out,
+            media,
+            repeat_track,
+            repeat_passes,
+            repeat_sectors,
+        } => {
+            let repeat = repeat_track.map(|track| report_cmd::RepeatPlan {
+                track,
+                passes: repeat_passes,
+                sectors: repeat_sectors,
+            });
+            match report_cmd::run(drive, &out, media, repeat) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(EXIT_DEVICE)
+                }
             }
-        },
+        }
         Cmd::ReadTest {
             drive,
             track,
             out,
             overwrite,
-        } => match read_test::run(drive, track, &out, overwrite) {
+            repeat,
+            sectors,
+            media,
+        } => match read_test::run(
+            drive,
+            track,
+            &out,
+            overwrite,
+            repeat,
+            sectors,
+            media.as_deref(),
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {
                 eprintln!("error: {failure}");

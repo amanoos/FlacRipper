@@ -73,6 +73,7 @@ pub fn render_markdown(report: &Report) -> String {
     features(&mut out, report);
     cd_capabilities(&mut out, report);
     media_and_disc(&mut out, report);
+    repeat_read(&mut out, report);
     commands(&mut out, report);
     not_tested(&mut out, report);
     redactions(&mut out, report);
@@ -478,4 +479,56 @@ fn redactions(out: &mut String, r: &Report) {
             out.push_str(&format!("- {x}\n"));
         }
     }
+}
+
+fn lba_range_text(r: &[u32; 2]) -> String {
+    if r[0] == r[1] {
+        format!("LBA {}", r[0])
+    } else {
+        format!("LBA {}-{}", r[0], r[1])
+    }
+}
+
+fn repeat_read(out: &mut String, r: &Report) {
+    let Some(fact) = &r.findings.repeat_read_consistency else {
+        return;
+    };
+    out.push_str("## Repeat-read consistency\n\n");
+    match &fact.value {
+        Some(res) => {
+            out.push_str(&format!(
+                "Evidence: {} (source: {})\n",
+                fact.evidence.as_str(),
+                fact.source
+            ));
+            out.push_str(&format!(
+                "Media: {}\n\n",
+                res.media_label.as_deref().unwrap_or("not labelled")
+            ));
+            if res.identical {
+                out.push_str(&format!(
+                    "- Result: identical across {} passes ({} sectors from LBA {})\n",
+                    res.passes, res.sectors, res.first_lba
+                ));
+            } else {
+                let ranges: Vec<String> = res.mismatch_ranges.iter().map(lba_range_text).collect();
+                let more = if res.lists_truncated {
+                    " (list truncated)"
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "- Result: {} sector(s) differ from the first pass: {}{more}\n",
+                    res.mismatched_sector_count,
+                    ranges.join(", ")
+                ));
+            }
+            for (i, hash) in res.pass_sha256.iter().enumerate() {
+                out.push_str(&format!("- Pass {} SHA-256: {hash}\n", i + 1));
+            }
+            out.push_str(&format!("- Note: {}\n", res.caveat));
+        }
+        None => out.push_str(&format!("{}\n", unknown_line(fact))),
+    }
+    out.push('\n');
 }

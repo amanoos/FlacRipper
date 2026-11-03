@@ -101,6 +101,7 @@ pub fn input_with(capability_replies: Vec<Reply>, disc_replies: Vec<Reply>) -> R
         drive: DriveInfo::from_parts('G', Ok(parse_inquiry(INQUIRY).unwrap()), Ok(windows_info())),
         capabilities,
         disc,
+        repeat_read: None,
     }
 }
 
@@ -137,4 +138,44 @@ pub fn assert_golden(name: &str, actual: &str) {
         "output differs from {}; rerun with UPDATE_GOLDEN=1 to accept after review",
         path.display()
     );
+}
+
+/// A repeat-read fact over LBA 0..52 (two passes); `flip` alters one byte of that sector in
+/// the second pass.
+pub fn repeat_fact(
+    flip: Option<u32>,
+) -> drive_discovery::Evidenced<Option<drive_characterization::RepeatReadResult>> {
+    use cd_extraction::{ReadOptions, BYTES_PER_SECTOR};
+
+    let fake = FakeTransport::new();
+    for pass in 0..2 {
+        let mut data: Vec<u8> = (0..52u32)
+            .flat_map(|lba| vec![(lba % 251) as u8; BYTES_PER_SECTOR])
+            .collect();
+        if let (1, Some(lba)) = (pass, flip) {
+            data[lba as usize * BYTES_PER_SECTOR + 5] ^= 0xFF;
+        }
+        for chunk in data.chunks(26 * BYTES_PER_SECTOR) {
+            fake.push(Reply::Data(chunk.to_vec()));
+        }
+    }
+    drive_characterization::run_repeat_read(
+        &fake,
+        &CancelToken::new(),
+        0,
+        52,
+        2,
+        &ReadOptions::default(),
+        Some("Synthetic test disc"),
+        &mut |_| Ok(()),
+        &mut |_, _, _| {},
+    )
+}
+
+pub fn input_with_repeat(
+    fact: drive_discovery::Evidenced<Option<drive_characterization::RepeatReadResult>>,
+) -> ReportInput {
+    let mut input = healthy_input();
+    input.repeat_read = Some(fact);
+    input
 }

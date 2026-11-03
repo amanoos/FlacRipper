@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cd_extraction::{read_range, ReadError, ReadOptions, ReadSummary};
-use drive_discovery::{probe_toc, Toc};
+use drive_characterization::{run_repeat_read, RepeatReadResult};
+use drive_discovery::{probe_toc, Evidenced, Toc};
 use mmc_transport::{cancel_on_ctrl_c, CancelToken, SptiTransport};
 
 const SECTORS_PER_SECOND: f64 = 75.0;
@@ -107,8 +108,66 @@ pub fn render_partial(p: &ReadSummary, total_sectors: u32, path: &Path) -> Strin
         + "\n"
 }
 
-/// Read one audio track to a raw PCM file and print its checksums.
-pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<(), Failure> {
+/// Number of sectors to read: the whole track, or the first `limit` sectors of it.
+pub fn limit_sectors(track_sectors: u32, limit: Option<u32>) -> u32 {
+    limit.map_or(track_sectors, |l| l.min(track_sectors))
+}
+
+/// The repeat-read result as printed by `read-test`.
+pub fn render_repeat(fact: &Evidenced<Option<RepeatReadResult>>) -> String {
+    let Some(r) = &fact.value else {
+        return format!("Repeat read: unknown ({})\n", fact.source);
+    };
+    let last = r.first_lba + r.sectors.saturating_sub(1);
+    let mut out = format!(
+        "Repeat read: {} passes over LBA {}..{last} (media: {})\n",
+        r.passes,
+        r.first_lba,
+        r.media_label.as_deref().unwrap_or("not labelled")
+    );
+    if r.identical {
+        out.push_str(&format!("  Result: identical across {} passes\n", r.passes));
+    } else {
+        let ranges: Vec<String> = r
+            .mismatch_ranges
+            .iter()
+            .map(|[a, b]| {
+                if a == b {
+                    format!("LBA {a}")
+                } else {
+                    format!("LBA {a}-{b}")
+                }
+            })
+            .collect();
+        let more = if r.lists_truncated {
+            " (list truncated)"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "  Result: {} sector(s) differ from the first pass: {}{more}\n",
+            r.mismatched_sector_count,
+            ranges.join(", ")
+        ));
+    }
+    for (i, hash) in r.pass_sha256.iter().enumerate() {
+        out.push_str(&format!("  Pass {} SHA-256: {hash}\n", i + 1));
+    }
+    out.push_str(&format!("  Note: {}\n", r.caveat));
+    out
+}
+
+/// Read one audio track (or its first `limit` sectors) to a raw PCM file and print its
+/// checksums. With `repeat`, read it that many times and compare the passes.
+pub fn run(
+    drive: char,
+    track: u8,
+    out_dir: &Path,
+    overwrite: bool,
+    repeat: Option<u32>,
+    limit: Option<u32>,
+    media_label: Option<&str>,
+) -> Result<(), Failure> {
     let device = |e: &dyn fmt::Display| Failure::Device(e.to_string());
     let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
     let cancel = CancelToken::new();
@@ -123,7 +182,8 @@ pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<()
             disc.toc.source
         ))
     })?;
-    let (first_lba, sectors) = select_track(toc, track).map_err(Failure::Usage)?;
+    let (first_lba, track_sectors) = select_track(toc, track).map_err(Failure::Usage)?;
+    let sectors = limit_sectors(track_sectors, limit);
 
     std::fs::create_dir_all(out_dir).map_err(|e| device(&e))?;
     let path = pcm_path(out_dir, track);
@@ -144,6 +204,51 @@ pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<()
     let mut out = BufWriter::new(file);
 
     let started = Instant::now();
+
+    if let Some(passes) = repeat {
+        let mut next_report = 25u32;
+        let mut last_pass = 0u32;
+        let fact = run_repeat_read(
+            &transport,
+            &cancel,
+            first_lba,
+            sectors,
+            passes,
+            &ReadOptions::default(),
+            media_label,
+            &mut |chunk| out.write_all(chunk),
+            &mut |pass, done, total| {
+                if pass != last_pass {
+                    last_pass = pass;
+                    next_report = 25;
+                }
+                let percent = (u64::from(done) * 100 / u64::from(total.max(1))) as u32;
+                if percent >= next_report {
+                    eprintln!("  pass {pass} of {passes}: {percent}%");
+                    next_report = percent / 25 * 25 + 25;
+                }
+            },
+        );
+        let flushed = out.flush();
+        if fact.value.is_none() {
+            let message = format!(
+                "{}\nthe first pass was saved to {} (it may be incomplete)",
+                fact.source,
+                path.display()
+            );
+            return Err(if cancel.is_cancelled() {
+                Failure::Cancelled(message)
+            } else {
+                Failure::Device(message)
+            });
+        }
+        flushed.map_err(|e| device(&e))?;
+        println!("Output: {} (audio of pass 1)", path.display());
+        print!("{}", render_repeat(&fact));
+        println!("Read in {:.1} s", started.elapsed().as_secs_f64());
+        return Ok(());
+    }
+
     let mut next_report = 10u32;
     let result = read_range(
         &transport,
@@ -173,11 +278,7 @@ pub fn run(drive: char, track: u8, out_dir: &Path, overwrite: bool) -> Result<()
         }
         Err(failure) => {
             let report = render_partial(&failure.partial, sectors, &path);
-            let message = format!(
-                "{}
-{report}",
-                failure.error
-            );
+            let message = format!("{}\n{report}", failure.error);
             Err(match failure.error {
                 ReadError::Cancelled { .. } => Failure::Cancelled(message),
                 _ => Failure::Device(message),
@@ -340,5 +441,81 @@ mod tests {
         assert!(lines[3].starts_with("  SHA-256: "), "{text:?}");
         assert!(lines[4].starts_with("Partial output kept at "), "{text:?}");
         assert!(text.ends_with('\n') && !text.contains("\n\n"), "{text:?}");
+    }
+
+    #[test]
+    fn the_sector_limit_never_exceeds_the_track() {
+        assert_eq!(limit_sectors(15000, None), 15000);
+        assert_eq!(limit_sectors(15000, Some(5000)), 5000);
+        assert_eq!(limit_sectors(100, Some(5000)), 100);
+    }
+
+    fn repeat_fact(
+        identical: bool,
+    ) -> drive_discovery::Evidenced<Option<drive_characterization::RepeatReadResult>> {
+        use drive_characterization::RepeatReadResult;
+        use drive_discovery::{Evidence, Evidenced};
+        Evidenced::new(
+            Some(RepeatReadResult {
+                first_lba: 100,
+                sectors: 60,
+                passes: 3,
+                identical,
+                mismatched_sector_count: if identical { 0 } else { 4 },
+                mismatched_lbas: if identical {
+                    vec![]
+                } else {
+                    vec![110, 111, 112, 140]
+                },
+                mismatch_ranges: if identical {
+                    vec![]
+                } else {
+                    vec![[110, 112], [140, 140]]
+                },
+                lists_truncated: false,
+                pass_sha256: vec!["aa".repeat(32), "bb".repeat(32), "aa".repeat(32)],
+                media_label: Some("clean CD".into()),
+                caveat: "Matching passes do not prove the audio is correct.".into(),
+            }),
+            Evidence::Confirmed,
+            "3 passes over LBA 100..159, compared sector by sector",
+        )
+    }
+
+    #[test]
+    fn identical_repeat_reads_print_the_range_hashes_and_the_limit() {
+        let text = render_repeat(&repeat_fact(true));
+        assert!(
+            text.contains("Repeat read: 3 passes over LBA 100..159"),
+            "{text}"
+        );
+        assert!(text.contains("identical"), "{text}");
+        assert!(
+            text.contains(&format!("Pass 1 SHA-256: {}", "aa".repeat(32))),
+            "{text}"
+        );
+        assert!(text.contains("do not prove"), "{text}");
+        assert!(text.contains("clean CD"), "{text}");
+    }
+
+    #[test]
+    fn differing_repeat_reads_list_the_mismatching_sectors() {
+        let text = render_repeat(&repeat_fact(false));
+        assert!(text.contains("4 sector(s) differ"), "{text}");
+        assert!(text.contains("LBA 110-112, LBA 140"), "{text}");
+    }
+
+    #[test]
+    fn an_unknown_repeat_read_prints_its_reason() {
+        let fact = drive_discovery::Evidenced::new(
+            None,
+            drive_discovery::Evidence::Unknown,
+            "repeat read could not be completed: pass 2 of 3 failed: example",
+        );
+        let text = render_repeat(&fact);
+        assert!(
+            text.contains("unknown (repeat read could not be completed"),
+            "{text}"
+        );
     }
 }

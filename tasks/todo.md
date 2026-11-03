@@ -83,7 +83,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Verify: Test; HW `report_smoke`.
   - Deps: T4, T6 · Files: `crates/drive-characterization/src/{lib,report,json,markdown}.rs`, `crates/discovery-app/src/report_cmd.rs`, `docs/drive-capability-report-schema.md`
 
-- [ ] **T11: Repeat-read comparison → `read-test --repeat`, in report** (M)
+- [x] **T11: Repeat-read comparison → `read-test --repeat`, in report** (M)
   - Re-read range N times; byte compare; report mismatching LBAs/counts, media label.
   - Accept: identical, 1-byte diff, length mismatch cases detected; results in report with `--media` label.
   - Verify: Test (fake); HW `repeat_read_clean_cd`.
