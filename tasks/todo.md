@@ -1,0 +1,142 @@
+# Task List: Discovery Utility (Deliverable A)
+
+Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspace --all-targets -- -D warnings` + `cargo fmt --all -- --check`; "HW" = `cargo test --workspace --features hardware -- --ignored --test-threads=1` (needs DUD1N + clean CD). Every task ends with Test + Lint green.
+
+---
+## Phase 0 — Foundation (Milestone 0)
+
+- [ ] **T1: Workspace scaffold** (S)
+  - Cargo workspace with 5 empty crates (`mmc-transport`, `drive-discovery`, `cd-extraction`, `drive-characterization`, `discovery-app`), `rust-toolchain.toml` (stable), `.gitignore` (target, reports/), `tests/fixtures/`, `docs/`.
+  - Accept: `discovery --help` runs; Test + Lint pass; `hardware` feature defined.
+  - Verify: `cargo build --workspace && cargo run -p discovery-app -- --help`
+  - Deps: none · Files: `Cargo.toml`, `crates/*/Cargo.toml`, `crates/*/src/lib.rs`, `crates/discovery-app/src/main.rs`, `.gitignore`
+
+- [ ] **T2: Transport core — trait, CDB builders, sense, allowlist, FakeTransport** (M)
+  - `Transport` trait, `CancelToken`, typed builders for allowlisted opcodes only, fixed+descriptor sense decoding, runtime opcode allowlist, scripted `FakeTransport`.
+  - Accept: every allowlisted CDB matches fixture bytes; every non-allowlisted opcode (0x00–0xFF sweep) rejected except allowlist; sense 02/3A/00 and 03/11/00 decode; no raw-CDB public API.
+  - Verify: Test (unit); `rg "unsafe" crates` shows none yet.
+  - Deps: T1 · Files: `crates/mmc-transport/src/{lib,cdb,sense,allowlist,fake}.rs`, `tests/fixtures/sense/*`
+
+- [ ] **T3: SPTI backend + INQUIRY on real drive** (M) — *Milestone 0 exit gate*
+  - `SptiTransport::open` (`IOCTL_SCSI_PASS_THROUGH_DIRECT`), timeouts, cancel; tiny `discovery probe` prints raw INQUIRY vendor/product/revision.
+  - Accept: INQUIRY returns on DUD1N as normal user (or finding documented in `docs/spti-privileges.md`); TEST UNIT READY with no disc yields decoded NOT READY; `// SAFETY:` on every unsafe block; timeout test returns within bound.
+  - Verify: HW tests `inquiry`, `tur_no_media`; manual run of `probe`.
+  - Deps: T2 · Files: `crates/mmc-transport/src/spti.rs`, `crates/discovery-app/src/main.rs`, `docs/spti-privileges.md`
+
+### Checkpoint 0 — after T1–T3
+- [ ] Test + Lint + HW green · [ ] Admin/non-admin finding documented · [ ] **Human review before Phase 1**
+
+---
+## Phase 1 — Discovery
+
+- [ ] **T4: Enumerate drives, identity, Windows driver info → `probe`** (M)
+  - Enumerate CD/DVD devices (letter, instance path, bus/transport); INQUIRY → `DriveIdentity`; `DEVPKEY_Device_DriverVersion` etc. → `WindowsDriverInfo`, kept separate; `Evidence`/`Evidenced<T>` introduced (placement per plan).
+  - Accept: probe lists DUD1N with INQUIRY revision and driver `10.0.26100.9711` in separate labeled fields; multiple/zero drives handled; drive removal mid-scan doesn't panic; INQUIRY parser rejects truncated input.
+  - Verify: Test (INQUIRY fixtures, malformed input); HW `probe_identifies_drive`.
+  - Deps: T3 · Files: `crates/drive-discovery/src/{lib,enumerate,identity,windows_info,evidence}.rs`, `crates/discovery-app/src/probe.rs`
+
+- [ ] **T5: Features + media state in `probe`** (M)
+  - GET CONFIGURATION (profiles + features, raw bytes kept), READ CAPACITY/media presence, advertised read-command variants; failed/unsupported commands recorded with sense.
+  - Accept: features parsed typed; truncated/garbage payloads → `ParseError`; unsupported command shown as `Unknown`/failure entry, not omitted; all values labeled `Advertised`.
+  - Verify: Test (fixtures incl. malformed); HW `features_dump`.
+  - Deps: T4 · Files: `crates/drive-discovery/src/{features,media}.rs`, `tests/fixtures/get_config/*`
+
+- [ ] **T6: TOC + CD-Text in `probe`** (M)
+  - READ TOC (full), track list audio/data, mixed-mode flag, pre-emphasis flag; CD-Text if present (Should).
+  - Accept: audio-only, mixed-mode, 99-track, no-disc fixtures behave correctly; TOC of clean CD printed with LBA/MSF/duration.
+  - Verify: Test; HW `toc_matches_disc`.
+  - Deps: T4 · Files: `crates/drive-discovery/src/{toc,cdtext}.rs`, `tests/fixtures/toc/*`
+
+### Checkpoint 1 — after T4–T6
+- [ ] Test + Lint + HW green · [ ] `probe` output shows identity vs driver separately, features, TOC · [ ] **Human review**
+
+---
+## Phase 2 — Extraction
+
+- [ ] **T7: Offset convention + sector math (pure)** (S) — *parallel with T4–T6*
+  - `docs/offset-convention.md`; LBA↔MSF↔sample conversions; offset window shifting; single DB-sign translation function.
+  - Accept: ramp-signal property tests prove exact alignment for ±2000 samples, >1 sector, track edges; out-of-range reads yield `Unavailable`, never zero-fill.
+  - Verify: Test.
+  - Deps: T1 · Files: `crates/cd-extraction/src/{lib,units,offset}.rs`, `docs/offset-convention.md`
+
+- [ ] **T8: Read track → raw PCM + checksums → `read-test`** (M)
+  - READ CD (CD-DA, user data only, C2 off) via `read_sectors`/`read_track`; CRC32 + SHA-256 with recorded scope; writes `.pcm`.
+  - Accept: PCM length == sectors×2352; checksum known-answer tests pass; `read-test --track 1` outputs checksums with type+scope; no DSP; fallback path reports if READ CD rejected.
+  - Verify: Test (fake); HW `read_track1`.
+  - Deps: T6, T7 · Files: `crates/cd-extraction/src/{read,checksum}.rs`, `crates/discovery-app/src/read_test.rs`
+
+- [ ] **T9: Read errors, cancel, partial results** (S)
+  - Medium errors → structured error with LBA + sense key/ASC/ASCQ; Ctrl-C/`CancelToken` mid-track keeps data read so far.
+  - Accept: fake scenarios (medium error mid-range, timeout, cancel) produce expected partial result and error; no panic/hang.
+  - Verify: Test; HW cancel during read returns < 2 s.
+  - Deps: T8 · Files: `crates/cd-extraction/src/error.rs`, `crates/discovery-app/src/main.rs`
+
+### Checkpoint 2 — after T7–T9
+- [ ] Test + Lint + HW green · [ ] Track 1 extracted with checksums · [ ] **Human review**
+
+---
+## Phase 3 — Characterization & report
+
+- [ ] **T10: Report model, JSON schema, Markdown writer → `report` (identity + TOC)** (M)
+  - `schema_version: "1.0"`, tool/library versions, Windows version, command failures, `not_tested` list; JSON + Markdown writers; `docs/drive-capability-report-schema.md`.
+  - Accept: schema round-trip; Markdown golden-file test; `Unknown` never serializes as false; `report` writes both files to `reports/`.
+  - Verify: Test; HW `report_smoke`.
+  - Deps: T4, T6 · Files: `crates/drive-characterization/src/{lib,report,json,markdown}.rs`, `crates/discovery-app/src/report_cmd.rs`, `docs/drive-capability-report-schema.md`
+
+- [ ] **T11: Repeat-read comparison → `read-test --repeat`, in report** (M)
+  - Re-read range N times; byte compare; report mismatching LBAs/counts, media label.
+  - Accept: identical, 1-byte diff, length mismatch cases detected; results in report with `--media` label.
+  - Verify: Test (fake); HW `repeat_read_clean_cd`.
+  - Deps: T9, T10 · Files: `crates/drive-characterization/src/repeat.rs`, `crates/discovery-app/src/read_test.rs`
+
+- [ ] **T12: Offset finding from bundled dated snapshot** (M)
+  - Resolve snapshot source/terms first (see plan risk); lookup by vendor/product; `OffsetFinding` with source, snapshot date, submissions, convention, `validated_for_physical_drive:false`.
+  - Accept: DUD1N → +6 `Database` evidence; no code path sets validated=true (property test); unknown drive → `Unknown`.
+  - Verify: Test; report shows candidate with confidence note.
+  - Deps: T4, T10 · Files: `crates/drive-characterization/src/offset.rs`, `crates/drive-characterization/data/offsets-<date>.json`
+  - ⚠ If source/license unusable → stop and ask.
+
+- [ ] **T13: Optional online offset refresh (`--online-lookups`)** (S)
+  - Off by default; fetch/parse updated list; failures don't affect offline path.
+  - Accept: default run makes zero network calls (test); refresh failure degrades to bundled snapshot with note.
+  - Verify: Test (mock HTTP); manual run.
+  - Deps: T12 · Files: `crates/drive-characterization/src/offset_online.rs`, `crates/discovery-app/src/main.rs`  ·  *Adds an HTTP dependency — ask first.*
+
+- [ ] **T14: Audio cache test** (M)
+  - Repeatable procedure (read, flush via distant read, re-read; compare timing/behavior; FUA if supported); `Confirmed/Disproven/Unknown` with confidence and raw timings.
+  - Accept: fake caching drive → Confirmed; fake non-caching → not Confirmed; inconclusive → Unknown; never claims "no cache" without evidence.
+  - Verify: Test (fake scenarios); HW `cache_test` recorded in report.
+  - Deps: T11 · Files: `crates/drive-characterization/src/cache.rs`
+
+- [ ] **T15: C2 + Accurate Stream assessment** (S)
+  - C2 advertised? → `Advertised`/`Unknown`; reliability `Unknown` unless controlled evidence; Accurate Stream documented assessment with evidence.
+  - Accept: reliability never auto-promoted; both appear in report with source.
+  - Verify: Test; report inspection.
+  - Deps: T5, T11 · Files: `crates/drive-characterization/src/{c2,accurate_stream}.rs`
+
+- [ ] **T16: Boundary/overlap, pregap/HTOA, lead-in/out probes** (M)
+  - Overlapping-read boundary check (Should); HTOA/pregap access (Should); lead-out overread (Could, safe-guarded). Unsupported/failed/skipped listed explicitly.
+  - Accept: each probe returns result or explicit `NotTested/Unsupported`; none can crash or hang; lead-out probe skippable via flag.
+  - Verify: Test (fake); HW run logged in report.
+  - Deps: T8, T9, T10 · Files: `crates/drive-characterization/src/boundary.rs`, `crates/drive-characterization/src/overread.rs`
+
+### Checkpoint 3 — after T10–T16
+- [ ] Test + Lint + HW green · [ ] Report contains offset/cache/C2/AS with evidence states · [ ] **Human review**
+
+---
+## Phase 4 — Hardening & sign-off
+
+- [ ] **T17: Fail-safe paths, exit codes, partial reports** (S)
+  - Exit codes 0/1/2/3/130; no drive, no disc, unreadable disc, unsupported command, cancel; partial report always written once tests start.
+  - Accept: integration tests with fake transport for each case assert message, exit code, partial file.
+  - Verify: Test.
+  - Deps: T9, T10 · Files: `crates/discovery-app/src/{main,exit}.rs`, `crates/discovery-app/tests/failsafe.rs`
+
+- [ ] **T18: Full DUD1N run & acceptance sign-off** (S)
+  - `discovery report --drive X: --media "<clean CD label>"` on reference workstation; verify all 10 criteria in `SPEC.md`; commit sample report to `docs/samples/` after personal-data review; update `docs/` and note scratched-disc tests "pending media".
+  - Accept: criteria checklist 1–10 each marked pass with evidence file/line; unknowns listed.
+  - Verify: manual; JSON validates against schema.
+  - Deps: T1–T17 · Files: `reports/*`, `docs/samples/*`, `SPEC.md` (status)
+
+### Checkpoint 4 — Deliverable A complete (gate)
+- [ ] All 10 acceptance criteria met · [ ] Real DUD1N report reviewed against SPEC §17 decisions · [ ] **Human decides scope/spec for Deliverable B modules**

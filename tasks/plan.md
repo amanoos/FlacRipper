@@ -1,0 +1,65 @@
+# Implementation Plan: Optical Drive Capability Discovery Utility (Deliverable A)
+
+Spec: `SPEC.md` + `SPEC-mmc-transport.md`, `SPEC-drive-discovery.md`, `SPEC-cd-extraction.md`, `SPEC-drive-characterization.md`, `SPEC-discovery-app.md` (approved).
+Task list: `tasks/todo.md` (acceptance criteria, verification, files per task).
+Scope: Milestones 0–1 only. Deferred modules (flac-encoding, secure-rip, metadata, verification, app-core, desktop-ui) are planned after the DUD1N report review gate.
+
+## Overview
+Build a read-only Rust CLI that identifies the HP HLDS DVDROM DUD1N, queries what it advertises, reads audio sectors, tests behavior (repeat reads, caching, offset), and writes an evidence-labeled JSON + Markdown report. Work is sliced vertically: from Task 4 onward, every task adds a user-visible `discovery` CLI capability end to end (crate logic + CLI output + fixture tests + hardware check) rather than building crate layers in isolation.
+
+## Dependency graph
+```
+T1 workspace
+ └─ T2 transport core (trait, CDB builders, sense, allowlist, FakeTransport)
+     └─ T3 SPTI backend + INQUIRY on real drive   ◄── Milestone 0 exit gate
+         ├─ T4 enumerate + identity + driver info  → `probe`
+         │    ├─ T5 features + media state
+         │    └─ T6 TOC + CD-Text
+         └─ T7 offset convention + sector math (pure; can run parallel to T4–T6)
+              └─ T8 read track → PCM + checksums  (needs T6 for TOC)
+                   └─ T9 read errors, cancel, partial results
+T10 report model/JSON/MD  (needs T4, T6)
+ ├─ T11 repeat-read compare  (needs T9, T10)
+ ├─ T12 offset finding: bundled snapshot  (needs T4, T10)
+ │    └─ T13 optional online refresh
+ ├─ T14 cache test   (needs T11)
+ ├─ T15 C2 + Accurate Stream  (needs T5, T11)
+ └─ T16 boundary / pregap / HTOA / lead-out probes (needs T8, T9, T10)
+T17 fail-safe paths + exit codes  (needs T9, T10)
+T18 full DUD1N run, schema doc, criteria sign-off  (needs all)
+```
+Parallelizable after T3: T7 alongside T4–T6. T12's source/terms research can start any time.
+
+## Architecture decisions
+- `Transport` trait + scripted `FakeTransport` shipped from T2 so every later task is testable without hardware; hardware tests are `#[ignore]` + `hardware` feature.
+- `unsafe` confined to `mmc-transport`; typed CDB builders only; runtime opcode allowlist (read-only).
+- Blocking I/O with timeouts and an atomic `CancelToken`; no async runtime in A.
+- `Evidence` enum and `Evidenced<T>{value, evidence, source}` live in `drive-discovery::evidence` from T4 and are re-exported to later crates, avoiding a later move.
+- Report schema versioned (`schema_version: "1.0"`), documented in `docs/drive-capability-report-schema.md`.
+- Offset sign convention documented once (`docs/offset-convention.md`), translated in a single function.
+
+## Phases
+- **Phase 0 – Foundation / M0:** T1–T3. Gate: INQUIRY on DUD1N without admin (or documented).
+- **Phase 1 – Discovery:** T4–T6. `probe` shows identity, driver, features, TOC.
+- **Phase 2 – Extraction:** T7–T9. `read-test` yields PCM + checksums, robust to errors.
+- **Phase 3 – Characterization & report:** T10–T16.
+- **Phase 4 – Hardening & sign-off:** T17–T18. Gate: review real report (SPEC §17 decisions).
+
+## Risks and mitigations
+| Risk | Impact | Mitigation |
+|---|---|---|
+| SPTI needs admin on this Windows build | High | T3 tests this first; document and ask before requiring elevation |
+| Drive rejects READ CD variants / C2 flags via SPTI | High | T8/T15 record failures as evidence; fall back to alternative read command, never fake success |
+| Cache test inconclusive | Med | Report `Unknown` with raw timings; never infer "no cache" from absence |
+| Offset snapshot source/licensing unclear | Med | T12 starts with source/terms check; fall back to manual entry + user-supplied file if unusable |
+| Only one clean disc | Med | Scratched-disc tests deferred as "pending media"; error paths covered via FakeTransport |
+| `windows` crate API churn / SetupAPI complexity for driver version | Low | Isolate in `drive-discovery::windows_info`; fixture-test property parsing |
+| Hardware tests untestable in CI | Med | Parsing + fake-transport coverage ≥80%; manual hardware checklist in T18 |
+
+## Open questions
+- Offset snapshot source and licensing (T12 resolves; may need your decision).
+- Whether the DUD1N exposes enough via SPTI to run the cache test meaningfully (T14 resolves empirically).
+- T13 adds an HTTP client dependency — needs your OK when reached.
+
+## Review gates
+Checkpoints after T3, T6, T9, T16, T18 (see `tasks/todo.md`); human review at each before continuing.
