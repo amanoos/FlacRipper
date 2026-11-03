@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "run_status": "completed",
+  "stop_reason": null,
+  "tool": {
+    "name": "discovery",
+    "version": "0.1.0",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "git_commit": "57c01b9",
+    "target": "x86_64-pc-windows-msvc"
+  },
+  "generated_utc": "2026-11-03T12:18:07Z",
+  "system": {
+    "windows_version": "10.0.26300",
+    "architecture": "x86_64",
+    "elevated": false
+  },
+  "media_label": "Clean audio CD, 7 tracks (user-supplied)",
+  "drive": {
+    "letter": "G",
+    "instance_path": "SCSI\\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\\4&324997BD&0&000400",
+    "transport": {
+      "value": "RAID (controller in RAID mode; physical link not reported)",
+      "evidence": "advertised",
+      "source": "Windows storage device descriptor (bus type)"
+    },
+    "identity": {
+      "value": {
+        "peripheral_device_type": 5,
+        "vendor": "hp HLDS",
+        "product": "DVDROM DUD1N",
+        "revision": "MDM2",
+        "raw": "058000325b000000687020484c445320445644524f4d20445544314e202020204d444d32"
+      },
+      "evidence": "advertised",
+      "source": "SCSI INQUIRY via SPTI"
+    },
+    "windows_driver": {
+      "value": {
+        "name": "hp HLDS DVDROM DUD1N",
+        "version": "10.0.26100.9711",
+        "provider": "Microsoft",
+        "date": "2006-06-21"
+      },
+      "evidence": "advertised",
+      "source": "Windows device properties (SetupAPI)"
+    }
+  },
+  "track": {
+    "number": 2,
+    "first_lba": 43435,
+    "sectors": 21932,
+    "last_lba": 65366,
+    "pre_emphasis": false
+  },
+  "offset": {
+    "samples": 0,
+    "source": "none",
+    "validated_for_physical_drive": false,
+    "note": "no offset applied: the audio is in the drive's native alignment"
+  },
+  "settings": {
+    "read_first_lba": 43435,
+    "read_sectors": 21932,
+    "min_matches": 2,
+    "max_reads_per_sector": 8,
+    "chunk_sectors": 26,
+    "flush_lba": 65431,
+    "flush_sectors": 2500
+  },
+  "result": {
+    "status": "secure",
+    "status_meaning": "secure: every sector was read at least twice, with the drive's cache flushed between the reads, and the reads matched. This is not a database check, it does not use C2 data, and it does not show the audio is correct.",
+    "counts": {
+      "expected": 21932,
+      "verified_clean": 21932,
+      "verified_after_retries": 0,
+      "inconsistent": 0,
+      "unconfirmed": 0,
+      "unreadable": 0
+    },
+    "issues": [],
+    "read_problems": [],
+    "read_problem_total": 0,
+    "flush_reads": 1,
+    "flush_failures": 0
+  },
+  "output": {
+    "file": "track02.pcm",
+    "bytes": 51584064,
+    "sha256": "87cc884447f1abb1b470a0d48d5745ac174e40320f7ee78b4b864df8492b67a3",
+    "crc32": "4827de72",
+    "scope": "raw PCM as written, 21932 sector(s) of track audio from LBA 43435, offset not applied"
+  },
+  "external_verification": {
+    "value": null,
+    "evidence": "not_tested",
+    "source": "no database check (AccurateRip, CTDB) is part of this module"
+  },
+  "notes": []
+}

@@ -157,9 +157,9 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **R4: `discovery rip` command** (M) — track range from TOC, optional `--offset` (recorded unvalidated), `.partial` then rename, no overwrite, progress, Ctrl-C (130), exit codes, report files.
   - Accept: fake-transport integration tests for success, uncertain, incomplete, cancel, existing-file refusal.
   - Files: `crates/discovery-app/src/{main,rip_cmd}.rs`
-- [ ] **R5: Hardware run and sign-off** (S) — rip tracks 2 and 4 twice on the DUD1N; SHA-256 identical across runs and equal to read-test hashes; status `secure`; sample log in `docs/samples/`; acceptance sheet against the spec's 7 criteria.
+- [x] **R5: Hardware run and sign-off** (S) — rip tracks 2 and 4 twice on the DUD1N; SHA-256 identical across runs and equal to read-test hashes; status `secure`; sample log in `docs/samples/`; acceptance sheet against the spec's 7 criteria.
   - Files: `docs/acceptance-secure-rip.md`, `docs/samples/*`
 - [ ] **T13: Online offset refresh** (S, approved to add an HTTP dependency; schedule after R5 unless told otherwise) — `--online-lookups`; needs the AccurateRip terms checked first.
 
 ### Checkpoint 5 — secure-rip complete (gate)
-- [ ] All 7 spec criteria met · [ ] Human reviews a real rip log · [ ] Human decides next module (flac-output, verification)
+- [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [ ] Human reviews a real rip log · [ ] Human decides next module (flac-output, verification)

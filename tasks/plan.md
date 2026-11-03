@@ -79,3 +79,4 @@ Checkpoints after T3, T6, T9, T16, T18 (see `tasks/todo.md`); human review at ea
 
 ## Deliverable B
 - Scope (user, 2026-11-03): secure-read engine only, spec in `SPEC-secure-rip.md` (awaiting approval and four open questions). HTTP dependency approved for T13 (online offset refresh), still to be scheduled. Offset validation stays "pending media". FLAC library decided when the encoding module comes up.
+- secure-rip built and signed off 2026-11-03 (R1-R5, `docs/acceptance-secure-rip.md`): tracks 2 and 4 ripped twice on the DUD1N, status secure, SHA-256 identical across runs and equal to the read-test hashes. Real Ctrl-C for `rip` not re-run on hardware. Pending media: scratched disc, second drive, offset validation.
