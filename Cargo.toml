@@ -7,3 +7,10 @@ version = "0.1.0"
 edition = "2021"
 license = "UNLICENSED"
 publish = false
+
+# Hashing crates dominate test time in an unoptimised build (every read is checksummed).
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3

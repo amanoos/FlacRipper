@@ -148,7 +148,7 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **R1: Decision logic** (S) — crate `secure-rip`: per-sector read tally and majority rule, final outcomes (verified / inconsistent / unreadable), track status classification, cache-flush region choice. Pure functions.
   - Accept: unit tests for ties, 2-vs-1, all-different, no reads, status table, flush region near both disc ends.
   - Files: `crates/secure-rip/{Cargo.toml,src/{lib,compare,classify,flush}.rs}`
-- [ ] **R2: Secure read engine** (M) — `secure_read` over a `Transport`: chunk pass, flushed second pass, per-sector retries, cancel keeps partial.
+- [x] **R2: Secure read engine** (M) — `secure_read` over a `Transport`: chunk pass, flushed second pass, per-sector retries, cancel keeps partial.
   - Accept: fake-transport scenarios (clean, one-off mismatch recovers, never agrees, always errors, cancel, stale-cache fake that only works with the flush; the same fake without the flush must fail the check).
   - Files: `crates/secure-rip/src/engine.rs`, `tests/engine.rs`
 - [ ] **R3: Rip log** (M) — `RipLog` JSON (schema 1.0) with evidence states, validator, Markdown renderer, golden file, `docs/rip-log-schema.md`.

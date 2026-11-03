@@ -4,8 +4,13 @@
 
 pub mod classify;
 pub mod compare;
+pub mod engine;
 pub mod flush;
 
 pub use classify::{classify, Counts, TrackStatus};
 pub use compare::{digest, Digest, Observed, SectorOutcome, SectorReads, SECTOR_BYTES};
+pub use engine::{
+    secure_read, LbaRange, Progress, ReadProblem, RetryPolicy, SectorIssue, SecureReadError,
+    SecureReadResult, Stop, ValueSeen,
+};
 pub use flush::{choose_flush_region, FlushRegion, FLUSH_SECTORS};
