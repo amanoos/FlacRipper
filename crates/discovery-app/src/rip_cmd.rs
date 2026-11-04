@@ -1149,6 +1149,13 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
             m.album.artist, m.album.title, m.track.title
         ));
     }
+    if let Some(c) = &log.cover {
+        text.push_str(&format!(
+            "Cover picture: {} ({} {}x{}), stored in the FLAC file as the front cover; decoration only,              it says nothing about the rip.
+",
+            c.file, c.media_type, c.width, c.height
+        ));
+    }
     if let (true, Some(v)) = (
         log.offset.validated_for_physical_drive,
         &log.offset.validation,
@@ -3367,7 +3374,7 @@ mod tests {
             cover: Some(cover),
             ..args(&dir, 2)
         };
-        rip(&disc, &CancelToken::new(), &a).unwrap();
+        let outcome = rip(&disc, &CancelToken::new(), &a).unwrap();
         let flac = fs::read(dir.join("track02.flac")).unwrap();
         assert!(flac.windows(image.len()).any(|w| w == image.as_slice()));
         let log = log_json(&dir, "track02.rip.json");
@@ -3377,6 +3384,9 @@ mod tests {
         assert_eq!(log["cover"]["width"], 64);
         assert_eq!(log["flac"]["decode_back"], "passed");
         assert_eq!(secure_rip::validate_rip_log_json(&log), Ok(()));
+        let text = render_outcome(&outcome);
+        assert!(text.contains("Cover picture:"), "{text}");
+        assert!(text.contains("decoration"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

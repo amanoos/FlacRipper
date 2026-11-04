@@ -2,7 +2,7 @@
 
 Spec: `SPEC-cover-art.md`; reference: `docs/cover-art.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2), normal (non-elevated) user.
 
-**Status (2026-11-04): built and tested offline. No request to the Cover Art Archive has been made yet**; the first waits for the owner's go-ahead.
+**Status (2026-11-04): built, tested offline, and run once against the real Cover Art Archive and on the drive.**
 
 ## What was run
 - Unit tests for the decisions: the front-cover address for every size, release IDs that are not UUIDs, redirects the Archive really uses (`s3.us.archive.org`, `ia800000.us.archive.org`) and 17 refused shapes (other hosts, `http`, `archive.org.evil.example`, `evilarchive.org`, credentials, ports, relative and protocol-relative addresses, white space and header injection, an IP address), the three-hop limit, JPEG and PNG accepted, text, truncated, GIF and 5 MB+1 refused.
@@ -28,3 +28,13 @@ Spec: `SPEC-cover-art.md`; reference: `docs/cover-art.md`. Reference drive: HP H
 - No real Archive answer: whether the redirect chain really stays within the allowed hosts and hop limit, and how large the 500 px picture is, is untested until the first approved lookup.
 - No tagged rip with a cover on the drive; no third-party player has displayed the embedded picture.
 - `rip --all --cover` on a multi-disc album.
+
+## Live lookup and drive rip (2026-11-04)
+- **Lookup (owner-approved, run by the tool):** `cover-fetch --metadata reports/mb-a/album.json --contact ... --out reports/mb-a/cover.jpg` for release `ad96923b-54ba-353a-9c22-7703743dbfaf` (the 1985 Beethoven Violin Concerto, Mutter/Karajan, chosen from the MusicBrainz candidates). It asked `https://coverartarchive.org/release/<id>/front-500`, was redirected once to `dn721807.ca.archive.org` (an `*.archive.org` host, accepted by the rule) and saved a **JPEG 500x498, 69 669 bytes**, SHA-256 `c3319beb...e51a4`. The picture is the Deutsche Grammophon cover of that release (viewed). The cover file is not in the repository (`reports/` is ignored).
+- **Rip on the DUD1N:** `rip --drive G: --track 3 --flac --metadata reports/mb-a/album.json --cover reports/mb-a/cover.jpg --out reports/mb-a/rip`: track 3 `secure` (46 235 sectors, FLAC decode-back passed); the terminal says the cover was stored and calls it decoration.
+- **Independent check:** a separate Python parser of the FLAC metadata blocks (not the tool's reader) finds exactly one PICTURE block, type 3 (front cover), `image/jpeg`, 500x498, 24 bits, whose data equals the file byte for byte. The log is schema 1.7 with a `cover` block (`embedded` true, `source` `user_supplied_file`) whose SHA-256 equals the file's.
+- The answer from the Archive was one hop within the allowlist; no forbidden redirect was met, so that refusal is still exercised only by the offline tests.
+
+## Still not demonstrated
+- No third-party player or tag editor displayed the embedded picture.
+- `rip --all --cover` and multi-disc albums on hardware; the 1200 px and original sizes against the real service.
