@@ -69,10 +69,10 @@ A match is the only thing that changes `external_verification`: it becomes `data
 
 Spec: `SPEC-ctdb.md` (offline; a `downloaded` response source exists only after the live lookup is built).
 
-- `toc_id`: the CTDB disc ID (28 characters, ending in `-`); `lookup_url`: the https URL a lookup uses (the TOC is the only thing it sends); `crc32`: this track's CRC32, eight lowercase hex digits. All three are absent only when `result` is `not_computed`.
+- `toc_id`: the CTDB disc ID (28 characters, ending in `-`); `lookup_url`: the https URL a lookup uses (the TOC is the only thing it sends); `crc32`: this track's CRC32 as CTDB takes it, eight lowercase hex digits; `crc32_scope`: what `crc32` covers, in words (`all frames of the track`, or without the first 5880 frames of the disc for the first track, the last 5880 frames of the disc for the last track, both for a one-track disc). All four are absent only when `result` is `not_computed`. The plain CRC32 of the whole track is `output.crc32`.
 - `result`: `not_looked_up` (CRC computed, no response consulted), `not_computed` (with `reason`), `matched`, `no_match` (the disc has entries, none lists this CRC for this track) or `disc_not_in_database`.
 - `confidence`: the highest number of submissions behind an entry with this track's CRC; present exactly for `matched`, always above zero.
-- `response_source`: `none` when no response was consulted, otherwise `file` or `downloaded`.
+- `response_source`: `none` when no response was consulted, otherwise `file` (a saved answer given with `--ctdb-response`) or `downloaded` (fetched by `rip --ctdb`, which keeps the answer as `ctdb-<toc_id>.xml` next to the rip). A lookup that failed, or an answer that was not usable, leaves `not_looked_up` with `none` and a note in `notes`.
 - `offset_samples`: the offset applied to this output. A CRC only matches at the right one.
 - `meaning`: what a match shows, and that a miss shows nothing either way.
 
@@ -100,7 +100,7 @@ An offset given on the command line that does not equal a recorded one, or any o
 7. `issues` has one entry per non-clean sector, each inside the sectors read, and the number of entries per outcome matches the counts.
 8. A `flac` block needs schema 1.1 or later; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
 9. An `accuraterip` block needs schema 1.2 or later and a known `result`. Every result except `not_computed` carries the three IDs, the file name and both checksums as hex; `not_computed` carries a `reason`. `entry_source` is `none` exactly for `not_looked_up` and `not_computed`. Confidences are positive for the matched versions and empty otherwise. 
-10. A `ctdb` block needs schema 1.3 and a known `result`. Every result except `not_computed` carries a 28-character `toc_id`, an https `lookup_url` and an 8-digit hex `crc32`; `not_computed` carries a `reason`. `response_source` is `none` exactly for `not_looked_up` and `not_computed`, otherwise `file` or `downloaded`. `confidence` is positive for `matched` and empty otherwise.
+10. A `ctdb` block needs schema 1.3 and a known `result`. Every result except `not_computed` carries a 28-character `toc_id`, an https `lookup_url`, an 8-digit hex `crc32` and its `crc32_scope`; `not_computed` carries a `reason`. `response_source` is `none` exactly for `not_looked_up` and `not_computed`, otherwise `file` or `downloaded`. `confidence` is positive for `matched` and empty otherwise.
 11. When either block is present, `external_verification` is `database` evidence with a value exactly when the AccurateRip result or the CTDB result is a match.
 
 ## Changing the schema

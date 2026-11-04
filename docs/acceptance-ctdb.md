@@ -38,7 +38,7 @@ The ID layout was found the same way: the cdtoc crate description left the buffe
 ## Not demonstrated, and known gaps
 
 - **The real response format.** The parser follows the shape other clients document (`entry` elements with `confidence`, `crc32`, `trackcrcs`). No real answer from the server has been seen, so the parser, `ctdb-check` and `rip --ctdb-response` have only run on fixtures built from that description. The first live request will test it.
-- **First and last track CRCs.** Middle tracks are plain CRC32 (confirmed by the EAC "Copy CRC" values, which the database's per-track values are believed to equal). It is not known whether the database leaves frames out of the first and last track, as it does for the whole-disc value. If the first live comparison shows a miss for exactly those tracks, that is the first thing to check.
+- **First and last track CRCs.** Middle tracks are plain CRC32 (track 2 of two discs matched the database). The first track is taken without the first 5880 frames of the disc (confirmed on disc 2 track 1, see below). The last track is taken without the last 5880 frames by the same rule; that is inferred and not confirmed, because the last track cannot be ripped at +6 on this drive.
 - **No whole-disc comparison in the rip log.** A log is per track, so the whole-disc CRC is offered as `ctdb-crc` (files in, value out) and is not stored in the log or compared by `rip --all`.
 - **Discs with data tracks** (enhanced CDs) are refused for the ID, because their ID layout was not confirmed.
 - **Offsets.** A CRC only matches at the alignment of the entry's other rips. The DUD1N's +6 is unvalidated; the last track cannot take a positive offset on this drive (it will report `not_computed`).
@@ -68,3 +68,11 @@ A different 3-track audio CD in the same DUD1N. CTDB ID `jFwwdqmGV6Yx3O1W5ZrR_.C
 - The rip logs for this disc were made before the lookup, so they say `not_looked_up`; the comparison above was made with `ctdb-check` against the saved answer. `rip --ctdb-response` would record it in the log.
 - Offset +6: the owner first said "Not yet" (one disc). After this second disc the owner said "Yes, mark it", so it is now recorded as **validated for this drive** in `docs/offset-validation.md` (two discs, one middle track each; limits stated there). The tool's logs and reports still print `validated_for_physical_drive: false` until a change to read that record is approved.
 - The parser handled a 46-entry answer unchanged; the answer's other entries (many with confidence 1 and different CRCs) are other rippers' differing results and say nothing about this rip.
+
+## First track rule (2026-11-04)
+
+Disc 2 track 1 (LBA 33..119772, 119 740 sectors) ripped securely at `--offset 6` (SHA-256 `941d5239...8837`, 70 407 120 frames): the plain CRC32 is `9e2831ec`, which is not in the database answer. A search over trims of 0 to 12 000 frames at the start (and 0 to 12 000 at the end for several start trims) found exactly one hit: **leaving out the first 5880 frames gives `8d6bda2b`**, the track-1 CRC of the entry with confidence 766 (27 distinct track-1 CRCs are in the answer). So the database takes the first track the way it takes the whole disc: without the first 5880 frames of the disc. The tool now does this (`TrackCrc`, `ctdb.crc32_scope`). By the same rule the last track is taken without the last 5880 frames: inferred, not confirmed.
+
+## `rip --ctdb` (2026-11-04)
+
+The tool makes the request itself (`crates/ctdb-fetch`): https only to `https://db.cue.tools/lookup2.php?`, no redirects, a 30 s timeout, an 8 MB cap, a user agent that names the tool, no cookies, no account, no e-mail address. It is announced on the terminal, made once per disc (once for all tracks with `--all`), the answer is kept as `ctdb-<toc_id>.xml` next to the rip, and a failure or an unusable answer never stops the rip (printed and noted in the log). All tests use a fake fetcher or a throwaway local server; the tool has not yet made a live request itself (the two live requests so far were made by hand with curl).
