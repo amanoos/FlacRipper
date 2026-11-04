@@ -271,7 +271,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 
 ## Deliverable V: `cover-art` (spec: `SPEC-cover-art.md`, approved 2026-11-04)
 - [x] **V1: `cover-art` crate: URL, redirect decisions, image check** (S)
-- [ ] **V2: `cover-art-fetch`: hand-followed allowlisted redirects, limits, local-server tests** (M)
+- [x] **V2: `cover-art-fetch`: hand-followed allowlisted redirects, limits, local-server tests** (M)
 - [ ] **V3: `flac-output`: picture option and read-back check** (M)
 - [ ] **V4: log schema 1.7 `cover` block and validator** (S)
 - [ ] **V5: commands `cover-check`, `cover-fetch` and `rip --cover`** (M)

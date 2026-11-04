@@ -1,0 +1,12 @@
+[package]
+name = "cover-art-fetch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cover-art = { version = "0.1.0", path = "../cover-art" }
+musicbrainz-fetch = { version = "0.1.0", path = "../musicbrainz-fetch" }
+thiserror = "2.0.21"
+ureq = "3.5.1"

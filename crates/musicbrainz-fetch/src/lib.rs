@@ -53,7 +53,7 @@ impl Contact {
     }
 
     /// `flacripper-discovery/<version> ( <contact> )`, the form MusicBrainz documents.
-    fn user_agent(&self) -> String {
+    pub fn user_agent(&self) -> String {
         format!(
             "flacripper-discovery/{} ( {} )",
             env!("CARGO_PKG_VERSION"),
