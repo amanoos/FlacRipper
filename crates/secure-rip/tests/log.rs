@@ -7,7 +7,7 @@ use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
     accuraterip_meaning, ctdb_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
     validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
-    CtdbRecord, CueRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord,
+    CoverRecord, CtdbRecord, CueRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord,
     MetadataTrackRecord, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
     SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
@@ -1364,6 +1364,106 @@ fn the_markdown_names_the_sheet_and_its_limits() {
     assert!(text.contains("no INDEX 00, ISRC or CATALOG"), "{text}");
     let section = text.split("## CUE sheet").nth(1).unwrap();
     let section = section.split("\n## ").next().unwrap().to_lowercase();
+    assert!(!section.contains("verified"), "{section}");
+    assert!(!section.contains("accurate"), "{section}");
+}
+
+// ---- cover block (schema 1.7) ----
+
+fn cover_record() -> CoverRecord {
+    CoverRecord {
+        file: "cover.jpg".into(),
+        sha256: "ab".repeat(32),
+        media_type: "image/jpeg".into(),
+        width: 500,
+        height: 500,
+        bytes: 61_440,
+        embedded: true,
+        source: "user_supplied_file".into(),
+        note: "decoration only: a picture says nothing about the rip".into(),
+    }
+}
+
+fn cover_log() -> RipLog {
+    let log = metadata_log("file");
+    let flac = flac_passed(&log);
+    log.with_flac(flac).with_cover(cover_record())
+}
+
+#[test]
+fn a_cover_block_makes_a_valid_schema_1_7_log_and_nothing_lowers_it() {
+    let json = json_of(&cover_log());
+    assert_eq!(json["schema_version"], "1.7");
+    assert_eq!(json["cover"]["file"], "cover.jpg");
+    assert_eq!(json["cover"]["embedded"], true);
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+
+    let log = cover_log().with_cue(cue_record());
+    assert_eq!(json_of(&log)["schema_version"], "1.7");
+    assert!(json_of(&metadata_log("file")).get("cover").is_none());
+}
+
+fn cover_mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&cover_log());
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_cover_block_that_claims_more_than_it_knows() {
+    let errors = cover_mutated(|v| v["cover"]["source"] = "coverartarchive".into());
+    assert!(
+        errors.iter().any(|e| e.contains("cover.source")),
+        "{errors:?}"
+    );
+    let errors = cover_mutated(|v| v["cover"]["embedded"] = false.into());
+    assert!(errors.iter().any(|e| e.contains("embedded")), "{errors:?}");
+    let errors = cover_mutated(|v| v["cover"]["media_type"] = "image/gif".into());
+    assert!(
+        errors.iter().any(|e| e.contains("media_type")),
+        "{errors:?}"
+    );
+    let errors = cover_mutated(|v| v["cover"]["sha256"] = "xyz".into());
+    assert!(errors.iter().any(|e| e.contains("sha256")), "{errors:?}");
+    let errors = cover_mutated(|v| v["cover"]["width"] = 0.into());
+    assert!(errors.iter().any(|e| e.contains("width")), "{errors:?}");
+    let errors = cover_mutated(|v| v["cover"]["bytes"] = 6_000_000.into());
+    assert!(errors.iter().any(|e| e.contains("bytes")), "{errors:?}");
+    let errors = cover_mutated(|v| v["cover"]["file"] = "".into());
+    assert!(
+        errors.iter().any(|e| e.contains("cover.file")),
+        "{errors:?}"
+    );
+    let errors = cover_mutated(|v| v["cover"]["note"] = "".into());
+    assert!(errors.iter().any(|e| e.contains("note")), "{errors:?}");
+}
+
+#[test]
+fn a_cover_block_needs_schema_1_7_and_a_flac_file_to_be_embedded_in() {
+    let errors = cover_mutated(|v| v["schema_version"] = "1.6".into());
+    assert!(errors.iter().any(|e| e.contains("1.7")), "{errors:?}");
+    let errors = cover_mutated(|v| {
+        v.as_object_mut().unwrap().remove("flac");
+    });
+    assert!(errors.iter().any(|e| e.contains("flac")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_names_the_picture_and_calls_it_decoration() {
+    let text = render_rip_markdown(&cover_log());
+    assert!(text.contains("## Cover picture"), "{text}");
+    assert!(text.contains("cover.jpg"), "{text}");
+    assert!(text.contains(&"ab".repeat(32)), "{text}");
+    assert!(text.contains("decoration"), "{text}");
+    let section = text.split("## Cover picture").nth(1).unwrap();
+    let section = section
+        .split(
+            "
+## ",
+        )
+        .next()
+        .unwrap()
+        .to_lowercase();
     assert!(!section.contains("verified"), "{section}");
     assert!(!section.contains("accurate"), "{section}");
 }

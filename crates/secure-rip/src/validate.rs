@@ -4,8 +4,9 @@
 use serde_json::Value;
 
 use crate::log::{
-    SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_CUE,
-    SCHEMA_VERSION_FLAC, SCHEMA_VERSION_METADATA, SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_COVER, SCHEMA_VERSION_CTDB,
+    SCHEMA_VERSION_CUE, SCHEMA_VERSION_FLAC, SCHEMA_VERSION_METADATA,
+    SCHEMA_VERSION_OFFSET_VALIDATION,
 };
 
 const REQUIRED_KEYS: [&str; 15] = [
@@ -58,6 +59,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION_OFFSET_VALIDATION,
         SCHEMA_VERSION_METADATA,
         SCHEMA_VERSION_CUE,
+        SCHEMA_VERSION_COVER,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
@@ -119,6 +121,20 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         }
         check_cue(log, &mut errors);
     }
+    if map.contains_key("cover") {
+        if !at_least(SCHEMA_VERSION_COVER) {
+            errors.push(format!(
+                "a cover block needs schema_version \"{SCHEMA_VERSION_COVER}\""
+            ));
+        }
+        if !map.contains_key("flac") {
+            errors.push(
+                "a cover block needs a flac block: the picture is stored in the FLAC file"
+                    .to_string(),
+            );
+        }
+        check_cover(log, &mut errors);
+    }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
         errors.push(format!("run_status must be one of {RUN_STATUSES:?}"));
@@ -132,6 +148,46 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// The cover record must describe a real, checked picture and claim nothing about its origin.
+fn check_cover(log: &Value, errors: &mut Vec<String>) {
+    let c = &log["cover"];
+    if !c["file"].as_str().is_some_and(|f| !f.trim().is_empty()) {
+        errors.push("$.cover.file must name the picture file".to_string());
+    }
+    let hash_ok = c["sha256"]
+        .as_str()
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !hash_ok {
+        errors.push("$.cover.sha256 must be 64 hexadecimal digits".to_string());
+    }
+    if !matches!(c["media_type"].as_str(), Some("image/jpeg" | "image/png")) {
+        errors.push("$.cover.media_type must be image/jpeg or image/png".to_string());
+    }
+    for key in ["width", "height"] {
+        if !c[key].as_u64().is_some_and(|n| n >= 1) {
+            errors.push(format!("$.cover.{key} must be at least 1"));
+        }
+    }
+    if !c["bytes"]
+        .as_u64()
+        .is_some_and(|n| (1..=5 * 1024 * 1024).contains(&n))
+    {
+        errors.push("$.cover.bytes must be between 1 and 5242880".to_string());
+    }
+    if c["embedded"].as_bool() != Some(true) {
+        errors.push("$.cover.embedded must be true: the block exists only for a picture that was read back from the FLAC file".to_string());
+    }
+    if c["source"].as_str() != Some("user_supplied_file") {
+        errors.push(
+            "$.cover.source must be user_supplied_file: the log cannot know where a file came from"
+                .to_string(),
+        );
+    }
+    if !c["note"].as_str().is_some_and(|n| !n.trim().is_empty()) {
+        errors.push("$.cover.note must say that the picture is decoration".to_string());
     }
 }
 

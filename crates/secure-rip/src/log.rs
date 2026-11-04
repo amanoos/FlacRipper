@@ -28,9 +28,11 @@ pub const SCHEMA_VERSION_OFFSET_VALIDATION: &str = "1.4";
 pub const SCHEMA_VERSION_METADATA: &str = "1.5";
 /// Logs that carry a `cue` block.
 pub const SCHEMA_VERSION_CUE: &str = "1.6";
+/// Logs that carry a `cover` block.
+pub const SCHEMA_VERSION_COVER: &str = "1.7";
 
 /// Every schema version, oldest first. A log never moves to an older one.
-const SCHEMA_ORDER: [&str; 7] = [
+const SCHEMA_ORDER: [&str; 8] = [
     SCHEMA_VERSION,
     SCHEMA_VERSION_FLAC,
     SCHEMA_VERSION_ACCURATERIP,
@@ -38,6 +40,7 @@ const SCHEMA_ORDER: [&str; 7] = [
     SCHEMA_VERSION_OFFSET_VALIDATION,
     SCHEMA_VERSION_METADATA,
     SCHEMA_VERSION_CUE,
+    SCHEMA_VERSION_COVER,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -336,6 +339,26 @@ pub struct MetadataRecord {
 }
 
 /// The CUE sheet written for the album this track belongs to.
+/// The cover picture stored in this track's FLAC file. A picture is decoration: nothing here is
+/// evidence about the rip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoverRecord {
+    /// The picture file as the user gave it.
+    pub file: String,
+    /// SHA-256 of the picture's bytes.
+    pub sha256: String,
+    /// `image/jpeg` or `image/png`.
+    pub media_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    /// True: the FLAC file was read back and holds exactly these bytes as its front cover.
+    pub embedded: bool,
+    /// Always `user_supplied_file`: the log cannot know where the file came from.
+    pub source: String,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CueRecord {
     /// The sheet, relative to the output folder with `/` between the parts.
@@ -384,6 +407,9 @@ pub struct RipLog {
     /// Present only for the last track of a run that wrote a CUE sheet (schema 1.6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cue: Option<CueRecord>,
+    /// Present only when a cover picture was stored in the FLAC file (schema 1.7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<CoverRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -547,6 +573,13 @@ impl RipLog {
     pub fn with_cue(mut self, record: CueRecord) -> Self {
         self.raise_schema(SCHEMA_VERSION_CUE);
         self.cue = Some(record);
+        self
+    }
+
+    /// Attach the cover picture record; the log becomes at least schema 1.7.
+    pub fn with_cover(mut self, record: CoverRecord) -> Self {
+        self.raise_schema(SCHEMA_VERSION_COVER);
+        self.cover = Some(record);
         self
     }
 
@@ -723,6 +756,7 @@ impl RipLog {
             ctdb: None,
             metadata: None,
             cue: None,
+            cover: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

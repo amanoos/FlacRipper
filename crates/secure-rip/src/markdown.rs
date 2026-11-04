@@ -281,6 +281,23 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- Artist: {}", m.track.artist);
     }
 
+    if let Some(c) = &log.cover {
+        let _ = writeln!(
+            out,
+            "
+## Cover picture
+"
+        );
+        let _ = writeln!(out, "- File: {}", c.file);
+        let _ = writeln!(out, "- SHA-256: {}", c.sha256);
+        let _ = writeln!(
+            out,
+            "- {} {}x{}, {} bytes, stored in the FLAC file as the front cover",
+            c.media_type, c.width, c.height, c.bytes
+        );
+        let _ = writeln!(out, "- {}", c.note);
+    }
+
     if let Some(c) = &log.cue {
         let _ = writeln!(out, "\n## CUE sheet\n");
         let _ = writeln!(out, "- File: {}", c.file);
