@@ -228,7 +228,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **O2: tool reads the record** — `crates/drive-characterization/data/offset-validations.json`, `ValidationSet`, `find_offset_validated`; drive report shows the finding as `confirmed` with its measurements; rip log schema 1.4 `offset.validation`; validators reject a bare `true`, a record for another offset/revision/model, and a record on an unvalidated offset; FLAC comment and terminal summary say so. Hardware check on the DUD1N recorded in `docs/offset-validation.md`.
 
 ## Deliverable B: `metadata-core` (spec: `SPEC-metadata.md`, approved 2026-11-04)
-- [ ] **M1: `metadata` crate: model and file parsing** (M) — unknown fields refused, every audio track once, text rules, dates, MusicBrainz IDs as UUIDs.
+- [x] **M1: `metadata` crate: model and file parsing** (M) — unknown fields refused, every audio track once, text rules, dates, MusicBrainz IDs as UUIDs.
   - Files: `crates/metadata/{Cargo.toml,src/{lib,model,file}.rs,tests/file.rs}`
 - [ ] **M2: Windows-safe names and the layout** (S) — forbidden characters, reserved names, trailing dots and spaces, length; `{albumartist}/{year} - {album}/[Disc N/]NN - Title.flac`.
   - Files: `crates/metadata/src/names.rs`, `tests/names.rs`

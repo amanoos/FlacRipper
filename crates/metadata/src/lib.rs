@@ -1,0 +1,12 @@
+//! Album and track metadata for the FLAC files: the model, the metadata file the user edits,
+//! and (in later modules of this crate) the tags and the file names.
+//!
+//! Nothing here uses the network, and the user's text is kept exactly as typed. It only ever
+//! goes into tags and into file names (after they are made safe for Windows), never into a
+//! command, a URL or a format string.
+
+mod file;
+mod model;
+
+pub use file::{parse_metadata, sha256_hex, MetadataError};
+pub use model::{Album, Track};
