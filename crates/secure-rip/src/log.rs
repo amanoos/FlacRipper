@@ -5,7 +5,7 @@
 //! database, which this module does not use.
 
 use cd_extraction::PcmChecksums;
-use drive_characterization::{SystemInfo, ToolInfo};
+use drive_characterization::{OffsetValidation, SystemInfo, ToolInfo};
 use drive_discovery::{DriveInfo, Evidence, Evidenced};
 use serde::Serialize;
 
@@ -22,6 +22,17 @@ pub const SCHEMA_VERSION_FLAC: &str = "1.1";
 pub const SCHEMA_VERSION_ACCURATERIP: &str = "1.2";
 /// Logs that carry a `ctdb` block.
 pub const SCHEMA_VERSION_CTDB: &str = "1.3";
+/// Logs whose offset is validated for the drive and carry the record behind that claim.
+pub const SCHEMA_VERSION_OFFSET_VALIDATION: &str = "1.4";
+
+/// Every schema version, oldest first. A log never moves to an older one.
+const SCHEMA_ORDER: [&str; 5] = [
+    SCHEMA_VERSION,
+    SCHEMA_VERSION_FLAC,
+    SCHEMA_VERSION_ACCURATERIP,
+    SCHEMA_VERSION_CTDB,
+    SCHEMA_VERSION_OFFSET_VALIDATION,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackInfo {
@@ -33,14 +44,18 @@ pub struct TrackInfo {
     pub pre_emphasis: Option<bool>,
 }
 
-/// The sample offset applied to the output. Only a measurement could make it validated, and this
-/// module does not measure.
+/// The sample offset applied to the output. This module does not measure: an offset is validated
+/// only when it equals one that a recorded measurement has validated for this drive, and the
+/// record then travels with the log in `validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OffsetApplied {
     pub samples: i32,
     pub source: String,
     pub validated_for_physical_drive: bool,
     pub note: String,
+    /// The recorded validation behind `validated_for_physical_drive`; present exactly then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validation: Option<OffsetValidation>,
 }
 
 impl OffsetApplied {
@@ -50,6 +65,7 @@ impl OffsetApplied {
             source: "none".to_string(),
             validated_for_physical_drive: false,
             note: "no offset applied: the audio is in the drive's native alignment".to_string(),
+            validation: None,
         }
     }
 
@@ -59,6 +75,24 @@ impl OffsetApplied {
             source: "user-supplied".to_string(),
             validated_for_physical_drive: false,
             note: "given on the command line; not measured on this drive".to_string(),
+            validation: None,
+        }
+    }
+
+    /// An offset given on the command line that equals the offset a recorded measurement has
+    /// validated for this drive model and firmware revision.
+    pub fn validated(samples: i32, validation: &OffsetValidation) -> Self {
+        Self {
+            samples,
+            source: "user-supplied".to_string(),
+            validated_for_physical_drive: true,
+            note: format!(
+                "given on the command line; it equals the offset validated for this drive \
+                 model and firmware revision by a recorded measurement accepted by the {} on {} \
+                 (see {}). The evidence has limits, listed in the record.",
+                validation.decided_by, validation.decided_on, validation.record
+            ),
+            validation: Some(validation.clone()),
         }
     }
 }
@@ -340,11 +374,17 @@ pub fn status_meaning(status: TrackStatus) -> &'static str {
 }
 
 impl RipLog {
-    /// Attach the FLAC record; the log becomes schema 1.1.
-    pub fn with_flac(mut self, flac: FlacRecord) -> Self {
-        if self.schema_version == SCHEMA_VERSION {
-            self.schema_version = SCHEMA_VERSION_FLAC.to_string();
+    /// Move the log to schema `to` unless it is already at that version or a later one.
+    fn raise_schema(&mut self, to: &str) {
+        let rank = |v: &str| SCHEMA_ORDER.iter().position(|s| *s == v);
+        if rank(&self.schema_version) < rank(to) {
+            self.schema_version = to.to_string();
         }
+    }
+
+    /// Attach the FLAC record; the log becomes at least schema 1.1.
+    pub fn with_flac(mut self, flac: FlacRecord) -> Self {
+        self.raise_schema(SCHEMA_VERSION_FLAC);
         self.flac = Some(flac);
         self
     }
@@ -356,7 +396,7 @@ impl RipLog {
     /// Call this before [`RipLog::with_ctdb`]: it sets `external_verification` from this record
     /// alone.
     pub fn with_accuraterip(mut self, record: AccurateRipRecord) -> Self {
-        self.schema_version = SCHEMA_VERSION_ACCURATERIP.to_string();
+        self.raise_schema(SCHEMA_VERSION_ACCURATERIP);
         self.external_verification = match record.result.as_str() {
             "matched_v1" | "matched_v2" | "matched_v1_and_v2" => {
                 let mut parts = Vec::new();
@@ -391,7 +431,7 @@ impl RipLog {
     /// as `database` evidence, never `confirmed`. A match is added to any existing database
     /// evidence; a miss never removes it.
     pub fn with_ctdb(mut self, record: CtdbRecord) -> Self {
-        self.schema_version = SCHEMA_VERSION_CTDB.to_string();
+        self.raise_schema(SCHEMA_VERSION_CTDB);
         let current = &self.external_verification;
         self.external_verification = match record.result.as_str() {
             "matched" => {
@@ -485,7 +525,12 @@ impl RipLog {
         }
 
         Self {
-            schema_version: SCHEMA_VERSION.to_string(),
+            schema_version: if input.offset.validation.is_some() {
+                SCHEMA_VERSION_OFFSET_VALIDATION
+            } else {
+                SCHEMA_VERSION
+            }
+            .to_string(),
             run_status: run_status.to_string(),
             stop_reason,
             tool: input.tool,

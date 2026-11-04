@@ -139,6 +139,10 @@ fn degraded_result() -> SecureReadResult {
 }
 
 fn log_for(result: &SecureReadResult, offset: OffsetApplied) -> RipLog {
+    log_on(drive(), result, offset)
+}
+
+fn log_on(drive: DriveInfo, result: &SecureReadResult, offset: OffsetApplied) -> RipLog {
     RipLog::build(RipLogInput {
         tool: ToolInfo {
             name: "discovery".into(),
@@ -154,7 +158,7 @@ fn log_for(result: &SecureReadResult, offset: OffsetApplied) -> RipLog {
         },
         generated_utc: "2026-11-03T12:00:00Z".into(),
         media_label: Some("Synthetic test disc".into()),
-        drive: drive(),
+        drive,
         track: TrackInfo {
             number: 2,
             first_lba: 43435,
@@ -896,4 +900,157 @@ fn the_ctdb_meaning_never_says_verified_and_says_what_a_miss_means() {
     assert!(!lower.contains("verified"), "{lower}");
     assert!(!lower.contains("accurate"), "{lower}");
     assert!(lower.contains("no match"), "{lower}");
+}
+
+// ---- Validated offset (schema 1.4) ----
+
+fn mdm2_drive() -> DriveInfo {
+    let mut data = INQUIRY.to_vec();
+    data[32..36].copy_from_slice(b"MDM2");
+    DriveInfo::from_parts(
+        'G',
+        Ok(parse_inquiry(&data).unwrap()),
+        Ok(WindowsDeviceInfo {
+            letter: 'G',
+            instance_id: None,
+            friendly_name: None,
+            bus_type: BusType::Sata,
+            driver_version: None,
+            driver_provider: None,
+            driver_date: None,
+        }),
+    )
+}
+
+fn recorded_validation() -> drive_characterization::OffsetValidation {
+    drive_characterization::ValidationSet::bundled()
+        .lookup("hp HLDS", "DVDROM DUD1N", "MDM2", 6)
+        .expect("the recorded validation")
+        .clone()
+}
+
+fn validated_log() -> RipLog {
+    log_on(
+        mdm2_drive(),
+        &clean_result(),
+        OffsetApplied::validated(6, &recorded_validation()),
+    )
+}
+
+#[test]
+fn a_validated_offset_makes_the_log_schema_1_4_and_validates() {
+    let json = json_of(&validated_log());
+    assert_eq!(json["schema_version"], "1.4");
+    assert_eq!(json["offset"]["samples"], 6);
+    assert_eq!(json["offset"]["validated_for_physical_drive"], true);
+    assert_eq!(
+        json["offset"]["validation"]["record"],
+        "docs/offset-validation.md"
+    );
+    assert_eq!(
+        json["offset"]["validation"]["measurements"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+}
+
+#[test]
+fn the_other_blocks_never_lower_the_schema_below_1_4() {
+    let log = validated_log()
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record("no_match"));
+    let flac = flac_passed(&log);
+    let log = log.with_flac(flac);
+    let json = json_of(&log);
+    assert_eq!(json["schema_version"], "1.4");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+}
+
+#[test]
+fn an_unvalidated_offset_has_no_validation_block_and_keeps_its_schema() {
+    let log = log_for(&clean_result(), OffsetApplied::user_supplied(6));
+    let json = json_of(&log);
+    assert_eq!(json["schema_version"], "1.0");
+    assert_eq!(json["offset"]["validated_for_physical_drive"], false);
+    assert!(json["offset"].get("validation").is_none());
+}
+
+fn validated_mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&validated_log());
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_validated_offset_without_its_record() {
+    let errors = validated_mutated(|v| {
+        v["offset"].as_object_mut().unwrap().remove("validation");
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("validation")),
+        "{errors:?}"
+    );
+    let errors =
+        validated_mutated(|v| v["offset"]["validation"]["measurements"] = serde_json::json!([]));
+    assert!(
+        errors.iter().any(|e| e.contains("measurements")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_record_that_does_not_fit_the_offset_or_the_drive() {
+    let errors = validated_mutated(|v| v["offset"]["samples"] = 7.into());
+    assert!(
+        errors.iter().any(|e| e.contains("correction_samples")),
+        "{errors:?}"
+    );
+    // The log says another firmware revision than the record covers.
+    let errors =
+        validated_mutated(|v| v["offset"]["validation"]["firmware_revision"] = "ZZZZ".into());
+    assert!(errors.iter().any(|e| e.contains("drive")), "{errors:?}");
+    let errors =
+        validated_mutated(|v| v["offset"]["validation"]["product"] = "DVDROM OTHER".into());
+    assert!(errors.iter().any(|e| e.contains("drive")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_record_on_an_offset_that_is_not_validated() {
+    let errors = validated_mutated(|v| v["offset"]["validated_for_physical_drive"] = false.into());
+    assert!(
+        errors.iter().any(|e| e.contains("validation")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_validated_offset_in_an_older_schema() {
+    let errors = validated_mutated(|v| v["schema_version"] = "1.3".into());
+    assert!(errors.iter().any(|e| e.contains("1.4")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_says_the_offset_is_validated_and_names_the_record() {
+    let text = render_rip_markdown(&validated_log());
+    assert!(
+        text.contains("Validated for this physical drive: yes"),
+        "{text}"
+    );
+    assert!(text.contains("docs/offset-validation.md"), "{text}");
+    assert!(text.contains("Limits:"), "{text}");
+    // The offset section never claims more than a recorded measurement of this drive.
+    let section = text.split("## Offset").nth(1).unwrap();
+    let section = section
+        .split(
+            "
+## ",
+        )
+        .next()
+        .unwrap()
+        .to_lowercase();
+    assert!(!section.contains("verified"), "{section}");
+    assert!(!section.contains("accurate"), "{section}");
 }

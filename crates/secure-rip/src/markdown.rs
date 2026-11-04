@@ -151,6 +151,30 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         }
     );
     let _ = writeln!(out, "- {}", log.offset.note);
+    if let Some(v) = &log.offset.validation {
+        let _ = writeln!(
+            out,
+            "- Validation: {} - {}, firmware revision {}, offset {:+}; record: {}",
+            v.vendor.trim(),
+            v.product.trim(),
+            v.firmware_revision.trim(),
+            v.correction_samples,
+            v.record
+        );
+        let _ = writeln!(out, "- Limits: {}", v.limits);
+        for m in &v.measurements {
+            let _ = writeln!(
+                out,
+                "- Measurement: {} disc {}, track {}: CRC32 {} at this offset matched an entry with confidence {}; with no offset it {}",
+                m.database,
+                m.disc_id,
+                m.track,
+                m.crc32_at_offset,
+                m.confidence,
+                if m.matched_at_zero { "also matched" } else { "did not match" }
+            );
+        }
+    }
     if let Some(pre) = t.pre_emphasis {
         let _ = writeln!(
             out,

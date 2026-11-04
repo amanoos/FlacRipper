@@ -191,7 +191,9 @@ enum Cmd {
         /// Replace existing output files instead of refusing
         #[arg(long)]
         overwrite: bool,
-        /// Sample offset to apply, recorded in the log as unvalidated (default: none)
+        /// Sample offset to apply (default: none). Recorded in the log as unvalidated, unless it
+        /// equals an offset a recorded measurement has validated for this exact drive model and
+        /// firmware revision, in which case the log carries that record
         #[arg(long, allow_hyphen_values = true)]
         offset: Option<i32>,
         /// Reads of one sector before giving up, counting the two regular passes

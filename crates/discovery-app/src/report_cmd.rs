@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cd_extraction::{probe_c2, probe_edge_read, ReadOptions};
 use drive_characterization::{
-    choose_cache_regions, choose_overlap_positions, compact_utc, find_offset, format_utc, judge,
-    render_markdown, run_cache_test, run_overlap_test, run_repeat_read, to_json, CachePlan,
+    choose_cache_regions, choose_overlap_positions, compact_utc, find_offset_validated, format_utc,
+    judge, render_markdown, run_cache_test, run_overlap_test, run_repeat_read, to_json, CachePlan,
     CacheTestResult, OffsetSnapshot, OverlapPlan, OverlapTestResult, RepeatReadResult, Report,
     ReportInput, SystemInfo, ToolInfo, EDGE_PROBE_SECTORS, PREGAP_PROBE_LBA,
 };
@@ -315,7 +315,11 @@ pub fn collect_report<T: Transport + ?Sized>(
     } = context;
     eprintln!("Probing drive {drive}: (reading CD-Text can take several seconds)...");
     let inquiry = read_inquiry(transport, cancel).map_err(|e| e.to_string());
-    let read_offset = Some(find_offset(offsets, inquiry.as_ref().ok()));
+    let read_offset = Some(find_offset_validated(
+        offsets,
+        &drive_characterization::ValidationSet::bundled(),
+        inquiry.as_ref().ok(),
+    ));
     let capabilities = probe_capabilities(transport, cancel);
     let disc = probe_disc(transport, cancel);
     // Each optional test is skipped once the run is cancelled, and is then listed as not tested.

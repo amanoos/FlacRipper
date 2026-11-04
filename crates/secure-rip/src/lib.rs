@@ -22,6 +22,7 @@ pub use log::{
     AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, CtdbRecord, FlacRecord, OffsetApplied,
     OutputFile, OutputInfo, RipLog, RipLogInput, TrackInfo, SCHEMA_VERSION,
     SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_FLAC,
+    SCHEMA_VERSION_OFFSET_VALIDATION,
 };
 pub use markdown::render_rip_markdown;
 pub use validate::validate_rip_log_json;

@@ -10,7 +10,7 @@ use accuraterip::ChecksumStream;
 use cd_extraction::{
     lba_to_frame, plan_read, PcmHasher, ReadPlan, SampleOffset, BYTES_PER_FRAME, FRAMES_PER_SECTOR,
 };
-use drive_characterization::{format_utc, SystemInfo, ToolInfo};
+use drive_characterization::{format_utc, SystemInfo, ToolInfo, ValidationSet};
 use drive_discovery::{probe_toc, read_inquiry, DriveInfo, Toc};
 use flac_output::{encode_and_verify, standard_tags, EncodeOptions, FlacError};
 use mmc_transport::{
@@ -354,6 +354,7 @@ pub fn rip_track<T: Transport + ?Sized>(
         .as_ref()
         .map(|_| checksums.crc32)
         .map_err(|why| why.clone());
+    let offset = offset_applied(args.offset, &context.drive);
     let mut log = RipLog::build(RipLogInput {
         tool: context.tool,
         system: context.system,
@@ -367,10 +368,7 @@ pub fn rip_track<T: Transport + ?Sized>(
             last_lba: first_lba + track_sectors - 1,
             pre_emphasis,
         },
-        offset: match args.offset {
-            Some(samples) => OffsetApplied::user_supplied(samples),
-            None => OffsetApplied::none(),
-        },
+        offset,
         output: OutputFile {
             file: output_path
                 .file_name()
@@ -432,7 +430,13 @@ fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog 
     let tool = format!("{} {}", log.tool.name, log.tool.version);
     let options = EncodeOptions {
         level: flac.level,
-        tags: standard_tags(args.track, &tool, &log.result.status, args.offset),
+        tags: standard_tags(
+            args.track,
+            &tool,
+            &log.result.status,
+            args.offset,
+            log.offset.validated_for_physical_drive,
+        ),
         overwrite: args.overwrite,
     };
     eprintln!(
@@ -641,6 +645,29 @@ fn join_numbers(numbers: &[u8]) -> String {
 }
 
 /// A short account of a finished rip for the terminal.
+/// The offset record for the log. An offset counts as validated only when a recorded
+/// measurement covers exactly this drive model, firmware revision and offset value; anything
+/// else the user passes is recorded as given and unvalidated.
+fn offset_applied(offset: Option<i32>, drive: &DriveInfo) -> OffsetApplied {
+    let Some(samples) = offset else {
+        return OffsetApplied::none();
+    };
+    let covered = drive.identity.value.as_ref().and_then(|inquiry| {
+        ValidationSet::bundled()
+            .lookup(
+                &inquiry.vendor,
+                &inquiry.product,
+                &inquiry.revision,
+                samples,
+            )
+            .cloned()
+    });
+    match covered {
+        Some(validation) => OffsetApplied::validated(samples, &validation),
+        None => OffsetApplied::user_supplied(samples),
+    }
+}
+
 pub fn render_outcome(outcome: &RipOutcome) -> String {
     let log = &outcome.log;
     let c = &log.result.counts;
@@ -658,6 +685,16 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
         c.unreadable,
         c.expected
     ));
+    if let (true, Some(v)) = (
+        log.offset.validated_for_physical_drive,
+        &log.offset.validation,
+    ) {
+        text.push_str(&format!(
+            "Offset {:+}: validated for this drive by a recorded measurement (see {}; the \
+             record lists its limits).\n",
+            log.offset.samples, v.record
+        ));
+    }
     for issue in log.result.issues.iter().take(10) {
         text.push_str(&format!("  LBA {}: {}\n", issue.lba, issue.outcome));
     }
@@ -1067,6 +1104,117 @@ mod tests {
             validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
             Ok(())
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The test drive, but reporting the given firmware revision.
+    fn context_with_revision(revision: &[u8; 4]) -> RipContext {
+        let mut data = INQUIRY.to_vec();
+        data[32..36].copy_from_slice(revision);
+        let mut c = context();
+        c.drive = DriveInfo::from_parts(
+            'G',
+            Ok(parse_inquiry(&data).unwrap()),
+            Ok(WindowsDeviceInfo {
+                letter: 'G',
+                instance_id: None,
+                friendly_name: None,
+                bus_type: BusType::Sata,
+                driver_version: Some("1.0".into()),
+                driver_provider: None,
+                driver_date: None,
+            }),
+        );
+        c
+    }
+
+    #[test]
+    fn the_recorded_offset_on_the_recorded_drive_is_logged_as_validated() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            offset: Some(6),
+            ..args(&dir, 2)
+        };
+        let outcome = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &a,
+            context_with_revision(b"MDM2"),
+        )
+        .unwrap();
+        let offset = &outcome.log.offset;
+        assert!(offset.validated_for_physical_drive);
+        assert_eq!(offset.source, "user-supplied");
+        assert_eq!(
+            offset.validation.as_ref().unwrap().record,
+            "docs/offset-validation.md"
+        );
+        let json = log_json(&dir, "track02.rip.json");
+        assert_eq!(json["schema_version"], "1.4");
+        assert_eq!(validate_rip_log_json(&json), Ok(()));
+        assert!(render_outcome(&outcome).contains("validated for this drive"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_revision_another_offset_or_no_offset_is_never_validated() {
+        for (revision, offset) in [
+            (b"T001", Some(6)),
+            (b"MDM3", Some(6)),
+            (b"MDM2", Some(7)),
+            (b"MDM2", None),
+        ] {
+            let dir = scratch_dir();
+            let disc = SimDisc::new(audio_disc());
+            let a = RipArgs {
+                offset,
+                ..args(&dir, 2)
+            };
+            let outcome = rip_track(
+                &disc,
+                &CancelToken::new(),
+                &a,
+                context_with_revision(revision),
+            )
+            .unwrap();
+            assert!(
+                !outcome.log.offset.validated_for_physical_drive,
+                "{:?} {offset:?}",
+                std::str::from_utf8(revision)
+            );
+            assert!(outcome.log.offset.validation.is_none());
+            assert!(!render_outcome(&outcome).contains("validated for this drive"));
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_validated_offset_is_described_as_validated_in_the_flac_comment() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            offset: Some(6),
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..args(&dir, 2)
+        };
+        rip_track(
+            &disc,
+            &CancelToken::new(),
+            &a,
+            context_with_revision(b"MDM2"),
+        )
+        .unwrap();
+        let text = fs::read(dir.join("track02.flac")).unwrap();
+        let text = String::from_utf8_lossy(&text);
+        assert!(
+            text.contains("validated for this drive"),
+            "no validated comment in the FLAC"
+        );
+        assert!(!text.contains("not validated"));
         let _ = fs::remove_dir_all(&dir);
     }
 

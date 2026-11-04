@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::log::{
     SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_FLAC,
+    SCHEMA_VERSION_OFFSET_VALIDATION,
 };
 
 const REQUIRED_KEYS: [&str; 15] = [
@@ -54,6 +55,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION_FLAC,
         SCHEMA_VERSION_ACCURATERIP,
         SCHEMA_VERSION_CTDB,
+        SCHEMA_VERSION_OFFSET_VALIDATION,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
@@ -90,6 +92,15 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
     if map.contains_key("accuraterip") || map.contains_key("ctdb") {
         check_database_evidence(log, &mut errors);
     }
+    if log["offset"]
+        .get("validation")
+        .is_some_and(|v| !v.is_null())
+        && !at_least(SCHEMA_VERSION_OFFSET_VALIDATION)
+    {
+        errors.push(format!(
+            "an offset validation needs schema_version \"{SCHEMA_VERSION_OFFSET_VALIDATION}\""
+        ));
+    }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
         errors.push(format!("run_status must be one of {RUN_STATUSES:?}"));
@@ -106,18 +117,86 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
     }
 }
 
-/// An offset describes the output alignment; this module cannot measure it, so it is never
-/// validated here.
+fn normalized(v: &Value) -> Option<String> {
+    v.as_str().map(|s| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    })
+}
+
+/// An offset describes the output alignment; this module cannot measure it. It may be called
+/// validated only when the record of a measurement that validated it for this very drive model
+/// and firmware revision travels with the log; a bare `true` is rejected.
 fn check_offset(log: &Value, errors: &mut Vec<String>) {
-    if log["offset"]["validated_for_physical_drive"].as_bool() != Some(false) {
+    let offset = &log["offset"];
+    if !offset["samples"].is_i64() {
+        errors.push("$.offset.samples must be an integer".to_string());
+    }
+    let has_validation = offset.get("validation").is_some_and(|v| !v.is_null());
+    match offset["validated_for_physical_drive"].as_bool() {
+        Some(false) => {
+            if has_validation {
+                errors.push(
+                    "$.offset.validation is present but validated_for_physical_drive is not true"
+                        .to_string(),
+                );
+            }
+        }
+        Some(true) => check_offset_validation(log, errors),
+        None => errors.push("$.offset.validated_for_physical_drive must be true or false".into()),
+    }
+}
+
+/// The claim that an offset is validated needs the record behind it, and the record must be for
+/// this offset and this drive.
+fn check_offset_validation(log: &Value, errors: &mut Vec<String>) {
+    let offset = &log["offset"];
+    let validation = &offset["validation"];
+    let has_measurements = validation["measurements"]
+        .as_array()
+        .is_some_and(|m| !m.is_empty());
+    if !(validation.is_object() && has_measurements && validation["record"].is_string()) {
         errors.push(
-            "$.offset.validated_for_physical_drive must be false: this module does not measure \
-             the offset"
+            "$.offset.validated_for_physical_drive is true but $.offset.validation has no record \
+             with measurements"
                 .to_string(),
         );
+        return;
     }
-    if !log["offset"]["samples"].is_i64() {
-        errors.push("$.offset.samples must be an integer".to_string());
+    if validation["correction_samples"] != offset["samples"] {
+        errors
+            .push("$.offset.validation.correction_samples must equal $.offset.samples".to_string());
+    }
+    let drive = &log["drive"]["identity"]["value"];
+    if drive.is_null() {
+        errors.push(
+            "$.offset.validated_for_physical_drive is true but the drive identity is unknown, so \
+             the record cannot be tied to the drive"
+                .to_string(),
+        );
+        return;
+    }
+    let same = [
+        ("vendor", "vendor"),
+        ("product", "product"),
+        ("firmware_revision", "revision"),
+    ]
+    .iter()
+    .all(|(record_key, drive_key)| {
+        let (a, b) = (
+            normalized(&validation[*record_key]),
+            normalized(&drive[*drive_key]),
+        );
+        a.is_some() && a == b
+    });
+    if !same {
+        errors.push(
+            "$.offset.validation does not match the drive that was read (vendor, product and \
+             firmware revision must be equal)"
+                .to_string(),
+        );
     }
 }
 
