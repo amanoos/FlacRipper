@@ -116,3 +116,7 @@ pub fn find_pregap(read_q: &mut dyn FnMut(u32) -> Option<QFrame>, prev_start: u3
 - S6 FLAC `ISRC` tag and `--subchannel` for `rip` and `cue` (M)
 - S7 log schema 1.8 block and validator (S)
 - S8 docs, hardware scan and the comparison with EAC's sheet, acceptance sheet (M)
+
+## Decisions and changes after approval (2026-11-04)
+- **Approved as drafted** (user: "Approved"): all eight recommendations stand (raw P-W with formatted Q only as a fallback; READ CD only, no `0x42`; log schema 1.8 `subchannel` block; catalogue number only in the CUE `CATALOG` line and the log; layout of the files unchanged, `INDEX 00` only described; hidden audio before track 1 recorded by length only; a separate `scan.json`; stop and report if the DUD1N cannot return sub-channel data).
+- S2's hardware probe decides whether S3-S8 proceed.
