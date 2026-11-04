@@ -281,7 +281,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 ## Deliverable S: `subchannel` (spec: `SPEC-subchannel.md`, approved 2026-11-04)
 - [x] **S1: `Cdb::read_cd_sub` and the Q decoder (frames, CRC, ISRC, MCN)** (M)
 - [x] **S2: `subchannel-probe` and the characterization fact; hardware probe decides S3-S8** (M)
-- [ ] **S3: pre-gap search and ISRC/MCN gathering against a fake disc** (M)
+- [x] **S3: pre-gap search and ISRC/MCN gathering against a fake disc** (M)
 - [ ] **S4: scan file, `subchannel` and `subchannel-check` commands** (M)
 - [ ] **S5: CUE `INDEX 00` (EAC layout), `ISRC`, `CATALOG` in render and parse** (M)
 - [ ] **S6: FLAC `ISRC` tag and `--subchannel` for `rip` and `cue`** (M)
