@@ -1,4 +1,5 @@
 mod accuraterip_cmd;
+mod cover_cmd;
 mod ctdb_cmd;
 mod cue_cmd;
 mod encode_cmd;
@@ -210,6 +211,37 @@ enum Cmd {
         #[arg(long)]
         response: PathBuf,
     },
+    /// Check a cover picture (JPEG or PNG) the way `rip --cover` will and describe it. Reads the
+    /// file only; makes no network request.
+    #[command(name = "cover-check")]
+    CoverCheck {
+        /// The picture file
+        #[arg(long)]
+        cover: PathBuf,
+    },
+    /// Fetch the front cover of the release named in a metadata file from the Cover Art Archive
+    /// (one announced lookup; its redirects to archive.org are followed; needs --contact or
+    /// FLACRIPPER_CONTACT) and save it as a picture file for `rip --cover`.
+    #[command(name = "cover-fetch")]
+    CoverFetch {
+        /// The metadata file, which must name musicbrainz_release_id
+        #[arg(long)]
+        metadata: PathBuf,
+        /// Who the Archive may contact about this program: your name and a web address or
+        /// e-mail. Sent in the requests only; never written to a file. Default:
+        /// FLACRIPPER_CONTACT
+        #[arg(long)]
+        contact: Option<String>,
+        /// Which size to ask for
+        #[arg(long, value_parser = ["250", "500", "1200", "original"], default_value = "500")]
+        size: String,
+        /// The picture file to write
+        #[arg(long)]
+        out: PathBuf,
+        /// Replace an existing file instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Print the MusicBrainz disc ID, lookup URL and disc page of the disc in the drive. Reads
     /// the table of contents only; makes no network request.
     #[command(name = "musicbrainz-id")]
@@ -316,6 +348,10 @@ enum Cmd {
         /// CATALOG
         #[arg(long, requires = "all")]
         cue: bool,
+        /// Store this JPEG or PNG as the front cover of every FLAC file (needs --flac). It is
+        /// checked before any sector is read; it is decoration, not evidence about the rip
+        #[arg(long, requires = "flac")]
+        cover: Option<PathBuf>,
         /// Ask the CTDB server about this disc (one HTTPS request to db.cue.tools, sending only
         /// the table of contents), keep the answer next to the rip and compare each track with
         /// it. A failed request never stops the rip
@@ -539,6 +575,42 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::CoverCheck { cover } => match cover_cmd::run_check(&cover) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::CoverFetch {
+            metadata,
+            contact,
+            size,
+            out,
+            overwrite,
+        } => {
+            let contact = contact.or_else(|| std::env::var("FLACRIPPER_CONTACT").ok());
+            let size = cover_art::Size::parse(&size).unwrap_or(cover_art::Size::P500);
+            match cover_cmd::run_fetch(&cover_cmd::FetchArgs {
+                metadata,
+                contact,
+                size,
+                out,
+                overwrite,
+            }) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::MusicbrainzId { drive } => match musicbrainz_cmd::run_ids(drive) {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {
@@ -637,6 +709,7 @@ fn main() -> ExitCode {
             cd_text,
             layout,
             cue,
+            cover,
             flac,
             flac_level,
             delete_pcm,
@@ -662,6 +735,7 @@ fn main() -> ExitCode {
                 cd_text,
                 flat_layout: layout.as_deref() == Some("flat"),
                 cue,
+                cover,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,

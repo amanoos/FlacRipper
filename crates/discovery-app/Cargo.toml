@@ -10,6 +10,8 @@ accuraterip = { version = "0.1.0", path = "../accuraterip" }
 ctdb = { version = "0.1.0", path = "../ctdb" }
 cue = { version = "0.1.0", path = "../cue" }
 ctdb-fetch = { version = "0.1.0", path = "../ctdb-fetch" }
+cover-art = { version = "0.1.0", path = "../cover-art" }
+cover-art-fetch = { version = "0.1.0", path = "../cover-art-fetch" }
 cd-extraction = { version = "0.1.0", path = "../cd-extraction" }
 clap = { version = "4.6.7", features = ["derive"] }
 drive-characterization = { version = "0.1.0", path = "../drive-characterization" }

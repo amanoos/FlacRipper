@@ -25,7 +25,7 @@ use secure_rip::{
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
-use crate::{ctdb_cmd, cue_cmd};
+use crate::{cover_cmd, ctdb_cmd, cue_cmd};
 
 /// Make a FLAC file from each finished track and check it by decoding it again.
 #[derive(Debug, Clone)]
@@ -67,6 +67,8 @@ pub struct RipArgs {
     pub flat_layout: bool,
     /// With `--all`: write a CUE sheet beside the FLAC files after the last track.
     pub cue: bool,
+    /// A JPEG or PNG to store as the front cover of every FLAC file (needs `flac`).
+    pub cover: Option<PathBuf>,
 }
 
 /// How the CTDB answer for a disc is fetched: the lookup URL in, the answer text or the reason
@@ -271,6 +273,8 @@ pub fn rip_track<T: Transport + ?Sized>(
     }
 
     let (toc, leadout) = read_disc(transport, cancel)?;
+    // A bad picture stops the run here, before any sector is read.
+    let cover = load_cover(args)?;
     let TrackPlan {
         first_lba,
         sectors: track_sectors,
@@ -463,7 +467,7 @@ pub fn rip_track<T: Transport + ?Sized>(
     }
     if let Some(flac) = &args.flac {
         if moved {
-            log = make_flac(log, &p, args, flac, resolved.as_ref());
+            log = make_flac(log, &p, args, flac, resolved.as_ref(), cover.as_ref());
         } else {
             log.notes
                 .push("no FLAC file was made: the run did not finish".to_string());
@@ -501,6 +505,7 @@ fn make_flac(
     args: &RipArgs,
     flac: &FlacArgs,
     resolved: Option<&Resolved>,
+    cover: Option<&cover_cmd::CoverImage>,
 ) -> RipLog {
     let tool = format!("{} {}", log.tool.name, log.tool.version);
     let database = log.database_summary();
@@ -528,7 +533,7 @@ fn make_flac(
         level: flac.level,
         tags,
         overwrite: args.overwrite,
-        picture: None,
+        picture: cover.map(|c| c.bytes.clone()),
     };
     if let Some(parent) = p.flac.parent() {
         // A folder that cannot be made shows up as the encoder's own error, recorded below.
@@ -593,7 +598,29 @@ fn make_flac(
             )
         }
     };
-    log.with_flac(record)
+    // The picture counts as stored only if the FLAC file passed its checks, which include reading
+    // the picture back.
+    let stored = record.decode_back == "passed";
+    let log = log.with_flac(record);
+    match cover {
+        Some(c) if stored => log.with_cover(cover_cmd::record(c)),
+        _ => log,
+    }
+}
+
+/// Read and check the `--cover` picture, if one was given.
+fn load_cover(args: &RipArgs) -> Result<Option<cover_cmd::CoverImage>, Failure> {
+    match &args.cover {
+        None => Ok(None),
+        Some(path) => {
+            if args.flac.is_none() {
+                return Err(Failure::Usage(
+                    "--cover needs --flac: the picture is stored in the FLAC files".to_string(),
+                ));
+            }
+            cover_cmd::load(path).map(Some)
+        }
+    }
 }
 
 /// Write the sheet once every track has its FLAC file, and record it in the last track's log.
@@ -698,6 +725,7 @@ pub fn rip_all<T: Transport + ?Sized>(
         ctdb_cmd::load_response(path, ctdb_cmd::audio_track_count(&toc))?;
     }
     let resolved = resolve_metadata(base, &context, &toc)?;
+    load_cover(base)?;
     // The sheet is planned, and its target checked, before the first sector is read.
     let cue_plan = if base.cue {
         if base.flac.is_none() {
@@ -1426,6 +1454,7 @@ mod tests {
             cd_text: false,
             flat_layout: false,
             cue: false,
+            cover: None,
         }
     }
 
@@ -3302,6 +3331,93 @@ mod tests {
             "{}",
             render_all(&all)
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn png_bytes() -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
+        b.extend_from_slice(&13u32.to_be_bytes());
+        b.extend_from_slice(b"IHDR");
+        b.extend_from_slice(&64u32.to_be_bytes());
+        b.extend_from_slice(&48u32.to_be_bytes());
+        b.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&0u32.to_be_bytes());
+        b.extend_from_slice(b"IEND");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b
+    }
+
+    fn flac_args() -> Option<FlacArgs> {
+        Some(FlacArgs {
+            level: 5,
+            delete_pcm: false,
+        })
+    }
+
+    #[test]
+    fn a_cover_is_stored_in_the_flac_file_and_recorded_in_the_log() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let image = png_bytes();
+        let cover = dir.join("cover.png");
+        fs::write(&cover, &image).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: flac_args(),
+            cover: Some(cover),
+            ..args(&dir, 2)
+        };
+        rip(&disc, &CancelToken::new(), &a).unwrap();
+        let flac = fs::read(dir.join("track02.flac")).unwrap();
+        assert!(flac.windows(image.len()).any(|w| w == image.as_slice()));
+        let log = log_json(&dir, "track02.rip.json");
+        assert_eq!(log["schema_version"], "1.7");
+        assert_eq!(log["cover"]["embedded"], true);
+        assert_eq!(log["cover"]["source"], "user_supplied_file");
+        assert_eq!(log["cover"]["width"], 64);
+        assert_eq!(log["flac"]["decode_back"], "passed");
+        assert_eq!(secure_rip::validate_rip_log_json(&log), Ok(()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_cover_nothing_about_pictures_is_written() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: flac_args(),
+            ..args(&dir, 2)
+        };
+        rip(&disc, &CancelToken::new(), &a).unwrap();
+        let log = log_json(&dir, "track02.rip.json");
+        assert!(log.get("cover").is_none());
+        assert_ne!(log["schema_version"], "1.7");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_cover_or_no_flac_stops_the_rip_before_any_sector_is_read() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("cover.png");
+        fs::write(&bad, b"this is not a picture").unwrap();
+        let good = dir.join("good.png");
+        fs::write(&good, png_bytes()).unwrap();
+        for (cover, flac) in [(bad, flac_args()), (good, None)] {
+            let disc = SimDisc::new(audio_disc());
+            let a = RipArgs {
+                flac,
+                cover: Some(cover),
+                ..args(&dir, 2)
+            };
+            match rip(&disc, &CancelToken::new(), &a) {
+                Err(Failure::Usage(_)) => {}
+                _ => panic!("expected a usage error"),
+            }
+            assert!(disc.reads().is_empty(), "a sector was read");
+            assert!(!dir.join("track02.pcm").exists());
+            assert!(!dir.join("track02.pcm.partial").exists());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

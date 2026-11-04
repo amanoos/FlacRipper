@@ -273,6 +273,8 @@ dependencies = [
  "accuraterip",
  "cd-extraction",
  "clap",
+ "cover-art",
+ "cover-art-fetch",
  "ctdb",
  "ctdb-fetch",
  "cue",

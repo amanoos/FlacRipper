@@ -960,3 +960,57 @@ fn musicbrainz_help_documents_the_contact_and_that_the_saved_form_uses_no_networ
     assert!(text.contains("FLACRIPPER_CONTACT"), "{text}");
     assert!(text.contains("no network"), "{text}");
 }
+
+#[test]
+fn rip_cover_needs_flac_and_cover_fetch_needs_a_metadata_file_and_an_output() {
+    let out = discovery()
+        .args(["rip", "--drive", "G:", "--all", "--cover", "cover.jpg"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--flac"), "stderr was: {err}");
+    let out = discovery()
+        .args(["cover-fetch", "--out", "cover.jpg"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let out = discovery()
+        .args([
+            "cover-fetch",
+            "--metadata",
+            "album.json",
+            "--out",
+            "c.jpg",
+            "--size",
+            "huge",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn cover_check_reports_a_missing_or_unusable_file_without_touching_a_drive() {
+    let out = discovery()
+        .args(["cover-check", "--cover", "this-file-does-not-exist.jpg"])
+        .output()
+        .expect("run discovery");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot read the cover"));
+}
+
+#[test]
+fn cover_help_documents_the_contact_and_that_check_uses_no_network() {
+    let out = discovery()
+        .args(["cover-fetch", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("FLACRIPPER_CONTACT"), "{text}");
+    let out = discovery()
+        .args(["cover-check", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no network"));
+}
