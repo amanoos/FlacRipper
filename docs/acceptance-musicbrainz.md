@@ -2,7 +2,7 @@
 
 Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2), normal (non-elevated) user.
 
-**Status (2026-11-04): built and tested offline; no live MusicBrainz request has been made yet.** The first one waits for the owner's go-ahead.
+**Status (2026-11-04): built, tested offline, and run once successfully against musicbrainz.org** (after a first request answered HTTP 400; see the end).
 
 ## What was run
 - `discovery musicbrainz-id --drive G:` on the second test disc (3 audio tracks, track 1 at sector 33, lead-out 217 340; no network): disc ID `TpR_G7JiCujOrukJb2G0ZszWBbE-`. The same ID came out of a separate Python implementation of the documented algorithm run on that table of contents before the code was written.
@@ -28,3 +28,11 @@ Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: 
 
 ## First live request (2026-11-04)
 One request, approved by the owner, for the second test disc (`TpR_G7JiCujOrukJb2G0ZszWBbE-`) with `inc=artist-credits+recordings+release-groups+discids+labels`: **MusicBrainz answered HTTP 400**; nothing was written. The tool then threw the error text away, so the cause was not seen. Changes after it: a rejected request now reports the server's message; `discids` was dropped from `inc` (the likely cause, unconfirmed), and an answer whose media list no discs falls back to the medium with the right track count. A second request needs the owner's approval.
+
+## Second live request (2026-11-04): success
+Owner-approved, URL `.../discid/TpR_G7JiCujOrukJb2G0ZszWBbE-?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+labels`, run by the tool itself (`musicbrainz-lookup --drive G: --contact ... --out reports/mb-a/album.json`). MusicBrainz answered with three releases for the second test disc: a 10-disc Karajan box (this disc is medium 10 of 10) and two Beethoven Violin Concerto releases (Mutter, Karajan; 2007 and 1985). The tool listed them and, as there were several, wrote nothing until `--pick`.
+- The answer is kept as `crates/musicbrainz/tests/fixtures/real-answer-second-test-disc.json` and a test parses it (3 candidates, none approximate, medium 10 of 10 for the box, every album file accepted by `parse_metadata`).
+- The real answer does list `discs` per medium even without `discids` in `inc`, so exact matching works; the fallback for answers without disc lists was not needed here.
+- Offline from the saved answer: `--pick 3` wrote `album.json`; `metadata-check` accepted it and showed the tags and a path of the form `<artist credit>985 - Violin Concerto - Concerto for Violin and Orchestra in D major, Op. 61_ I. Allegro ma non troppo.flac`.
+- The contact appears in no file in the repository or in the written files.
+- Not done: a tagged rip from this file; `--fuzzy` live; which of the three releases is this physical disc's pressing is for the owner to judge (the tool does not rank). The first-request 400 cause (`discids` in `inc`) is still unconfirmed, only avoided.

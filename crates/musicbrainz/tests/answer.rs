@@ -163,3 +163,21 @@ fn a_fuzzy_lookup_does_not_mark_an_exact_match_as_approximate() {
     // The two-medium release still points at the medium that carries the disc ID.
     assert_eq!((found[1].disc, found[1].disc_total), (2, 2));
 }
+
+const REAL: &str = include_str!("fixtures/real-answer-second-test-disc.json");
+
+#[test]
+fn the_first_real_answer_gives_three_candidates_and_usable_files() {
+    // Recorded from musicbrainz.org on 2026-11-04 for the second test disc.
+    let found = parse_answer(REAL, DISC, &[1, 2, 3]).unwrap();
+    assert_eq!(found.len(), 3);
+    assert!(found.iter().all(|c| !c.approximate));
+    // The box set carries this disc as its tenth medium.
+    assert_eq!((found[0].disc, found[0].disc_total), (10, 10));
+    assert_eq!((found[1].disc, found[1].disc_total), (1, 1));
+    for c in &found {
+        assert_eq!(c.tracks.len(), 3);
+        assert!(c.labels.iter().any(|l| l.contains("Deutsche Grammophon")));
+        parse_metadata(&album_file(c), &[1, 2, 3]).unwrap();
+    }
+}
