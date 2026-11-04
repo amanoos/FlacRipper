@@ -37,8 +37,13 @@ Both rips were made with tool 0.1.0 (build `cb7f2dc`, working tree with changes)
 - **One unit.** The record covers this unit of the model, not the model.
 - **Only +6, only positive.** Nothing was measured for other offsets.
 - **Database evidence.** A match means other people's rips agreed; it is strong evidence, and it is the same kind of evidence AccurateRip would give. No AccurateRip lookup was made.
-- The tool's own reports and rip logs **still say `validated_for_physical_drive: false`**, because no code reads this record yet (see below). Until that is built, this file is the record.
+- The tool reads this record (see below): a rip or report on this drive model and firmware revision shows the offset as validated, with the evidence; anything else stays unvalidated.
 
-### Status in the tool
+### Status in the tool (built 2026-11-03, owner: "Yes, build it")
 
-The rip-log validator and the drive report validator reject `validated_for_physical_drive: true` by design, and several tests assert it (`secure-rip/tests/log.rs`, `drive-characterization/tests/*`, `offset-fetch/tests/parse.rs`). Turning the record above into `true` in logs and reports needs a deliberate change to those rules (a way for a measured, recorded validation to be read, bound to the drive's model and revision, and shown with its evidence). That change is proposed to the owner and is not built.
+- **The record** is bundled as `crates/drive-characterization/data/offset-validations.json` and holds exactly the table above. A validation covers one drive **model, firmware revision and offset value**; a different revision, a different offset, or another model is not covered.
+- **Rip logs (schema 1.4).** `rip --offset N` on a drive whose INQUIRY vendor, product and firmware revision match a record for `N` writes `offset.validated_for_physical_drive: true` and carries the record and its measurements in `offset.validation`. The Markdown log, the terminal summary and the FLAC `COMMENT` tag say the offset is validated for this drive by a recorded measurement and point here. Any other offset stays `false` with no `validation`.
+- **Validators.** The rip-log validator rejects `true` without that record, with a record for another offset or another drive (including another firmware revision), and a record on an offset that is not validated. The drive-report validator rejects `true` unless the evidence is `confirmed` and the record with measurements is present. A hand-edited `true` is therefore rejected.
+- **Drive report.** `discovery report` shows the offset finding as `confirmed` and validated, with the evidence and limits, and no longer lists `read_offset` under not tested.
+- **Hardware check (2026-11-04 UTC):** `discovery rip --drive G: --track 2 --offset 6 --flac --ctdb-response ...` on the second disc: status `secure`, log schema 1.4, `validated_for_physical_drive: true` with two measurements, CTDB `matched` (confidence 766), PCM SHA-256 `41a9b845...` as in the earlier +6 rip; `discovery report` showed the offset as validated with its evidence.
+- **Not covered by the tool:** it does not measure an offset itself. A new validation is a deliberate act: new measurements, the owner's decision, and a new entry in the record file.

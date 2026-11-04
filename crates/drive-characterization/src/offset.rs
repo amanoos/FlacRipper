@@ -220,7 +220,7 @@ pub fn find_offset_validated(
     let mut finding = finding.clone();
     finding.validated_for_physical_drive = true;
     finding.note = format!(
-        "Measured on this physical drive and accepted by the {} on {}: audio ripped at this          offset matched {} database entr{} while the same audio ripped with no offset did not.          Limits: {} See {}.",
+        "Measured on this physical drive and accepted by the {} on {}: audio ripped at this offset matched {} database entr{} while the same audio ripped with no offset did not. Limits: {} See {}.",
         v.decided_by,
         v.decided_on,
         v.measurements.len(),

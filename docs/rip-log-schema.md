@@ -1,4 +1,4 @@
-# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block; 1.3 with a CTDB block)
+# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block; 1.3 with a CTDB block; 1.4 with a validated offset)
 
 Written by `discovery rip` next to the PCM file as `<name>.json` (this schema) and `<name>.md` (the same facts for people). Produced by `secure_rip::RipLog`, checked by `secure_rip::validate_rip_log_json`. Spec: `SPEC-secure-rip.md`.
 
@@ -10,7 +10,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others). Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others); `"1.4"` when the offset is validated (`offset.validation` present; the other blocks may be present too). Major bump = breaking change, minor = additions |
 | `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
@@ -18,7 +18,7 @@ A track is called **secure** when every sector was read at least twice, with the
 | `media_label` | string or null | Free text given by the person running the rip |
 | `drive` | object | Same shape as `drive` in the capability report (INQUIRY identity and Windows driver kept apart) |
 | `track` | object | `number`, `first_lba`, `sectors`, `last_lba`, `pre_emphasis` (recorded, never applied) |
-| `offset` | object | `samples`, `source` (`none` or `user-supplied`), `validated_for_physical_drive` (always `false`), `note` |
+| `offset` | object | `samples`, `source` (`none` or `user-supplied`), `validated_for_physical_drive` (`false`, or `true` only with `validation`), `note`, and `validation` (schema 1.4, present exactly when validated). See `offset.validation` below |
 | `settings` | object | `read_first_lba`, `read_sectors` (the raw sectors read: the track, widened by an offset), `min_matches`, `max_reads_per_sector`, `chunk_sectors`, `flush_lba`, `flush_sectors` |
 | `result` | object | See below |
 | `output` | object | `file`, `bytes`, `sha256`, `crc32`, and `scope` (what the checksums cover) |
@@ -78,11 +78,22 @@ Spec: `SPEC-ctdb.md` (offline; a `downloaded` response source exists only after 
 
 A match changes `external_verification` the same way an AccurateRip match does: `database` evidence naming the CTDB entry and confidence, added to any earlier database evidence. It is never `confirmed`. A miss never removes evidence an earlier check established.
 
+## `offset.validation` (schema 1.4, present exactly when the offset is validated)
+
+An offset is validated only when it equals one that a recorded measurement has validated for this exact drive model and firmware revision (`docs/offset-validation.md`; the record is bundled as `crates/drive-characterization/data/offset-validations.json`). The log then carries the record that was used:
+
+- `vendor`, `product`, `firmware_revision`: the drive the record covers; must equal the drive in this log (case and white space ignored).
+- `correction_samples`: the validated offset; must equal `offset.samples`.
+- `decided_by`, `decided_on`: who accepted the validation and when. `record`: the document that explains it. `limits`: what the evidence does not cover, in words.
+- `measurements`: one entry per accepted match with a database: `database`, `disc_id`, `track`, `crc32_at_offset`, `confidence` (above zero) and `matched_at_zero` (false: the same track ripped with no offset did not match).
+
+An offset given on the command line that does not equal a recorded one, or any offset on another drive model or firmware revision, stays `validated_for_physical_drive: false` with no `validation`. The tool never sets `true` by itself from a database value.
+
 ## Validation rules
 
-1. Every required key is present and `schema_version` is `"1.0"`, `"1.1"`, `"1.2"` or `"1.3"`.
+1. Every required key is present and `schema_version` is `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"` or `"1.4"`.
 2. `run_status` and `result.status` are from the lists above.
-3. `offset.validated_for_physical_drive` is `false` and `offset.samples` is an integer.
+3. `offset.samples` is an integer and `offset.validated_for_physical_drive` is a boolean. `false` needs no `offset.validation`. `true` needs schema 1.4, an `offset.validation` with a `record` and non-empty `measurements`, `correction_samples` equal to `offset.samples`, and a vendor, product and firmware revision equal to the drive in the log (a log whose drive identity is unknown cannot be validated). A bare `true` is rejected.
 4. `external_verification.evidence` is a valid state and is not `confirmed`.
 5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `settings.read_sectors`.
 6. A `secure` status requires no retries, problems or partial run; `secure_after_retries` and `uncertain` are contradicted by worse counts.

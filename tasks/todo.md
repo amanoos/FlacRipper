@@ -222,3 +222,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner confirms the first live request
 
 - [ ] **C6: live lookup `rip --ctdb`** (M) — `crates/ctdb-fetch`, one request per disc, announced first; fake-server tests; DUD1N hardware run.
+
+## Recorded offset validation (owner: "Yes, mark it", then "Yes, build it", 2026-11-03)
+- [x] **O1: record the DUD1N +6 validation** — `docs/offset-validation.md` (two discs, CTDB matches at +6 and not at 0; limits stated).
+- [x] **O2: tool reads the record** — `crates/drive-characterization/data/offset-validations.json`, `ValidationSet`, `find_offset_validated`; drive report shows the finding as `confirmed` with its measurements; rip log schema 1.4 `offset.validation`; validators reject a bare `true`, a record for another offset/revision/model, and a record on an unvalidated offset; FLAC comment and terminal summary say so. Hardware check on the DUD1N recorded in `docs/offset-validation.md`.
