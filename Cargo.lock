@@ -441,8 +441,19 @@ name = "musicbrainz"
 version = "0.1.0"
 dependencies = [
  "drive-discovery",
+ "metadata",
+ "serde",
+ "serde_json",
  "sha1",
  "thiserror",
+]
+
+[[package]]
+name = "musicbrainz-fetch"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "ureq",
 ]
 
 [[package]]

@@ -1,0 +1,123 @@
+//! Reading a MusicBrainz disc-ID answer into candidates, and writing the album file.
+//!
+//! The fixture is synthetic: invented data in the documented shape of the web service, not a
+//! recorded answer. The first approved live lookup will add a real one.
+
+use metadata::parse_metadata;
+use musicbrainz::{album_file, parse_answer, AnswerError};
+
+const DISC: &str = "TpR_G7JiCujOrukJb2G0ZszWBbE-";
+const FIXTURE: &str = include_str!("fixtures/synthetic-answer.json");
+
+#[test]
+fn only_releases_with_this_disc_and_this_track_count_are_candidates() {
+    let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    let ids: Vec<&str> = found.iter().map(|c| c.release_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "11111111-1111-4111-8111-111111111111",
+            "33333333-3333-4333-8333-333333333333"
+        ]
+    );
+    assert_eq!(found[0].index, 1);
+    assert_eq!(found[1].index, 2);
+}
+
+#[test]
+fn a_candidate_carries_the_release_the_group_and_the_recordings() {
+    let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    let c = &found[0];
+    assert_eq!(c.title, "Test Disc Two");
+    assert_eq!(c.artist, "Test Artist");
+    assert_eq!(c.date.as_deref(), Some("2024-11-04"));
+    assert_eq!(c.country.as_deref(), Some("XW"));
+    assert_eq!(c.labels, ["Test Label"]);
+    assert_eq!(
+        c.release_group_id.as_deref(),
+        Some("22222222-2222-4222-8222-222222222222")
+    );
+    assert_eq!((c.disc, c.disc_total), (1, 1));
+    assert_eq!(c.tracks.len(), 3);
+    assert_eq!(
+        c.tracks[0].recording_id.as_deref(),
+        Some("d0000001-0000-4000-8000-000000000001")
+    );
+}
+
+#[test]
+fn artist_credits_keep_their_join_phrases() {
+    let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    assert_eq!(found[0].tracks[1].title, "Two: Café ♥");
+    assert_eq!(found[0].tracks[1].artist, "Test Artist feat. Guest Artist");
+    // A credit given only on the recording is used when the track has none.
+    assert_eq!(found[0].tracks[2].artist, "Test Artist");
+}
+
+#[test]
+fn a_partial_date_becomes_the_year_and_a_second_disc_is_numbered() {
+    let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    let deluxe = &found[1];
+    assert_eq!(deluxe.date.as_deref(), Some("2025"));
+    assert_eq!((deluxe.disc, deluxe.disc_total), (2, 2));
+    assert_eq!(deluxe.tracks[1].title, "Two: Café ♥");
+}
+
+#[test]
+fn the_album_file_is_in_the_existing_format_and_reads_back() {
+    let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    let text = album_file(&found[0]);
+    let album = parse_metadata(&text, &[1, 2, 3]).unwrap();
+    assert_eq!(album.title, "Test Disc Two");
+    assert_eq!(album.artist, "Test Artist");
+    assert_eq!(album.date.as_deref(), Some("2024-11-04"));
+    assert_eq!(album.genre, None);
+    assert_eq!(
+        album.musicbrainz_release_id.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111")
+    );
+    assert_eq!(album.tracks[1].title, "Two: Café ♥");
+    assert_eq!(album.tracks[1].artist, "Test Artist feat. Guest Artist");
+    // Same as the album artist, so the file leaves it out and the reader fills it in again.
+    assert_eq!(album.tracks[0].artist, "Test Artist");
+    let track_one = text.find("\"number\": 1").unwrap();
+    let track_two = text.find("\"number\": 2").unwrap();
+    assert!(text[track_one..track_two].contains("\"artist\": null"));
+    // The second disc of the deluxe release says so.
+    let deluxe = parse_metadata(&album_file(&found[1]), &[1, 2, 3]).unwrap();
+    assert_eq!((deluxe.disc, deluxe.disc_total), (2, 2));
+    assert_eq!(deluxe.date.as_deref(), Some("2025"));
+}
+
+#[test]
+fn an_answer_without_releases_is_an_empty_list() {
+    let found = parse_answer(r#"{"id": "x", "releases": []}"#, DISC, &[1, 2, 3]).unwrap();
+    assert!(found.is_empty());
+    let none = parse_answer(r#"{"id": "x"}"#, DISC, &[1, 2, 3]).unwrap();
+    assert!(none.is_empty());
+}
+
+#[test]
+fn a_service_error_and_garbage_are_reported_as_such() {
+    assert_eq!(
+        parse_answer(r#"{"error": "Not found"}"#, DISC, &[1]),
+        Err(AnswerError::Service("Not found".to_string()))
+    );
+    assert!(matches!(
+        parse_answer("<html>oops</html>", DISC, &[1]),
+        Err(AnswerError::NotJson(_))
+    ));
+    assert!(matches!(
+        parse_answer("[1, 2]", DISC, &[1]),
+        Err(AnswerError::Shape(_))
+    ));
+}
+
+#[test]
+fn a_release_without_a_title_or_artist_is_skipped_not_guessed() {
+    let text = r#"{"releases": [{"id": "55555555-5555-4555-8555-555555555555",
+        "media": [{"position": 1, "discs": [{"id": "TpR_G7JiCujOrukJb2G0ZszWBbE-"}],
+        "tracks": [{"position": 1, "title": "Only"}]}]}]}"#;
+    let found = parse_answer(text, DISC, &[1]).unwrap();
+    assert!(found.is_empty());
+}
