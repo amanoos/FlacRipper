@@ -25,7 +25,7 @@ use secure_rip::{
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
-use crate::{cover_cmd, ctdb_cmd, cue_cmd};
+use crate::{cover_cmd, ctdb_cmd, cue_cmd, subchannel_cmd};
 
 /// Make a FLAC file from each finished track and check it by decoding it again.
 #[derive(Debug, Clone)]
@@ -69,6 +69,9 @@ pub struct RipArgs {
     pub cue: bool,
     /// A JPEG or PNG to store as the front cover of every FLAC file (needs `flac`).
     pub cover: Option<PathBuf>,
+    /// A sub-channel scan (from `discovery subchannel --out`) for this disc: its ISRCs become
+    /// FLAC tags and, with `--cue`, `INDEX 00`, `ISRC` and `CATALOG` go into the sheet.
+    pub subchannel: Option<PathBuf>,
 }
 
 /// How the CTDB answer for a disc is fetched: the lookup URL in, the answer text or the reason
@@ -275,6 +278,7 @@ pub fn rip_track<T: Transport + ?Sized>(
     let (toc, leadout) = read_disc(transport, cancel)?;
     // A bad picture stops the run here, before any sector is read.
     let cover = load_cover(args)?;
+    let scan = load_scan(args, &toc)?;
     let TrackPlan {
         first_lba,
         sectors: track_sectors,
@@ -465,9 +469,20 @@ pub fn rip_track<T: Transport + ?Sized>(
     if let Some(r) = &resolved {
         log = log.with_metadata(metadata_record(r, args));
     }
+    if let Some(s) = &scan {
+        log = log.with_subchannel(subchannel_cmd::subchannel_record(s, &toc, args.track));
+    }
     if let Some(flac) = &args.flac {
         if moved {
-            log = make_flac(log, &p, args, flac, resolved.as_ref(), cover.as_ref());
+            log = make_flac(
+                log,
+                &p,
+                args,
+                flac,
+                resolved.as_ref(),
+                cover.as_ref(),
+                scan.as_ref(),
+            );
         } else {
             log.notes
                 .push("no FLAC file was made: the run did not finish".to_string());
@@ -506,6 +521,7 @@ fn make_flac(
     flac: &FlacArgs,
     resolved: Option<&Resolved>,
     cover: Option<&cover_cmd::CoverImage>,
+    scan: Option<&subchannel_cmd::LoadedScan>,
 ) -> RipLog {
     let tool = format!("{} {}", log.tool.name, log.tool.version);
     let database = log.database_summary();
@@ -529,6 +545,12 @@ fn make_flac(
             &database,
         ),
     };
+    let mut tags = tags;
+    // Only an ISRC the scan found well-formed, agreed by several frames and not shared with
+    // another track is tagged.
+    if let Some(isrc) = scan.and_then(|s| s.file.isrc(args.track)) {
+        tags.push(("ISRC".to_string(), isrc.to_string()));
+    }
     let options = EncodeOptions {
         level: flac.level,
         tags,
@@ -608,6 +630,21 @@ fn make_flac(
     }
 }
 
+/// Read, validate and match to the disc the `--subchannel` scan, if one was given.
+fn load_scan(args: &RipArgs, toc: &Toc) -> Result<Option<subchannel_cmd::LoadedScan>, Failure> {
+    match &args.subchannel {
+        None => Ok(None),
+        Some(path) => {
+            if args.flac.is_none() {
+                return Err(Failure::Usage(
+                    "--subchannel needs --flac: the ISRCs go into the FLAC files".to_string(),
+                ));
+            }
+            subchannel_cmd::load_scan(path, toc).map(Some)
+        }
+    }
+}
+
 /// Read and check the `--cover` picture, if one was given.
 fn load_cover(args: &RipArgs) -> Result<Option<cover_cmd::CoverImage>, Failure> {
     match &args.cover {
@@ -670,9 +707,10 @@ fn finish_cue(
         }
     }
     format!(
-        "CUE sheet: {} ({} audio tracks; no INDEX 00, ISRC or CATALOG).",
+        "CUE sheet: {} ({} audio tracks; {}).",
         written.path.display(),
-        written.tracks
+        written.tracks,
+        cue_cmd::extras_text(&written)
     )
 }
 
@@ -726,6 +764,7 @@ pub fn rip_all<T: Transport + ?Sized>(
     }
     let resolved = resolve_metadata(base, &context, &toc)?;
     load_cover(base)?;
+    let scan = load_scan(base, &toc)?;
     // The sheet is planned, and its target checked, before the first sector is read.
     let cue_plan = if base.cue {
         if base.flac.is_none() {
@@ -740,14 +779,18 @@ pub fn rip_all<T: Transport + ?Sized>(
             )
         })?;
         let t = tool_info();
-        Some(cue_cmd::sheet_plan(
+        let (path, mut sheet) = cue_cmd::sheet_plan(
             &r.album,
             &toc,
             &base.out_dir,
             base.flat_layout,
             &format!("{} {}", t.name, t.version),
             base.overwrite,
-        )?)
+        )?;
+        if let Some(s) = &scan {
+            cue_cmd::apply_scan(&mut sheet, &toc, s);
+        }
+        Some((path, sheet))
     } else {
         None
     };
@@ -1149,9 +1192,21 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
             m.album.artist, m.album.title, m.track.title
         ));
     }
+    if let Some(s) = &log.subchannel {
+        text.push_str(&format!(
+            "Sub-channel scan {}: pre-gap {}, ISRC {}, catalogue number {}; what the disc advertises, not compared with any database.\n",
+            s.file,
+            match (s.pregap_start_lba, s.pregap_sectors) {
+                (Some(lba), Some(n)) => format!("from sector {lba} ({n} sectors)"),
+                _ => "none found".to_string(),
+            },
+            s.isrc.as_deref().unwrap_or("not used"),
+            s.mcn.as_deref().unwrap_or("none"),
+        ));
+    }
     if let Some(c) = &log.cover {
         text.push_str(&format!(
-            "Cover picture: {} ({} {}x{}), stored in the FLAC file as the front cover; decoration only,              it says nothing about the rip.
+            "Cover picture: {} ({} {}x{}), stored in the FLAC file as the front cover; decoration only, it says nothing about the rip.
 ",
             c.file, c.media_type, c.width, c.height
         ));
@@ -1462,6 +1517,7 @@ mod tests {
             flat_layout: false,
             cue: false,
             cover: None,
+            subchannel: None,
         }
     }
 
@@ -3428,6 +3484,181 @@ mod tests {
             assert!(!dir.join("track02.pcm").exists());
             assert!(!dir.join("track02.pcm.partial").exists());
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- sub-channel scan ----
+
+    /// A scan of the simulated disc (tracks at 0, 3000, 4000; lead-out 7000): a pre-gap of 100
+    /// sectors before track 2 and 50 before track 3, an ISRC on track 2 and a catalogue number.
+    fn write_scan(dir: &Path, leadout: u32) -> PathBuf {
+        use subchannel::{
+            DiscLayout, Found, Pregap, Scan, ScanFile, ScanSource, TrackScan, TrackStart,
+        };
+        let layout = DiscLayout {
+            tracks: vec![
+                TrackStart { number: 1, lba: 0 },
+                TrackStart {
+                    number: 2,
+                    lba: 3000,
+                },
+                TrackStart {
+                    number: 3,
+                    lba: 4000,
+                },
+            ],
+            leadout,
+        };
+        let scan = Scan {
+            tracks: vec![
+                TrackScan {
+                    number: 1,
+                    pregap: Pregap::None,
+                    isrc: Found::Absent,
+                },
+                TrackScan {
+                    number: 2,
+                    pregap: Pregap::Starts(2900),
+                    isrc: Found::Present {
+                        value: "USRC17607839".into(),
+                        frames: 3,
+                    },
+                },
+                TrackScan {
+                    number: 3,
+                    pregap: Pregap::Starts(3950),
+                    isrc: Found::Absent,
+                },
+            ],
+            mcn: Found::Present {
+                value: "5901234123457".into(),
+                frames: 4,
+            },
+            reads: 10,
+        };
+        let source = ScanSource {
+            tool_name: "discovery".into(),
+            tool_version: "0.1.0".into(),
+            generated_utc: "2026-11-04T07:00:00Z".into(),
+            drive_vendor: "SIM".into(),
+            drive_product: "DISC".into(),
+            drive_revision: "0".into(),
+            layout: "sub_only".into(),
+        };
+        let path = dir.join("scan.json");
+        fs::write(&path, ScanFile::new(&scan, &layout, &source).to_json()).unwrap();
+        path
+    }
+
+    #[test]
+    fn rip_all_with_a_scan_tags_the_isrc_and_writes_index_00_and_catalog() {
+        let dir = scratch_dir();
+        let a = RipArgs {
+            subchannel: None,
+            ..all_with_cue(&dir)
+        };
+        let scan = write_scan(&dir, LEADOUT);
+        let a = RipArgs {
+            subchannel: Some(scan.clone()),
+            ..a
+        };
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        assert_eq!(all.exit_code, 0);
+
+        let sheet = fs::read_to_string(album_folder(&dir).join("Album.cue")).unwrap();
+        // Track 2's pre-gap starts 2900 sectors into track 1's file, track 3's 950 into track 2's.
+        assert!(sheet.contains("    INDEX 00 00:38:50\r\n"), "{sheet}");
+        assert!(sheet.contains("    INDEX 00 00:12:50\r\n"), "{sheet}");
+        assert!(sheet.contains("CATALOG 5901234123457\r\n"), "{sheet}");
+        assert!(sheet.contains("    ISRC USRC17607839\r\n"), "{sheet}");
+        let parsed = cue::parse(&sheet).unwrap();
+        assert_eq!(parsed.tracks[1].indexes, [(0, 2900), (1, 0)]);
+        assert_eq!(parsed.tracks[2].indexes, [(0, 950), (1, 0)]);
+        assert_eq!(parsed.catalog.as_deref(), Some("5901234123457"));
+
+        // Only track 2 has an ISRC to tag.
+        let flac_of = |n: u8| {
+            let name = format!("0{n} - ");
+            let entry = fs::read_dir(album_folder(&dir))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| {
+                    p.file_name()
+                        .is_some_and(|f| f.to_string_lossy().starts_with(&name))
+                        && p.extension().is_some_and(|e| e == "flac")
+                })
+                .unwrap();
+            String::from_utf8_lossy(&fs::read(entry).unwrap()).into_owned()
+        };
+        assert!(flac_of(2).contains("ISRC=USRC17607839"));
+        assert!(!flac_of(1).contains("ISRC="));
+        assert!(!flac_of(3).contains("ISRC="));
+
+        for n in 1..=3u8 {
+            let log = log_json(&dir, &format!("track0{n}.rip.json"));
+            assert_eq!(log["schema_version"], "1.8", "track {n}");
+            assert_eq!(log["subchannel"]["mcn"], "5901234123457");
+            assert_eq!(
+                log["subchannel"]["evidence"],
+                "advertised_by_disc_crc_checked"
+            );
+            assert_eq!(secure_rip::validate_rip_log_json(&log), Ok(()), "track {n}");
+        }
+        let two = log_json(&dir, "track02.rip.json");
+        assert_eq!(two["subchannel"]["isrc"], "USRC17607839");
+        assert_eq!(two["subchannel"]["pregap_start_lba"], 2900);
+        assert_eq!(two["subchannel"]["pregap_sectors"], 100);
+        let last = log_json(&dir, "track03.rip.json");
+        assert_eq!(last["cue"]["index_00"], true);
+        assert_eq!(last["cue"]["isrc"], true);
+        assert_eq!(last["cue"]["catalog"], true);
+        assert!(all
+            .cue_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("INDEX 00, ISRC, CATALOG"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scan_of_another_disc_or_a_bad_setup_stops_the_run_before_any_read() {
+        let dir = scratch_dir();
+        let base = all_with_cue(&dir);
+        // The lead-out differs: a scan of a different disc.
+        let wrong = write_scan(&dir, LEADOUT + 1);
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            subchannel: Some(wrong),
+            ..base.clone()
+        };
+        match rip_everything(&disc, &CancelToken::new(), &a) {
+            Err(Failure::Usage(m)) => assert!(m.contains("different disc"), "{m}"),
+            _ => panic!("expected a usage error"),
+        }
+        assert!(disc.reads().is_empty());
+        // Not a scan at all.
+        fs::write(dir.join("junk.json"), "{}").unwrap();
+        let a = RipArgs {
+            subchannel: Some(dir.join("junk.json")),
+            ..base.clone()
+        };
+        assert!(matches!(
+            rip_everything(&disc, &CancelToken::new(), &a),
+            Err(Failure::Usage(_))
+        ));
+        // A scan without --flac.
+        let a = RipArgs {
+            subchannel: Some(write_scan(&dir, LEADOUT)),
+            flac: None,
+            cue: false,
+            ..base
+        };
+        match rip_everything(&disc, &CancelToken::new(), &a) {
+            Err(Failure::Usage(m)) => assert!(m.contains("--flac"), "{m}"),
+            _ => panic!("expected a usage error"),
+        }
+        assert!(disc.reads().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

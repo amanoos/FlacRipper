@@ -153,6 +153,10 @@ enum Cmd {
         /// Replace an existing sheet instead of refusing
         #[arg(long)]
         overwrite: bool,
+        /// A sub-channel scan for this disc: the sheet gets INDEX 00, ISRC and CATALOG lines
+        /// from it (what the disc advertises, not compared with any database)
+        #[arg(long)]
+        subchannel: Option<PathBuf>,
     },
     /// Write a metadata file to fill in (album, artist, titles) for the disc in the drive. Reads
     /// the table of contents, and the CD-Text with --cd-text; makes no network request.
@@ -385,6 +389,11 @@ enum Cmd {
         /// checked before any sector is read; it is decoration, not evidence about the rip
         #[arg(long, requires = "flac")]
         cover: Option<PathBuf>,
+        /// A sub-channel scan for this disc (from `subchannel --out`, needs --flac): its ISRCs
+        /// become FLAC tags and, with --cue, INDEX 00, ISRC and CATALOG go into the sheet. What the
+        /// disc advertises, not compared with any database
+        #[arg(long, requires = "flac")]
+        subchannel: Option<PathBuf>,
         /// Ask the CTDB server about this disc (one HTTPS request to db.cue.tools, sending only
         /// the table of contents), keep the answer next to the rip and compare each track with
         /// it. A failed request never stops the rip
@@ -592,12 +601,14 @@ fn main() -> ExitCode {
             out,
             layout,
             overwrite,
+            subchannel,
         } => match cue_cmd::run_cue(&cue_cmd::CueArgs {
             drive,
             metadata,
             out_dir: out,
             flat: layout.as_deref() == Some("flat"),
             overwrite,
+            subchannel,
         }) {
             Ok(text) => {
                 print!("{text}");
@@ -781,6 +792,7 @@ fn main() -> ExitCode {
             layout,
             cue,
             cover,
+            subchannel,
             flac,
             flac_level,
             delete_pcm,
@@ -807,6 +819,7 @@ fn main() -> ExitCode {
                 flat_layout: layout.as_deref() == Some("flat"),
                 cue,
                 cover,
+                subchannel,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,

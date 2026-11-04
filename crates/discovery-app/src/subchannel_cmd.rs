@@ -9,7 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use drive_characterization::format_utc;
 use drive_discovery::{probe_toc, read_inquiry, Toc};
+use metadata::sha256_hex;
 use mmc_transport::{CancelToken, SptiTransport};
+use secure_rip::SubchannelRecord;
 use subchannel::{
     parse_scan_file, probe, scan_disc, DiscLayout, DriveQ, Layout, Limits, ProbeReport,
     ProbeSample, QData, QTrack, Scan, ScanError, ScanFile, ScanSource, TrackStart, PROBE_SECTORS,
@@ -127,6 +129,62 @@ pub fn run_probe(drive: char) -> Result<String, Failure> {
     })?;
     let (track, lba) = probe_point(&toc)?;
     Ok(render_probe(&probe(&transport, &cancel, lba), track))
+}
+
+// ---- using a saved scan ----
+
+/// A scan file read, validated and matched to the disc in the drive.
+#[derive(Debug, Clone)]
+pub struct LoadedScan {
+    pub file: ScanFile,
+    /// The scan file as the user gave it.
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Read a scan file for the disc whose table of contents is `toc`. A scan of another disc, or a
+/// file that is not a valid scan, is refused: this runs before any sector is read.
+pub fn load_scan(path: &Path, toc: &Toc) -> Result<LoadedScan, Failure> {
+    let bytes = fs::read(path)
+        .map_err(|e| Failure::Usage(format!("cannot read the scan {}: {e}", path.display())))?;
+    let text = String::from_utf8(bytes.clone())
+        .map_err(|_| Failure::Usage(format!("the scan {} is not text", path.display())))?;
+    let file = parse_scan_file(&text)
+        .map_err(|e| Failure::Usage(format!("{} is not a valid scan: {e}", path.display())))?;
+    let tracks: Vec<(u8, u32)> = toc
+        .audio_tracks()
+        .map(|t| (t.number, t.lba_start))
+        .collect();
+    let leadout = toc.leadout_lba.unwrap_or(0);
+    file.matches_disc(&tracks, leadout)
+        .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?;
+    Ok(LoadedScan {
+        file,
+        path: path.display().to_string(),
+        sha256: sha256_hex(&bytes),
+    })
+}
+
+/// What the log records of a scan for one track.
+pub fn subchannel_record(scan: &LoadedScan, toc: &Toc, track: u8) -> SubchannelRecord {
+    let start = toc
+        .tracks
+        .iter()
+        .find(|t| t.number == track)
+        .map(|t| t.lba_start);
+    let pregap = scan.file.pregap_start(track);
+    SubchannelRecord {
+        file: scan.path.clone(),
+        sha256: scan.sha256.clone(),
+        pregap_start_lba: pregap,
+        pregap_sectors: pregap.zip(start).map(|(p, s)| s - p),
+        isrc: scan.file.isrc(track).map(str::to_string),
+        mcn: scan.file.mcn().map(str::to_string),
+        evidence: "advertised_by_disc_crc_checked".to_string(),
+        note: "what the disc advertises in its Q sub-channel, read with the CRC checked and not \
+               compared with any database"
+            .to_string(),
+    }
 }
 
 // ---- subchannel (scan) and subchannel-check ----

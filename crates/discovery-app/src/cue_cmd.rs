@@ -14,6 +14,7 @@ use secure_rip::CueRecord;
 
 use crate::metadata_cmd::{audio_tracks_of, load_album};
 use crate::read_test::Failure;
+use crate::subchannel_cmd::{load_scan, LoadedScan};
 
 /// What the log says a sheet from this tool leaves out.
 const LEAVES_OUT: &str = "no INDEX 00, ISRC or CATALOG lines: the sub-channel is not read";
@@ -113,6 +114,33 @@ pub fn sheet_plan(
     Ok((path, sheet))
 }
 
+/// Put what a scan found into a sheet: the catalogue number, each track's ISRC and, where the
+/// track follows the previous audio track directly, where its pre-gap starts inside that track's
+/// file.
+pub fn apply_scan(sheet: &mut Sheet, toc: &Toc, scan: &LoadedScan) {
+    let start_of = |number: u8| {
+        toc.tracks
+            .iter()
+            .find(|t| t.number == number)
+            .map(|t| t.lba_start)
+    };
+    sheet.catalog = scan.file.mcn().map(str::to_string);
+    sheet.subchannel = true;
+    let numbers: Vec<u8> = sheet.tracks.iter().map(|t| t.number).collect();
+    for (i, track) in sheet.tracks.iter_mut().enumerate() {
+        track.isrc = scan.file.isrc(track.number).map(str::to_string);
+        track.pregap_offset = if i == 0 || numbers[i - 1] + 1 != track.number {
+            None
+        } else {
+            scan.file
+                .pregap_start(track.number)
+                .zip(start_of(numbers[i - 1]))
+                .and_then(|(pregap, previous)| pregap.checked_sub(previous))
+                .filter(|offset| *offset > 0)
+        };
+    }
+}
+
 /// A sheet that was written.
 pub struct Written {
     pub path: PathBuf,
@@ -120,6 +148,29 @@ pub struct Written {
     pub relative: String,
     pub sha256: String,
     pub tracks: u32,
+    /// The sheet has `INDEX 00` lines, `ISRC` lines, a `CATALOG` line.
+    pub index_00: bool,
+    pub isrc: bool,
+    pub catalog: bool,
+}
+
+/// What the sheet has beyond the plain layout, in words.
+pub fn extras_text(w: &Written) -> String {
+    let mut parts = Vec::new();
+    if w.index_00 {
+        parts.push("INDEX 00");
+    }
+    if w.isrc {
+        parts.push("ISRC");
+    }
+    if w.catalog {
+        parts.push("CATALOG");
+    }
+    if parts.is_empty() {
+        "no INDEX 00, ISRC or CATALOG".to_string()
+    } else {
+        format!("with {} from the sub-channel scan", parts.join(", "))
+    }
 }
 
 /// Render the sheet, check that the reader gets the same tracks back, and write it. An existing
@@ -168,6 +219,13 @@ pub fn write_sheet(
         relative,
         sha256: metadata::sha256_hex(text.as_bytes()),
         tracks: sheet.tracks.len() as u32,
+        index_00: sheet
+            .tracks
+            .iter()
+            .skip(1)
+            .any(|t| t.pregap_offset.is_some()),
+        isrc: sheet.tracks.iter().any(|t| t.isrc.is_some()),
+        catalog: sheet.catalog.is_some(),
     })
 }
 
@@ -177,10 +235,16 @@ pub fn cue_record(written: &Written) -> CueRecord {
         file: written.relative.clone(),
         sha256: written.sha256.clone(),
         tracks: written.tracks,
-        index_00: false,
-        isrc: false,
-        catalog: false,
-        note: LEAVES_OUT.to_string(),
+        index_00: written.index_00,
+        isrc: written.isrc,
+        catalog: written.catalog,
+        note: if written.index_00 || written.isrc || written.catalog {
+            "INDEX 00, ISRC and CATALOG lines come from the sub-channel scan named in the \
+             subchannel block: what the disc advertises, not compared with any database"
+                .to_string()
+        } else {
+            LEAVES_OUT.to_string()
+        },
     }
 }
 
@@ -202,6 +266,8 @@ pub struct CueArgs {
     pub out_dir: PathBuf,
     pub flat: bool,
     pub overwrite: bool,
+    /// A sub-channel scan to take `INDEX 00`, `ISRC` and `CATALOG` from.
+    pub subchannel: Option<PathBuf>,
 }
 
 /// Write the sheet for FLAC files that already exist. Reads the TOC only.
@@ -230,13 +296,17 @@ pub fn sheet_for_existing_files(toc: &Toc, args: &CueArgs) -> Result<String, Fai
         )));
     }
     let tool = format!("discovery {}", env!("CARGO_PKG_VERSION"));
-    let (path, sheet) = sheet_plan(&album, toc, &args.out_dir, args.flat, &tool, args.overwrite)?;
+    let (path, mut sheet) =
+        sheet_plan(&album, toc, &args.out_dir, args.flat, &tool, args.overwrite)?;
+    if let Some(scan_path) = &args.subchannel {
+        apply_scan(&mut sheet, toc, &load_scan(scan_path, toc)?);
+    }
     let written = write_sheet(&path, &sheet, &args.out_dir, args.overwrite)?;
     Ok(format!(
-        "Wrote {} ({} audio tracks). It has no INDEX 00, ISRC or CATALOG lines: this tool does not \
-         read the sub-channel.\n",
+        "Wrote {} ({} audio tracks; {}).\n",
         written.path.display(),
-        written.tracks
+        written.tracks,
+        extras_text(&written)
     ))
 }
 
@@ -369,6 +439,7 @@ mod tests {
             out_dir: dir.clone(),
             flat: true,
             overwrite: false,
+            subchannel: None,
         };
         fs::write(dir.join("track01.flac"), "x").unwrap();
         let err = sheet_for_existing_files(&toc(), &args).err().unwrap();
@@ -393,6 +464,9 @@ mod tests {
             relative: "a.cue".into(),
             sha256: "ab".repeat(32),
             tracks: 3,
+            index_00: false,
+            isrc: false,
+            catalog: false,
         };
         let r = cue_record(&w);
         assert!(!r.index_00 && !r.isrc && !r.catalog);

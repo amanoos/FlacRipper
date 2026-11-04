@@ -1028,3 +1028,28 @@ fn subchannel_probe_needs_a_drive_and_says_it_reads_only() {
         .expect("run discovery");
     assert!(String::from_utf8_lossy(&out.stdout).contains("Read-only"));
 }
+
+#[test]
+fn subchannel_options_need_a_drive_or_flac_and_check_reads_a_file_only() {
+    let out = discovery()
+        .args(["subchannel"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let out = discovery()
+        .args(["rip", "--drive", "G:", "--all", "--subchannel", "scan.json"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--flac"));
+    let out = discovery()
+        .args([
+            "subchannel-check",
+            "--scan",
+            "this-file-does-not-exist.json",
+        ])
+        .output()
+        .expect("run discovery");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot read"));
+}
