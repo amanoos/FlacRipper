@@ -272,8 +272,11 @@ pub struct CtdbRecord {
     pub toc_id: Option<String>,
     /// The lookup URL for this disc (the only thing a lookup sends).
     pub lookup_url: Option<String>,
-    /// This track's CRC32, eight lowercase hexadecimal digits.
+    /// This track's CRC32 as CTDB takes it, eight lowercase hexadecimal digits. The first and
+    /// last track of the disc are taken without 5880 frames at the disc's end, see `crc32_scope`.
     pub crc32: Option<String>,
+    /// What `crc32` covers, in words. Present exactly when `crc32` is.
+    pub crc32_scope: Option<String>,
     /// `not_looked_up`, `not_computed`, `matched`, `no_match` or `disc_not_in_database`.
     pub result: String,
     /// Highest number of submissions behind a matching entry.

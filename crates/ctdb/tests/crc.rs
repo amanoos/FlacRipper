@@ -1,6 +1,6 @@
 //! CRC32 against published check values, chunking, and combination.
 
-use ctdb::{combine_crc32, crc32, Crc32, DiscCrc};
+use ctdb::{combine_crc32, crc32, Crc32, DiscCrc, TrackCrc};
 
 /// Deterministic bytes without a random-number crate.
 fn bytes(len: usize, seed: u32) -> Vec<u8> {
@@ -112,4 +112,72 @@ fn a_disc_too_short_to_have_anything_left_gives_the_empty_crc() {
     let mut disc = DiscCrc::new();
     disc.update(&bytes(4 * 11_761, 5));
     assert_ne!(disc.finish(), 0);
+}
+
+#[test]
+fn a_track_crc_leaves_out_frames_only_at_the_ends_of_the_disc() {
+    let data = bytes(4 * 30_000, 31);
+    let skip = 5_880 * 4;
+    let cases = [
+        (false, false, crc32(&data)),
+        (true, false, crc32(&data[skip..])),
+        (false, true, crc32(&data[..data.len() - skip])),
+        (true, true, crc32(&data[skip..data.len() - skip])),
+    ];
+    for (first, last, expected) in cases {
+        for chunk in [1usize, 3, 588, 2352, 99_999] {
+            let mut crc = TrackCrc::new(first, last);
+            for part in data.chunks(chunk) {
+                crc.update(part);
+            }
+            assert_eq!(
+                crc.finish(),
+                expected,
+                "first {first} last {last} chunk {chunk}"
+            );
+            assert_eq!(crc.frames(), 30_000);
+        }
+    }
+}
+
+#[test]
+fn the_disc_crc_is_the_track_crc_of_a_track_that_is_both_first_and_last() {
+    let data = bytes(4 * 20_000, 32);
+    let mut disc = DiscCrc::new();
+    disc.update(&data);
+    let mut track = TrackCrc::new(true, true);
+    track.update(&data);
+    assert_eq!(disc.finish(), track.finish());
+}
+
+#[test]
+fn the_scope_names_what_was_left_out() {
+    assert_eq!(
+        TrackCrc::new(false, false).scope(),
+        "all frames of the track"
+    );
+    assert_eq!(
+        TrackCrc::new(true, false).scope(),
+        "without the first 5880 frames of the disc"
+    );
+    assert_eq!(
+        TrackCrc::new(false, true).scope(),
+        "without the last 5880 frames of the disc"
+    );
+    assert_eq!(
+        TrackCrc::new(true, true).scope(),
+        "without the first and last 5880 frames of the disc"
+    );
+}
+
+#[test]
+fn a_track_too_short_to_have_anything_left_gives_the_empty_crc() {
+    for (first, last) in [(true, false), (false, true)] {
+        let mut crc = TrackCrc::new(first, last);
+        crc.update(&bytes(4 * 5_880, 3));
+        assert_eq!(crc.finish(), 0);
+    }
+    let mut plain = TrackCrc::new(false, false);
+    plain.update(&bytes(4 * 100, 3));
+    assert_ne!(plain.finish(), 0);
 }

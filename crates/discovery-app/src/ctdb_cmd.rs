@@ -45,6 +45,7 @@ fn not_computed(
         toc_id,
         lookup_url,
         crc32: None,
+        crc32_scope: None,
         result: "not_computed".to_string(),
         confidence: None,
         response_source: "none".to_string(),
@@ -60,7 +61,7 @@ pub fn build_record(
     toc: &Toc,
     track: u8,
     offset_samples: i32,
-    crc: Result<u32, String>,
+    crc: Result<(u32, String), String>,
     response: Option<&Response>,
 ) -> CtdbRecord {
     let (id, url) = match (ctdb_id(toc), lookup_url(toc, false)) {
@@ -69,14 +70,15 @@ pub fn build_record(
             return not_computed(None, None, e.to_string(), offset_samples);
         }
     };
-    let ours = match crc {
-        Ok(crc) => crc,
+    let (ours, scope) = match crc {
+        Ok(found) => found,
         Err(why) => return not_computed(Some(id), Some(url), why, offset_samples),
     };
     let mut record = CtdbRecord {
         toc_id: Some(id),
         lookup_url: Some(url),
         crc32: Some(hex8(ours)),
+        crc32_scope: Some(scope),
         result: "not_looked_up".to_string(),
         confidence: None,
         response_source: "none".to_string(),

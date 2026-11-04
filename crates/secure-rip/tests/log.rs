@@ -713,6 +713,7 @@ fn ctdb_record(result: &str) -> CtdbRecord {
                 .to_string()
         }),
         crc32: computed.then(|| "11058cde".to_string()),
+        crc32_scope: computed.then(|| "all frames of the track".to_string()),
         result: result.into(),
         confidence: (result == "matched").then_some(9),
         response_source: if looked_up { "file" } else { "none" }.into(),
@@ -1053,4 +1054,31 @@ fn the_markdown_says_the_offset_is_validated_and_names_the_record() {
         .to_lowercase();
     assert!(!section.contains("verified"), "{section}");
     assert!(!section.contains("accurate"), "{section}");
+}
+
+#[test]
+fn the_validator_rejects_a_ctdb_crc_without_its_scope() {
+    let errors = ctdb_mutated("no_match", |v| {
+        v["ctdb"]["crc32_scope"] = serde_json::Value::Null
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("crc32_scope")),
+        "{errors:?}"
+    );
+    let errors = ctdb_mutated("not_computed", |v| {
+        v["ctdb"]["crc32_scope"] = "all frames".into()
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("crc32_scope")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_markdown_states_what_the_ctdb_crc_covers() {
+    let text = render_rip_markdown(&ctdb_log("no_match"));
+    assert!(
+        text.contains("CRC32 covers: all frames of the track"),
+        "{text}"
+    );
 }

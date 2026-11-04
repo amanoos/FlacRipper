@@ -384,8 +384,16 @@ fn check_ctdb(log: &Value, errors: &mut Vec<String>) {
         {
             errors.push("$.ctdb.crc32 must be 8 hexadecimal digits".into());
         }
-    } else if !c["reason"].is_string() {
-        errors.push("$.ctdb.reason must say why nothing was computed".to_string());
+        if !c["crc32_scope"].is_string() {
+            errors.push("$.ctdb.crc32_scope must say what the CRC covers".into());
+        }
+    } else {
+        if !c["reason"].is_string() {
+            errors.push("$.ctdb.reason must say why nothing was computed".to_string());
+        }
+        if !c["crc32_scope"].is_null() {
+            errors.push("$.ctdb.crc32_scope must be empty when nothing was computed".into());
+        }
     }
 
     let looked_up = !matches!(result, "not_looked_up" | "not_computed");

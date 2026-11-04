@@ -76,33 +76,44 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 /// printed in its EAC log.
 pub const DISC_SKIP_FRAMES: usize = 5_880;
 
-/// The CRC32 CTDB keeps for a whole disc: the CRC32 of its audio (16-bit stereo, tracks in order)
-/// without the first and last [`DISC_SKIP_FRAMES`] frames. A disc with no more than twice that
-/// many frames has nothing left, and its value is that of empty input, zero.
+const BYTES_PER_FRAME: usize = 4;
+
+/// The CRC32 CTDB keeps for one track: the CRC32 of its audio (16-bit stereo), except that the
+/// first [`DISC_SKIP_FRAMES`] frames of the disc are left out of the first track and the last
+/// [`DISC_SKIP_FRAMES`] frames of the disc out of the last track. A middle track is a plain
+/// CRC32. The first-track rule was confirmed against a real database entry; the last-track rule
+/// is the same rule at the other end of the disc, confirmed only for the whole-disc value.
 ///
-/// It takes the audio in pieces; the last [`DISC_SKIP_FRAMES`] frames are held back until more
-/// audio arrives, so they never enter the CRC.
+/// It takes the audio in pieces; frames at the end that may have to be left out are held back
+/// until more audio arrives, so they never enter the CRC.
 #[derive(Debug, Clone)]
-pub struct DiscCrc {
+pub struct TrackCrc {
+    first: bool,
+    last: bool,
     crc: Crc32,
     head_left: usize,
+    keep: usize,
     held: Vec<u8>,
     bytes: u64,
 }
 
-const BYTES_PER_FRAME: usize = 4;
-
-impl Default for DiscCrc {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DiscCrc {
-    pub fn new() -> Self {
-        DiscCrc {
+impl TrackCrc {
+    /// `first` and `last` say whether this track is the disc's first and last audio track.
+    pub fn new(first: bool, last: bool) -> Self {
+        TrackCrc {
+            first,
+            last,
             crc: Crc32::new(),
-            head_left: DISC_SKIP_FRAMES * BYTES_PER_FRAME,
+            head_left: if first {
+                DISC_SKIP_FRAMES * BYTES_PER_FRAME
+            } else {
+                0
+            },
+            keep: if last {
+                DISC_SKIP_FRAMES * BYTES_PER_FRAME
+            } else {
+                0
+            },
             held: Vec::new(),
             bytes: 0,
         }
@@ -113,10 +124,13 @@ impl DiscCrc {
         let drop = self.head_left.min(bytes.len());
         self.head_left -= drop;
         bytes = &bytes[drop..];
+        if self.keep == 0 {
+            self.crc.update(bytes);
+            return;
+        }
         self.held.extend_from_slice(bytes);
-        let keep = DISC_SKIP_FRAMES * BYTES_PER_FRAME;
-        if self.held.len() > keep {
-            let release = self.held.len() - keep;
+        if self.held.len() > self.keep {
+            let release = self.held.len() - self.keep;
             self.crc.update(&self.held[..release]);
             self.held.drain(..release);
         }
@@ -129,6 +143,47 @@ impl DiscCrc {
 
     pub fn finish(&self) -> u32 {
         self.crc.finish()
+    }
+
+    /// What this CRC covers, in words, so it is never quoted without it.
+    pub fn scope(&self) -> &'static str {
+        match (self.first, self.last) {
+            (false, false) => "all frames of the track",
+            (true, false) => "without the first 5880 frames of the disc",
+            (false, true) => "without the last 5880 frames of the disc",
+            (true, true) => "without the first and last 5880 frames of the disc",
+        }
+    }
+}
+
+/// The CRC32 CTDB keeps for a whole disc: the CRC32 of its audio without the first and last
+/// [`DISC_SKIP_FRAMES`] frames. A disc with no more than twice that many frames has nothing
+/// left, and its value is that of empty input, zero.
+#[derive(Debug, Clone)]
+pub struct DiscCrc(TrackCrc);
+
+impl Default for DiscCrc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DiscCrc {
+    pub fn new() -> Self {
+        DiscCrc(TrackCrc::new(true, true))
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// All frames seen so far, including the ones left out.
+    pub fn frames(&self) -> u64 {
+        self.0.frames()
+    }
+
+    pub fn finish(&self) -> u32 {
+        self.0.finish()
     }
 }
 

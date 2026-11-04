@@ -115,6 +115,8 @@ struct TrackWriter<W: Write> {
     remaining: u64,
     written: u64,
     checksum: ChecksumStream,
+    /// The CRC32 as CTDB takes it for this track (trimmed at the ends of the disc).
+    ctdb_crc: ctdb::TrackCrc,
 }
 
 impl<W: Write> TrackWriter<W> {
@@ -126,6 +128,7 @@ impl<W: Write> TrackWriter<W> {
         self.out.write_all(&chunk[..keep])?;
         self.hasher.update(&chunk[..keep]);
         self.checksum.update(&chunk[..keep]);
+        self.ctdb_crc.update(&chunk[..keep]);
         self.remaining -= keep as u64;
         self.written += keep as u64;
         Ok(())
@@ -270,6 +273,10 @@ pub fn rip_track<T: Transport + ?Sized>(
             position_in(&toc, args.track),
             track_sectors.saturating_mul(FRAMES_PER_SECTOR),
         ),
+        ctdb_crc: {
+            let position = position_in(&toc, args.track);
+            ctdb::TrackCrc::new(position.is_first, position.is_last)
+        },
     };
     let policy = RetryPolicy {
         max_reads: args.max_reads,
@@ -348,11 +355,16 @@ pub fn rip_track<T: Transport + ?Sized>(
     } else {
         Err("the run did not finish".to_string())
     };
-    // The CTDB CRC32 is the CRC32 already taken of the written PCM; it is usable exactly when
-    // the AccurateRip checksum is (the run finished and the track has all its frames).
+    // The CTDB CRC32 is usable exactly when the AccurateRip checksum is (the run finished and
+    // the track has all its frames).
     let ctdb_crc = ar_checksum
         .as_ref()
-        .map(|_| checksums.crc32)
+        .map(|_| {
+            (
+                writer.ctdb_crc.finish(),
+                writer.ctdb_crc.scope().to_string(),
+            )
+        })
         .map_err(|why| why.clone());
     let offset = offset_applied(args.offset, &context.drive);
     let mut log = RipLog::build(RipLogInput {
@@ -1898,12 +1910,18 @@ mod tests {
 
     // ---- CTDB (offline) ----
 
-    /// The CRC32 of each of the three simulated tracks.
+    /// The CTDB CRC32 of each of the three simulated tracks: the first leaves out the first
+    /// 5880 frames of the disc and the last the last 5880 frames, the middle one is plain.
     fn track_crcs() -> [u32; 3] {
+        let crc = |first: bool, last: bool, start: u32, sectors: u32| {
+            let mut c = ctdb::TrackCrc::new(first, last);
+            c.update(&expected(start, sectors));
+            c.finish()
+        };
         [
-            ctdb::crc32(&expected(0, 3000)),
-            ctdb::crc32(&expected(3000, 1000)),
-            ctdb::crc32(&expected(4000, 3000)),
+            crc(true, false, 0, 3000),
+            crc(false, false, 3000, 1000),
+            crc(false, true, 4000, 3000),
         ]
     }
 
@@ -1946,6 +1964,12 @@ mod tests {
             assert_eq!(c.crc32.as_deref(), Some(&*format!("{:08x}", crcs[i])));
             assert_eq!(c.toc_id.as_deref(), Some(id.as_str()));
             assert_eq!(c.response_source, "none");
+            let scope = [
+                "without the first 5880 frames of the disc",
+                "all frames of the track",
+                "without the last 5880 frames of the disc",
+            ][i];
+            assert_eq!(c.crc32_scope.as_deref(), Some(scope), "track {track}");
             let json = log_json(&dir, &format!("track{track:02}.rip.json"));
             assert_eq!(json["schema_version"], "1.3");
             assert_eq!(validate_rip_log_json(&json), Ok(()), "track {track}");

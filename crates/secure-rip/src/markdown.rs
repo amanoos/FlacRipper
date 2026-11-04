@@ -267,6 +267,9 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         if let Some(crc) = &c.crc32 {
             let _ = writeln!(out, "- This track: CRC32 {crc}");
         }
+        if let Some(scope) = &c.crc32_scope {
+            let _ = writeln!(out, "- CRC32 covers: {scope}");
+        }
         let _ = writeln!(out, "- Offset applied: {} samples", c.offset_samples);
         let _ = writeln!(out, "- Database response: {}", c.response_source);
         let _ = writeln!(out, "- {}", c.meaning);
