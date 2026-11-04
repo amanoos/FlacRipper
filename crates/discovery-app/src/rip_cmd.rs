@@ -23,9 +23,9 @@ use secure_rip::{
 };
 
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
-use crate::ctdb_cmd;
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
+use crate::{ctdb_cmd, cue_cmd};
 
 /// Make a FLAC file from each finished track and check it by decoding it again.
 #[derive(Debug, Clone)]
@@ -65,6 +65,8 @@ pub struct RipArgs {
     pub cd_text: bool,
     /// Keep the plain `trackNN.flac` names even with metadata.
     pub flat_layout: bool,
+    /// With `--all`: write a CUE sheet beside the FLAC files after the last track.
+    pub cue: bool,
 }
 
 /// How the CTDB answer for a disc is fetched: the lookup URL in, the answer text or the reason
@@ -262,6 +264,11 @@ pub fn rip_track<T: Transport + ?Sized>(
     context: RipContext,
 ) -> Result<RipOutcome, Failure> {
     let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
+    if args.cue {
+        return Err(Failure::Usage(
+            "--cue applies to --all: a sheet describes the whole disc".to_string(),
+        ));
+    }
 
     let (toc, leadout) = read_disc(transport, cancel)?;
     let TrackPlan {
@@ -588,6 +595,59 @@ fn make_flac(
     log.with_flac(record)
 }
 
+/// Write the sheet once every track has its FLAC file, and record it in the last track's log.
+/// Returns what to tell the user. A run that stopped early, or a track whose FLAC check did not
+/// pass, gets no sheet: one that names files that are not there would mislead.
+fn finish_cue(
+    path: &Path,
+    sheet: &cue::Sheet,
+    ripped: &mut [(u8, RipOutcome)],
+    not_started: &[u8],
+    audio_count: usize,
+    args: &RipArgs,
+) -> String {
+    let complete = not_started.is_empty()
+        && ripped.len() == audio_count
+        && ripped.iter().all(|(_, o)| {
+            o.log.run_status == "completed"
+                && o.log
+                    .flac
+                    .as_ref()
+                    .is_some_and(|f| f.decode_back == "passed")
+        });
+    if !complete {
+        return "No CUE sheet was written: not every track was ripped and encoded, and a sheet \
+                for files that are not there would mislead."
+            .to_string();
+    }
+    let written = match cue_cmd::write_sheet(path, sheet, &args.out_dir, args.overwrite) {
+        Ok(written) => written,
+        Err(e) => return format!("No CUE sheet was written: {e}"),
+    };
+    let record = cue_cmd::cue_record(&written);
+    if let Some((_, last)) = ripped.last_mut() {
+        last.log = last.log.clone().with_cue(record);
+        // The last track's log files were written before the sheet existed: write them again.
+        for (file, text) in [
+            (&last.json, to_json(&last.log)),
+            (&last.markdown, render_rip_markdown(&last.log)),
+        ] {
+            if let Err(e) = fs::write(file, text) {
+                return format!(
+                    "CUE sheet: {} (the log {} could not be updated: {e})",
+                    written.path.display(),
+                    file.display()
+                );
+            }
+        }
+    }
+    format!(
+        "CUE sheet: {} ({} audio tracks; no INDEX 00, ISRC or CATALOG).",
+        written.path.display(),
+        written.tracks
+    )
+}
+
 /// What `rip --all` did.
 pub struct AllOutcome {
     pub ripped: Vec<(u8, RipOutcome)>,
@@ -597,6 +657,8 @@ pub struct AllOutcome {
     pub not_started: Vec<u8>,
     /// The worst result: 130 cancelled, then 3, then 1, else 0.
     pub exit_code: u8,
+    /// What happened to the CUE sheet, when one was asked for.
+    pub cue_note: Option<String>,
 }
 
 /// Rip every audio track of the disc, one after another, each with its own PCM file and log.
@@ -635,9 +697,35 @@ pub fn rip_all<T: Transport + ?Sized>(
         ctdb_cmd::load_response(path, ctdb_cmd::audio_track_count(&toc))?;
     }
     let resolved = resolve_metadata(base, &context, &toc)?;
+    // The sheet is planned, and its target checked, before the first sector is read.
+    let cue_plan = if base.cue {
+        if base.flac.is_none() {
+            return Err(Failure::Usage(
+                "--cue needs --flac: the sheet names the FLAC files".to_string(),
+            ));
+        }
+        let r = resolved.as_ref().ok_or_else(|| {
+            Failure::Usage(
+                "--cue needs --metadata or --cd-text: a sheet without titles is not useful"
+                    .to_string(),
+            )
+        })?;
+        let t = tool_info();
+        Some(cue_cmd::sheet_plan(
+            &r.album,
+            &toc,
+            &base.out_dir,
+            base.flat_layout,
+            &format!("{} {}", t.name, t.version),
+            base.overwrite,
+        )?)
+    } else {
+        None
+    };
     // One request for the whole disc, before the first sector is read; every track then compares
     // with the saved answer.
     let mut base = base.clone();
+    base.cue = false;
     if base.ctdb_lookup && base.ctdb_response.is_none() {
         let lookup = ask_ctdb(&toc, &base, &context)?;
         base.ctdb_lookup = false;
@@ -684,6 +772,9 @@ pub fn rip_all<T: Transport + ?Sized>(
         }
     }
 
+    let cue_note = cue_plan.map(|(path, sheet)| {
+        finish_cue(&path, &sheet, &mut ripped, &not_started, audio.len(), &base)
+    });
     let codes: Vec<u8> = ripped.iter().map(|(_, o)| o.exit_code).collect();
     let exit_code = [130u8, 3, 1]
         .into_iter()
@@ -694,6 +785,7 @@ pub fn rip_all<T: Transport + ?Sized>(
         skipped_data,
         not_started,
         exit_code,
+        cue_note,
     })
 }
 
@@ -746,6 +838,10 @@ pub fn render_all(all: &AllOutcome) -> String {
             "Not started: track(s) {}\n",
             join_numbers(&all.not_started)
         ));
+    }
+    if let Some(note) = &all.cue_note {
+        text.push_str(note);
+        text.push('\n');
     }
     text.push_str("Each track has its own .pcm and .rip.json/.rip.md; see the log for details.\n");
     text
@@ -1328,6 +1424,7 @@ mod tests {
             metadata: None,
             cd_text: false,
             flat_layout: false,
+            cue: false,
         }
     }
 
@@ -3012,6 +3109,198 @@ mod tests {
                 "{name}"
             );
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- CUE sheet ----
+
+    fn all_with_cue(dir: &Path) -> RipArgs {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("album.json"), ALBUM_JSON).unwrap();
+        RipArgs {
+            metadata: Some(dir.join("album.json")),
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            cue: true,
+            ..all_args(dir)
+        }
+    }
+
+    fn album_folder(dir: &Path) -> PathBuf {
+        dir.join("Band").join("1999 - Album")
+    }
+
+    #[test]
+    fn rip_all_with_cue_writes_a_sheet_beside_the_flac_files_and_records_it_in_the_last_log() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &all_with_cue(&dir)).unwrap();
+        assert_eq!(all.exit_code, 0);
+
+        let sheet_path = album_folder(&dir).join("Album.cue");
+        let bytes = fs::read(&sheet_path).expect("the sheet is in the album folder");
+        assert!(
+            !bytes.starts_with(&[0xef, 0xbb, 0xbf]),
+            "no byte-order mark"
+        );
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\r\n") && !text.replace("\r\n", "").contains('\n'));
+        let parsed = cue::parse(&text).unwrap();
+        assert_eq!(parsed.tracks.len(), 3);
+        let titles: Vec<&str> = parsed
+            .tracks
+            .iter()
+            .filter_map(|t| t.title.as_deref())
+            .collect();
+        assert_eq!(titles, ["One", "Two", "Three"]);
+        let performers: Vec<&str> = parsed
+            .tracks
+            .iter()
+            .filter_map(|t| t.performer.as_deref())
+            .collect();
+        assert_eq!(performers, ["Band", "Guest", "Band"]);
+        for t in &parsed.tracks {
+            assert!(album_folder(&dir).join(&t.file).exists(), "{}", t.file);
+            assert_eq!(t.indexes, [(1, 0)]);
+        }
+        let cddb = accuraterip::DiscIds::from_starts(&[0, 3000, 4000], LEADOUT)
+            .unwrap()
+            .cddb;
+        assert_eq!(parsed.rem("DISCID"), Some(format!("{cddb:08X}").as_str()));
+        for forbidden in ["INDEX 00", "ISRC ", "CATALOG "] {
+            assert!(
+                !text.lines().any(|l| l.trim_start().starts_with(forbidden)),
+                "{forbidden}"
+            );
+        }
+
+        // Only the last track's log carries the block, and it describes this very file.
+        let last = log_json(&dir, "track03.rip.json");
+        assert_eq!(last["schema_version"], "1.6");
+        assert_eq!(last["cue"]["file"], "Band/1999 - Album/Album.cue");
+        assert_eq!(last["cue"]["sha256"], metadata::sha256_hex(&bytes));
+        assert_eq!(last["cue"]["tracks"], 3);
+        assert_eq!(validate_rip_log_json(&last), Ok(()));
+        assert!(fs::read_to_string(dir.join("track03.rip.md"))
+            .unwrap()
+            .contains("## CUE sheet"));
+        for first in ["track01.rip.json", "track02.rip.json"] {
+            let j = log_json(&dir, first);
+            assert!(j.get("cue").is_none(), "{first}");
+            assert_eq!(j["schema_version"], "1.5");
+        }
+        assert!(all.ripped[2].1.log.cue.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_the_flat_layout_the_sheet_is_disc_cue_in_the_output_folder() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flat_layout: true,
+            ..all_with_cue(&dir)
+        };
+        rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        let text = fs::read_to_string(dir.join("disc.cue")).unwrap();
+        let parsed = cue::parse(&text).unwrap();
+        let files: Vec<&str> = parsed.tracks.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["track01.flac", "track02.flac", "track03.flac"]);
+        assert_eq!(
+            log_json(&dir, "track03.rip.json")["cue"]["file"],
+            "disc.cue"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sheet_that_cannot_make_sense_is_refused_before_any_read() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        for (a, expect) in [
+            (
+                RipArgs {
+                    flac: None,
+                    ..all_with_cue(&dir)
+                },
+                "--flac",
+            ),
+            (
+                RipArgs {
+                    metadata: None,
+                    ..all_with_cue(&dir)
+                },
+                "--metadata",
+            ),
+        ] {
+            let err = rip_everything(&disc, &CancelToken::new(), &a)
+                .err()
+                .unwrap();
+            assert!(
+                matches!(&err, Failure::Usage(m) if m.contains(expect)),
+                "{expect}: {err}"
+            );
+        }
+        // A single track has no whole disc to describe.
+        let single = RipArgs {
+            cue: true,
+            ..with_metadata(&dir, 2, ALBUM_JSON)
+        };
+        let err = rip(&disc, &CancelToken::new(), &single).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("--all")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_existing_sheet_stops_the_run_before_any_read_unless_overwrite() {
+        let dir = scratch_dir();
+        let a = all_with_cue(&dir);
+        let sheet = album_folder(&dir).join("Album.cue");
+        fs::create_dir_all(sheet.parent().unwrap()).unwrap();
+        fs::write(&sheet, "older sheet").unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let err = rip_everything(&disc, &CancelToken::new(), &a)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("already exists")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert_eq!(fs::read_to_string(&sheet).unwrap(), "older sheet");
+
+        let a = RipArgs {
+            overwrite: true,
+            ..a
+        };
+        rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        assert!(fs::read_to_string(&sheet)
+            .unwrap()
+            .contains("TRACK 03 AUDIO"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_writes_no_sheet_and_says_so() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.cancel_after = Some((2 * 116 + 97 + 39 + 97 + 10, cancel.clone()));
+        let all = rip_everything(&disc, &cancel, &all_with_cue(&dir)).unwrap();
+        assert_eq!(all.exit_code, 130);
+        assert!(!album_folder(&dir).join("Album.cue").exists());
+        assert!(all.ripped.iter().all(|(_, o)| o.log.cue.is_none()));
+        assert!(
+            render_all(&all).contains("No CUE sheet was written"),
+            "{}",
+            render_all(&all)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

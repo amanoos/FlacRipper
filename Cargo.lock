@@ -257,6 +257,7 @@ dependencies = [
  "clap",
  "ctdb",
  "ctdb-fetch",
+ "cue",
  "drive-characterization",
  "drive-discovery",
  "flac-output",

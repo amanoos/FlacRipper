@@ -1,5 +1,6 @@
 mod accuraterip_cmd;
 mod ctdb_cmd;
+mod cue_cmd;
 mod encode_cmd;
 mod metadata_cmd;
 mod probe;
@@ -130,6 +131,26 @@ enum Cmd {
         #[arg(long)]
         entry: PathBuf,
     },
+    /// Write a CUE sheet for FLAC files that were already ripped with metadata (it names them and
+    /// lists the audio tracks). Reads the table of contents only; makes no network request.
+    #[command(name = "cue")]
+    Cue {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// The album metadata file the FLAC files were made with
+        #[arg(long)]
+        metadata: PathBuf,
+        /// The output folder the rip wrote to
+        #[arg(long, default_value = "rips")]
+        out: PathBuf,
+        /// `flat` if the files are trackNN.flac (default: the album layout)
+        #[arg(long, value_parser = ["album", "flat"])]
+        layout: Option<String>,
+        /// Replace an existing sheet instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Write a metadata file to fill in (album, artist, titles) for the disc in the drive. Reads
     /// the table of contents, and the CD-Text with --cd-text; makes no network request.
     #[command(name = "metadata-template")]
@@ -253,6 +274,11 @@ enum Cmd {
         /// layout artist/year - album/NN - title.flac)
         #[arg(long, value_parser = ["album", "flat"])]
         layout: Option<String>,
+        /// With --all: write a CUE sheet beside the FLAC files after the last track (needs --flac
+        /// and --metadata or --cd-text). It lists only what the tool knows: no INDEX 00, ISRC or
+        /// CATALOG
+        #[arg(long, requires = "all")]
+        cue: bool,
         /// Ask the CTDB server about this disc (one HTTPS request to db.cue.tools, sending only
         /// the table of contents), keep the answer next to the rip and compare each track with
         /// it. A failed request never stops the rip
@@ -454,6 +480,28 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::Cue {
+            drive,
+            metadata,
+            out,
+            layout,
+            overwrite,
+        } => match cue_cmd::run_cue(&cue_cmd::CueArgs {
+            drive,
+            metadata,
+            out_dir: out,
+            flat: layout.as_deref() == Some("flat"),
+            overwrite,
+        }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
         Cmd::CtdbCrc { flac } => match ctdb_cmd::run_disc_crc(&flac) {
             Ok(text) => {
                 print!("{text}");
@@ -511,6 +559,7 @@ fn main() -> ExitCode {
             metadata,
             cd_text,
             layout,
+            cue,
             flac,
             flac_level,
             delete_pcm,
@@ -535,6 +584,7 @@ fn main() -> ExitCode {
                 metadata,
                 cd_text,
                 flat_layout: layout.as_deref() == Some("flat"),
+                cue,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,

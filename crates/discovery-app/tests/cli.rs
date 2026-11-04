@@ -841,3 +841,42 @@ fn rip_metadata_flags_are_documented_and_cannot_be_misused() {
         .expect("run discovery");
     assert_eq!(tree.status.code(), Some(2));
 }
+
+#[test]
+fn the_cue_flag_and_command_are_documented_and_the_flag_needs_all() {
+    let rip = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    let flat = String::from_utf8_lossy(&rip.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(flat.contains("--cue"), "{flat}");
+    assert!(flat.contains("no INDEX 00, ISRC or CATALOG"), "{flat}");
+
+    let help = discovery().arg("--help").output().expect("run discovery");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("cue"));
+    let cue = discovery()
+        .args(["cue", "--help"])
+        .output()
+        .expect("run discovery");
+    let flat = String::from_utf8_lossy(&cue.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(flat.contains("no network request"), "{flat}");
+
+    // Refused by the parser, before anything touches a drive: a sheet describes the whole disc.
+    let single = discovery()
+        .args(["rip", "--drive", "G:", "--track", "2", "--cue"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(single.status.code(), Some(2), "{:?}", single.stderr);
+    // The command needs its metadata file named.
+    let missing = discovery()
+        .args(["cue", "--drive", "G:"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(missing.status.code(), Some(2), "{:?}", missing.stderr);
+}
