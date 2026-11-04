@@ -23,6 +23,37 @@ pub enum DiscResult {
 pub enum CompareError {
     #[error("{got} track CRCs were given but the response is for a disc of {expected} tracks")]
     TrackCount { expected: usize, got: usize },
+    #[error("track {track} is not on this disc of {count} audio tracks")]
+    TrackOutOfRange { track: usize, count: usize },
+}
+
+/// Compare our CRC of one audio track (`track` counts from 1) with the entries. Same rules as
+/// [`compare_tracks`]; this is what a rip log needs, because it holds a single track.
+pub fn compare_track(
+    response: &Response,
+    track: usize,
+    ours: u32,
+) -> Result<TrackResult, CompareError> {
+    if track == 0 || track > response.track_count {
+        return Err(CompareError::TrackOutOfRange {
+            track,
+            count: response.track_count,
+        });
+    }
+    if response.entries.is_empty() {
+        return Ok(TrackResult::DiscNotInDatabase);
+    }
+    let best = response
+        .entries
+        .iter()
+        .filter(|e| ours != 0 && e.track_crcs.get(track - 1) == Some(&ours))
+        .map(|e| e.confidence)
+        .max();
+    Ok(
+        best.map_or(TrackResult::NoMatch, |confidence| TrackResult::Matched {
+            confidence,
+        }),
+    )
 }
 
 /// Compare our CRC of every audio track (track 1 first) with the entries. A zero CRC counts for

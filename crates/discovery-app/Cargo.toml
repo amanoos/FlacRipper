@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 accuraterip = { version = "0.1.0", path = "../accuraterip" }
+ctdb = { version = "0.1.0", path = "../ctdb" }
 cd-extraction = { version = "0.1.0", path = "../cd-extraction" }
 clap = { version = "4.6.7", features = ["derive"] }
 drive-characterization = { version = "0.1.0", path = "../drive-characterization" }

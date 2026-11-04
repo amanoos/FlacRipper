@@ -23,6 +23,7 @@ use secure_rip::{
 };
 
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
+use crate::ctdb_cmd;
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
 
@@ -49,6 +50,8 @@ pub struct RipArgs {
     pub flac: Option<FlacArgs>,
     /// A saved AccurateRip database file for this disc to compare each track with, offline.
     pub entry: Option<PathBuf>,
+    /// A saved CTDB response for this disc to compare each track with, offline.
+    pub ctdb_response: Option<PathBuf>,
 }
 
 /// Who and when, supplied by the caller so the same input gives the same log.
@@ -245,6 +248,13 @@ pub fn rip_track<T: Transport + ?Sized>(
         }
         None => None,
     };
+    let response = match &args.ctdb_response {
+        Some(path) => Some(ctdb_cmd::load_response(
+            path,
+            ctdb_cmd::audio_track_count(&toc),
+        )?),
+        None => None,
+    };
     let p = paths(&args.out_dir, args.track);
     fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
     let partial = open_new(&p.partial, true)
@@ -338,6 +348,12 @@ pub fn rip_track<T: Transport + ?Sized>(
     } else {
         Err("the run did not finish".to_string())
     };
+    // The CTDB CRC32 is the CRC32 already taken of the written PCM; it is usable exactly when
+    // the AccurateRip checksum is (the run finished and the track has all its frames).
+    let ctdb_crc = ar_checksum
+        .as_ref()
+        .map(|_| checksums.crc32)
+        .map_err(|why| why.clone());
     let mut log = RipLog::build(RipLogInput {
         tool: context.tool,
         system: context.system,
@@ -370,6 +386,13 @@ pub fn rip_track<T: Transport + ?Sized>(
         args.offset.unwrap_or(0),
         ar_checksum,
         entry.as_ref(),
+    ));
+    log = log.with_ctdb(ctdb_cmd::build_record(
+        &toc,
+        args.track,
+        args.offset.unwrap_or(0),
+        ctdb_crc,
+        response.as_ref(),
     ));
     if let Some(flac) = &args.flac {
         if moved {
@@ -512,6 +535,9 @@ pub fn rip_all<T: Transport + ?Sized>(
         let entry = load_entry(path)?;
         require_entry_for(&entry, &toc, path)?;
     }
+    if let Some(path) = &base.ctdb_response {
+        ctdb_cmd::load_response(path, ctdb_cmd::audio_track_count(&toc))?;
+    }
     let per_track = |track: u8| RipArgs {
         track,
         ..base.clone()
@@ -577,6 +603,11 @@ pub fn render_all(all: &AllOutcome) -> String {
         if let Some(a) = &outcome.log.accuraterip {
             if a.entry_source != "none" {
                 line.push_str(&format!(", AccurateRip {}", a.result));
+            }
+        }
+        if let Some(c) = &outcome.log.ctdb {
+            if c.response_source != "none" {
+                line.push_str(&format!(", CTDB {}", c.result));
             }
         }
         if let Some(f) = &outcome.log.flac {
@@ -659,6 +690,9 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
             ),
             _ => format!("AccurateRip: {}{sums}.\n", a.result),
         });
+    }
+    if let Some(c) = &log.ctdb {
+        text.push_str(&ctdb_cmd::terminal_line(c));
     }
     if let Some(f) = &log.flac {
         if f.decode_back == "passed" {
@@ -900,6 +934,7 @@ mod tests {
             media: Some("fake disc".into()),
             flac: None,
             entry: None,
+            ctdb_response: None,
         }
     }
 
@@ -1345,7 +1380,7 @@ mod tests {
         assert_eq!(flac.source_sha256, outcome.log.output.sha256);
         assert!(flac.pcm_kept && dir.join("track02.pcm").exists());
         let json = log_json(&dir, "track02.rip.json");
-        assert_eq!(json["schema_version"], "1.2");
+        assert_eq!(json["schema_version"], "1.3");
         assert_eq!(validate_rip_log_json(&json), Ok(()));
         assert!(fs::read_to_string(dir.join("track02.rip.md"))
             .unwrap()
@@ -1365,8 +1400,8 @@ mod tests {
         assert!(!dir.join("track02.flac").exists());
         let json = log_json(&dir, "track02.rip.json");
         assert_eq!(
-            json["schema_version"], "1.2",
-            "the accuraterip block is always there"
+            json["schema_version"], "1.3",
+            "the accuraterip and ctdb blocks are always there"
         );
         assert!(json.get("flac").is_none());
         let _ = fs::remove_dir_all(&dir);
@@ -1561,7 +1596,7 @@ mod tests {
                 "not_tested"
             );
             let json = log_json(&dir, &format!("track{track:02}.rip.json"));
-            assert_eq!(json["schema_version"], "1.2");
+            assert_eq!(json["schema_version"], "1.3");
             assert_eq!(validate_rip_log_json(&json), Ok(()), "track {track}");
         }
         let _ = fs::remove_dir_all(&dir);
@@ -1710,6 +1745,206 @@ mod tests {
         })
         .unwrap();
         assert!(miss.contains("shows nothing either way"), "{miss}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- CTDB (offline) ----
+
+    /// The CRC32 of each of the three simulated tracks.
+    fn track_crcs() -> [u32; 3] {
+        [
+            ctdb::crc32(&expected(0, 3000)),
+            ctdb::crc32(&expected(3000, 1000)),
+            ctdb::crc32(&expected(4000, 3000)),
+        ]
+    }
+
+    /// A CTDB answer for the simulated disc: one entry per (confidence, CRC of each track).
+    fn response_xml(entries: &[(u32, [u32; 3])]) -> String {
+        let mut out = String::from(
+            "<?xml version=\"1.0\"?>\n<ctdb xmlns=\"http://db.cuetools.net/ns/mmd-1.0#\">\n",
+        );
+        for (confidence, crcs) in entries {
+            let list: Vec<String> = crcs.iter().map(|c| format!("{c:08x}")).collect();
+            out.push_str(&format!(
+                "<entry crc32=\"11058cde\" confidence=\"{confidence}\" trackcrcs=\"{}\"/>\n",
+                list.join(" ")
+            ));
+        }
+        out.push_str("</ctdb>\n");
+        out
+    }
+
+    fn with_response(dir: &Path, track: u8, text: &str) -> RipArgs {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("ctdb.xml");
+        fs::write(&path, text).unwrap();
+        RipArgs {
+            ctdb_response: Some(path),
+            ..args(dir, track)
+        }
+    }
+
+    #[test]
+    fn every_rip_records_the_ctdb_id_and_track_crc_without_a_lookup() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+        let crcs = track_crcs();
+        let id = ctdb::ctdb_id_from_starts(&[0, 3000, 4000], LEADOUT).unwrap();
+        for (i, (track, outcome)) in all.ripped.iter().enumerate() {
+            let c = outcome.log.ctdb.as_ref().expect("ctdb block");
+            assert_eq!(c.result, "not_looked_up", "track {track}");
+            assert_eq!(c.crc32.as_deref(), Some(&*format!("{:08x}", crcs[i])));
+            assert_eq!(c.toc_id.as_deref(), Some(id.as_str()));
+            assert_eq!(c.response_source, "none");
+            let json = log_json(&dir, &format!("track{track:02}.rip.json"));
+            assert_eq!(json["schema_version"], "1.3");
+            assert_eq!(validate_rip_log_json(&json), Ok(()), "track {track}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_response_with_our_crc_gives_a_ctdb_match_and_database_evidence() {
+        let dir = scratch_dir();
+        let crcs = track_crcs();
+        let text = response_xml(&[(1, [1, 2, 3]), (7, [4, crcs[1], 6])]);
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_response(&dir, 2, &text)).unwrap();
+
+        let c = outcome.log.ctdb.as_ref().unwrap();
+        assert_eq!(c.result, "matched");
+        assert_eq!(c.confidence, Some(7));
+        assert_eq!(c.response_source, "file");
+        let ev = &outcome.log.external_verification;
+        assert_eq!(ev.evidence.as_str(), "database");
+        assert!(ev.value.as_deref().unwrap().contains("CTDB"));
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        assert!(render_outcome(&outcome).contains("CTDB: matched"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_response_without_our_crc_is_no_match_and_changes_nothing_else() {
+        let dir = scratch_dir();
+        let text = response_xml(&[(7, [1, 2, 3])]);
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(&disc, &CancelToken::new(), &with_response(&dir, 2, &text)).unwrap();
+        assert_eq!(outcome.exit_code, 0, "a miss does not make the rip worse");
+        assert_eq!(outcome.log.result.status, "secure");
+        assert_eq!(outcome.log.ctdb.as_ref().unwrap().result, "no_match");
+        assert!(outcome.log.external_verification.value.is_none());
+        assert!(render_outcome(&outcome).contains("shows nothing either way"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_response_without_entries_means_the_disc_is_not_in_the_database() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip(
+            &disc,
+            &CancelToken::new(),
+            &with_response(&dir, 2, &response_xml(&[])),
+        )
+        .unwrap();
+        let c = outcome.log.ctdb.as_ref().unwrap();
+        assert_eq!(c.result, "disc_not_in_database");
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_response_for_another_disc_or_a_bad_file_stops_the_rip_before_a_sector_is_read() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let wrong_count =
+            "<ctdb><entry confidence=\"3\" trackcrcs=\"00000001 00000002\"/></ctdb>".to_string();
+        for text in [wrong_count.as_str(), "this is not a ctdb answer"] {
+            let err = rip(&disc, &CancelToken::new(), &with_response(&dir, 2, text))
+                .err()
+                .unwrap();
+            assert!(
+                matches!(&err, Failure::Usage(m) if m.contains("not a usable CTDB response")),
+                "{err}"
+            );
+        }
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track02.pcm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_has_no_ctdb_crc_and_says_why() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.cancel_after = Some((39 + 97 + 10, cancel.clone()));
+        let outcome = rip(&disc, &cancel, &args(&dir, 2)).unwrap();
+        let c = outcome.log.ctdb.as_ref().unwrap();
+        assert_eq!(c.result, "not_computed");
+        assert!(c.crc32.is_none() && c.reason.as_deref().unwrap().contains("did not finish"));
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_compares_every_track_with_one_ctdb_response() {
+        let dir = scratch_dir();
+        let crcs = track_crcs();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("ctdb.xml"),
+            response_xml(&[(2, [crcs[0], 0, 5]), (3, [9, crcs[1], 6])]),
+        )
+        .unwrap();
+        let a = RipArgs {
+            ctdb_response: Some(dir.join("ctdb.xml")),
+            ..all_args(&dir)
+        };
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        let results: Vec<&str> = all
+            .ripped
+            .iter()
+            .map(|(_, o)| o.log.ctdb.as_ref().unwrap().result.as_str())
+            .collect();
+        assert_eq!(results, vec!["matched", "matched", "no_match"]);
+        assert_eq!(all.exit_code, 0);
+        assert!(render_all(&all).contains("CTDB matched"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ctdb_check_command_compares_a_finished_log_with_a_response() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        rip(&disc, &CancelToken::new(), &args(&dir, 2)).unwrap();
+        let crcs = track_crcs();
+        fs::write(dir.join("hit.xml"), response_xml(&[(6, [1, crcs[1], 3])])).unwrap();
+        fs::write(dir.join("miss.xml"), response_xml(&[(6, [1, 4242, 3])])).unwrap();
+        fs::write(dir.join("none.xml"), response_xml(&[])).unwrap();
+        let log = dir.join("track02.rip.json");
+        let run = |name: &str| {
+            crate::ctdb_cmd::run_check(&crate::ctdb_cmd::CheckArgs {
+                log: log.clone(),
+                response: dir.join(name),
+            })
+            .unwrap()
+        };
+        assert!(run("hit.xml").contains("matched (CRC32, confidence 6)"));
+        assert!(run("miss.xml").contains("shows nothing either way"));
+        assert!(run("none.xml").contains("disc_not_in_database"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

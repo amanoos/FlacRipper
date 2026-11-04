@@ -579,3 +579,79 @@ fn checksum_needs_exactly_one_of_pcm_and_flac_and_rejects_a_bad_flac() {
     assert_eq!(bad.status.code(), Some(2), "{:?}", bad.stderr);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn checksum_also_prints_the_crc32_that_ctdb_uses() {
+    let dir = scratch_dir("checksum-crc32");
+    let mut pcm = Vec::new();
+    for v in [1u32, 2, 3] {
+        pcm.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(dir.join("t.pcm"), &pcm).unwrap();
+    let out = discovery()
+        .args(["checksum", "--track", "2", "--of", "3", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("crc32 b0e02293"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_ctdb_commands_are_documented_and_say_they_use_no_network() {
+    let help = discovery().arg("--help").output().expect("run discovery");
+    let text = String::from_utf8_lossy(&help.stdout);
+    for name in ["ctdb-id", "ctdb-check"] {
+        assert!(text.contains(name), "help was: {text}");
+    }
+    for sub in ["ctdb-id", "ctdb-check"] {
+        let out = discovery()
+            .args([sub, "--help"])
+            .output()
+            .expect("run discovery");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("no network request"), "{sub}: {text}");
+    }
+    let rip = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(String::from_utf8_lossy(&rip.stdout).contains("--ctdb-response"));
+}
+
+#[test]
+fn ctdb_check_rejects_missing_files_and_an_old_log_with_the_usage_exit_code() {
+    let dir = scratch_dir("ctdb-check-bad");
+    std::fs::write(dir.join("old.rip.json"), "{\"schema_version\":\"1.2\"}").unwrap();
+    std::fs::write(dir.join("r.xml"), "<ctdb></ctdb>").unwrap();
+    for args in [
+        vec![
+            "ctdb-check",
+            "--log",
+            "no-such.json",
+            "--response",
+            "no-such.xml",
+        ],
+        vec!["ctdb-check"],
+    ] {
+        let out = discovery().args(&args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    let old = discovery()
+        .args(["ctdb-check", "--log"])
+        .arg(dir.join("old.rip.json"))
+        .arg("--response")
+        .arg(dir.join("r.xml"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(old.status.code(), Some(2), "{:?}", old.stderr);
+    assert!(String::from_utf8_lossy(&old.stderr).contains("no ctdb block"));
+    let bad_drive = discovery()
+        .args(["ctdb-id", "--drive", "not-a-drive"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(bad_drive.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

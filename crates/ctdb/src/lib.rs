@@ -10,7 +10,9 @@ mod crc;
 mod id;
 mod response;
 
-pub use compare::{compare_disc, compare_tracks, CompareError, DiscResult, TrackResult};
+pub use compare::{
+    compare_disc, compare_track, compare_tracks, CompareError, DiscResult, TrackResult,
+};
 pub use crc::{combine_crc32, crc32, Crc32};
 pub use id::{ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, IdError};
 pub use response::{parse_response, Entry, Response, ResponseError, MAX_RESPONSE_BYTES};

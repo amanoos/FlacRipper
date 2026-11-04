@@ -179,8 +179,11 @@ pub struct ChecksumArgs {
     pub of: u8,
 }
 
-pub fn render_checksum(c: &TrackChecksum, track: u8, of: u8) -> String {
-    format!("Track {track} of {of}: v1 {:08x}, v2 {:08x}\n", c.v1, c.v2)
+pub fn render_checksum(c: &TrackChecksum, crc32: u32, track: u8, of: u8) -> String {
+    format!(
+        "Track {track} of {of}: v1 {:08x}, v2 {:08x}, crc32 {crc32:08x}\n",
+        c.v1, c.v2
+    )
 }
 
 pub fn run_checksum(args: &ChecksumArgs) -> Result<TrackChecksum, Failure> {
@@ -204,7 +207,10 @@ pub fn run_checksum(args: &ChecksumArgs) -> Result<TrackChecksum, Failure> {
     };
     let c = checksum(TrackPosition::of(args.track, args.of), &pcm)
         .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?;
-    print!("{}", render_checksum(&c, args.track, args.of));
+    print!(
+        "{}",
+        render_checksum(&c, ctdb::crc32(&pcm), args.track, args.of)
+    );
     Ok(c)
 }
 

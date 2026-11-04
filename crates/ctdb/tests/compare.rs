@@ -1,6 +1,9 @@
 //! Comparing our CRCs with the entries of a response.
 
-use ctdb::{compare_disc, compare_tracks, CompareError, DiscResult, Entry, Response, TrackResult};
+use ctdb::{
+    compare_disc, compare_track, compare_tracks, CompareError, DiscResult, Entry, Response,
+    TrackResult,
+};
 
 fn entry(confidence: u32, crc32: Option<u32>, track_crcs: &[u32]) -> Entry {
     Entry {
@@ -100,4 +103,51 @@ fn the_whole_disc_crc_matches_an_entry_crc32() {
     );
     assert_eq!(compare_disc(&r, 0xdead_beef), DiscResult::NoMatch);
     assert_eq!(compare_disc(&r, 0), DiscResult::NoMatch);
+}
+
+#[test]
+fn one_track_can_be_compared_on_its_own() {
+    let r = response(
+        vec![entry(7, None, &[10, 20, 30]), entry(2, None, &[10, 21, 31])],
+        3,
+    );
+    assert_eq!(
+        compare_track(&r, 1, 10).unwrap(),
+        TrackResult::Matched { confidence: 7 }
+    );
+    assert_eq!(
+        compare_track(&r, 2, 21).unwrap(),
+        TrackResult::Matched { confidence: 2 }
+    );
+    assert_eq!(compare_track(&r, 3, 99).unwrap(), TrackResult::NoMatch);
+    assert_eq!(compare_track(&r, 3, 0).unwrap(), TrackResult::NoMatch);
+}
+
+#[test]
+fn a_single_track_compare_agrees_with_the_whole_disc_compare() {
+    let r = response(
+        vec![entry(5, None, &[1, 2, 3]), entry(8, None, &[1, 9, 3])],
+        3,
+    );
+    let ours = [1, 2, 4];
+    let all = compare_tracks(&r, &ours).unwrap();
+    for (i, expected) in all.iter().enumerate() {
+        assert_eq!(&compare_track(&r, i + 1, ours[i]).unwrap(), expected);
+    }
+    let empty = response(vec![], 3);
+    assert_eq!(
+        compare_track(&empty, 2, 5).unwrap(),
+        TrackResult::DiscNotInDatabase
+    );
+}
+
+#[test]
+fn a_track_outside_the_disc_is_an_error() {
+    let r = response(vec![entry(5, None, &[1, 2, 3])], 3);
+    for track in [0usize, 4, 99] {
+        assert_eq!(
+            compare_track(&r, track, 1),
+            Err(CompareError::TrackOutOfRange { track, count: 3 })
+        );
+    }
 }

@@ -1,4 +1,5 @@
 mod accuraterip_cmd;
+mod ctdb_cmd;
 mod encode_cmd;
 mod probe;
 mod read_test;
@@ -128,6 +129,25 @@ enum Cmd {
         #[arg(long)]
         entry: PathBuf,
     },
+    /// Print the CTDB (CUETools database) disc ID and lookup URL of the disc in the drive. Reads
+    /// the table of contents only; makes no network request.
+    #[command(name = "ctdb-id")]
+    CtdbId {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+    },
+    /// Compare a finished rip log with a saved CTDB response (XML) for the disc. Reads files
+    /// only; makes no network request.
+    #[command(name = "ctdb-check")]
+    CtdbCheck {
+        /// The trackNN.rip.json written by rip
+        #[arg(long)]
+        log: PathBuf,
+        /// The saved CTDB response for this disc
+        #[arg(long)]
+        response: PathBuf,
+    },
     /// Make a FLAC file from a raw PCM file (16-bit stereo, 44.1 kHz, as `rip` writes) and check
     /// it by decoding it again. Needs no drive.
     Encode {
@@ -176,6 +196,10 @@ enum Cmd {
         /// the file is never fetched by this tool)
         #[arg(long)]
         accuraterip_entry: Option<PathBuf>,
+        /// Compare each track with this saved CTDB response for the disc (offline; the response
+        /// is never fetched by this tool)
+        #[arg(long)]
+        ctdb_response: Option<PathBuf>,
         /// Also make a FLAC file from each finished track, decode it again and compare it with
         /// the PCM that was read (the PCM is kept unless --delete-pcm is given)
         #[arg(long)]
@@ -327,6 +351,25 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Cmd::CtdbId { drive } => match ctdb_cmd::run_ids(drive) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::CtdbCheck { log, response } => {
+            match ctdb_cmd::run_check(&ctdb_cmd::CheckArgs { log, response }) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::Encode {
             pcm,
             out,
@@ -357,6 +400,7 @@ fn main() -> ExitCode {
             max_reads,
             media,
             accuraterip_entry,
+            ctdb_response,
             flac,
             flac_level,
             delete_pcm,
@@ -370,6 +414,7 @@ fn main() -> ExitCode {
                 max_reads,
                 media,
                 entry: accuraterip_entry,
+                ctdb_response,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,
