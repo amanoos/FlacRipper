@@ -286,5 +286,5 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **S5: CUE `INDEX 00` (EAC layout), `ISRC`, `CATALOG` in render and parse** (M)
 - [x] **S6: FLAC `ISRC` tag and `--subchannel` for `rip` and `cue`** (M)
 - [x] **S7: log schema 1.8 block and validator** (S)
-- [ ] **S8: docs, hardware scan, comparison with EAC's sheet, acceptance sheet** (M)
+- [x] **S8: docs, hardware scan, comparison with EAC's sheet, acceptance sheet** (M)
 - [ ] **Checkpoint 13:** owner review of the subchannel module.

@@ -17,3 +17,28 @@ Spec: `SPEC-subchannel.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2
 - **ISRC:** every ADR 3 frame on the whole disc, in a raw dump at nine places from sector 98 to 190 600 (including across both track boundaries), is `DEF057901270`: this pressing carries a single ISRC for all three tracks. The tool therefore marks the ISRC of all three tracks `unreliable` (the same ISRC on several tracks cannot identify a recording each) and writes no ISRC tag. This rule was added after the first scan showed the repeated value (commit message of S4).
 - **CRC failures:** about 1 sector in 100-200 had a Q frame that failed its CRC in the dumps; the scan ignores them and the values above did not depend on any single frame.
 - The scan file validates offline (`subchannel-check`), and an existing scan file is refused without `--overwrite`.
+
+## S6/S8: full rip with the scan (2026-11-04)
+`discovery rip --drive G: --all --flac --metadata reports/mb-a/album.json --cover reports/mb-a/cover.jpg --cue --subchannel reports/sub-a/scan.json --out reports/sub-b` on the DUD1N: tracks 1-3 `secure` (119 740, 51 332 and 46 235 sectors), FLAC decode-back passed, exit 0.
+- **Sheet:** `CATALOG 0028941381828`; `TRACK 02` with `INDEX 00 26:31:32` at the end of file 1's section, then `FILE 02` with `INDEX 01 00:00:00` (EAC's layout). 26:31:32 is 119 357 sectors = scan pre-gap start 119 390 minus track 1's start 33, inside a file of 119 740 sectors, so the pre-gap is the last 383. No `ISRC` lines and the hidden-audio comment is kept. The sheet's comment says the values are what the disc advertises.
+- **Logs (read with a separate script):** all three are schema 1.8 with a `subchannel` block (track 2: pre-gap 119 390, 383 sectors; every track: `mcn` 0028941381828; `isrc` null because the disc's single ISRC is refused); the last log's `cue` flags are `index_00` true, `isrc` false, `catalog` true; the cover block is present in all three.
+- **FLAC:** no `ISRC=` tag in any file (nothing usable), the cover picture is in all three.
+
+## Spec criteria (SPEC-subchannel.md)
+| # | Criterion | Result |
+|---|---|---|
+| 1 | The probe states what the DUD1N supports | Pass (raw sub-channel, alone and with audio, 16/16 CRC-clean) |
+| 2 | Decoding rejects bad CRC, accepts good; ISRC/MCN checks | Pass (every single-bit flip rejected; real frames pass) |
+| 3 | Scan finds pre-gaps in bounded reads; ISRC/MCN need 2+ agreeing frames | Pass (fake disc and hardware) |
+| 4 | Sheet has `INDEX 00`, `ISRC`, `CATALOG` in EAC's layout; reader agrees | Pass for the layout and the reader (checked against the shape of the owner's real EAC sheets); **no third-party program opened the sheet** |
+| 5 | FLAC `ISRC` tag; audio and other tags unchanged | Pass with the fake disc (ISRC on track 2 only); on the real disc no ISRC was usable, so no tag was written |
+| 6 | Log 1.8 and validator; no `--subchannel`, no change | Pass |
+| 7 | A hardware scan is recorded, with any comparison against EAC | Scan and rip recorded. **No comparison against an EAC sheet was possible**: that needs the BB King disc in the drive |
+| 8 | Lint, format, workspace tests | Pass (961 tests) |
+
+## Not demonstrated, and known gaps
+- Pre-gap positions have no independent reference yet (the owner's EAC sheet for the BB King disc could provide one; that disc has not been scanned).
+- An ISRC that is usable (distinct per track) has not been read from a real disc; the tag path is tested with the fake disc only.
+- The formatted-Q fallback was not built (the drive returns raw); a drive that cannot return raw sub-channel is reported, not worked around.
+- About 1 sector in 100-200 fails its Q CRC on this drive; the scan tolerates it, but a badly scratched disc may give "unknown" pre-gaps.
+- No third-party player or CUETools has read the new sheet layout.
