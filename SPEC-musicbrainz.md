@@ -93,3 +93,8 @@ pub fn album_file(candidate: &Candidate) -> String;     // the metadata file tex
 6. **Discs with data tracks** (enhanced CDs): refused in this module, as for CTDB (recommended), until there is a real vector to test the lead-out rule against.
 7. **Provenance:** no change to the file format or the log schema; the MusicBrainz identifiers in the file and the saved raw answer are the record (recommended). Or add a `source` field to the metadata file format?
 8. **Cover art** stays a separate later module (it needs the release identifier this module provides). OK?
+
+## Decisions and changes after approval (2026-11-04)
+- **Approved** (user: "i approve"), with these answers: Question 1, the owner supplies a name and a GitHub account as the contact, at run time; the contact is deliberately not written in this repository. Question 2, the tool is strictly personal and non-commercial. Questions 3 to 8 as recommended: exact disc ID only (with `--fuzzy` on request), write the file directly when there is exactly one candidate, leave `genre` empty, refuse discs with data tracks, no change to the metadata file format or the rip log schema, cover art a separate later module.
+- **The contact is checked:** a User-Agent must give a way to reach the maintainer, so the tool requires the contact to contain a URL or an e-mail address, rejects control characters (a line break in a header would be an injection), and refuses to look up without one.
+- **Tasks:** B1 `musicbrainz` crate: disc ID and URL; B2 answer parser, candidates, album file; B3 `musicbrainz-fetch`; B4 the commands `musicbrainz-id` and `musicbrainz-lookup`; B5 docs, then the first live lookup (needs the owner's go-ahead).

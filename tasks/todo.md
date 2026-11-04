@@ -254,3 +254,17 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 
 ### Checkpoint 10: cue-sheet complete (gate)
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (metadata-musicbrainz, or sub-channel reading for index 00 / ISRC / MCN)
+
+## Deliverable B: `metadata-musicbrainz` (spec: `SPEC-musicbrainz.md`, approved 2026-11-04)
+- [ ] **B1: `musicbrainz` crate: disc ID and lookup URL** (S) — independent vectors; data-track discs refused.
+  - Files: `crates/musicbrainz/{Cargo.toml,src/{lib,id,url}.rs,tests/id.rs}`
+- [ ] **B2: answer parser, candidates, album file** (M) — documented release shape; hand-built fixtures; every candidate maps to a file `parse_metadata` accepts.
+  - Files: `crates/musicbrainz/src/{answer,candidates,album}.rs`, `tests/`
+- [ ] **B3: `musicbrainz-fetch`** (S) — https only, no redirects, size cap, timeout, User-Agent with the contact (checked).
+  - Files: `crates/musicbrainz-fetch/`
+- [ ] **B4: `musicbrainz-id` and `musicbrainz-lookup`** (M) — offline `--response`, online with `--contact`; `--pick`; saved raw answer; refuses before any request without a contact.
+  - Files: `crates/discovery-app/src/{musicbrainz_cmd,main}.rs`
+- [ ] **B5: docs, first live lookup (owner go-ahead), acceptance** (S) — `docs/musicbrainz.md`, `docs/acceptance-musicbrainz.md`.
+
+### Checkpoint 11: metadata-musicbrainz complete (gate)
+- [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cover art, or sub-channel reading)
