@@ -151,3 +151,23 @@ fn a_track_outside_the_disc_is_an_error() {
         );
     }
 }
+
+/// A real answer for a second disc (3 audio tracks, 46 entries, one with confidence 766),
+/// saved by a live lookup. The database contents are public domain.
+const SECOND_DISC: &str = include_str!("../../../tests/fixtures/ctdb/disc2-lookup.xml");
+
+#[test]
+fn a_real_answer_with_many_entries_gives_the_highest_confidence_for_a_shared_crc() {
+    let r = ctdb::parse_response(SECOND_DISC, 3).unwrap();
+    assert_eq!(r.entries.len(), 46);
+    // Track 2 of a rip made at offset +6: many entries list this CRC, the best has confidence 766.
+    assert_eq!(
+        compare_track(&r, 2, 0x0a59_4d21).unwrap(),
+        TrackResult::Matched { confidence: 766 }
+    );
+    // The same track ripped with no offset is not in the database.
+    assert_eq!(
+        compare_track(&r, 2, 0x69ab_ec22).unwrap(),
+        TrackResult::NoMatch
+    );
+}

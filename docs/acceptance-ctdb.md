@@ -54,3 +54,17 @@ One request, made by hand with curl (not yet by the tool): `GET https://db.cue.t
 - **What it shows:** other people's rips of this pressing, at their alignment, produced the same audio as this rip at offset +6. That is independent evidence that +6 is the right offset for this drive and this pressing. It does not validate the offset: the log still says `validated_for_physical_drive: false`, because one disc and one pressing is the only evidence, and marking an offset validated is a separate step for the owner to decide.
 - **What it settles about the rules:** the per-track CRC for a middle track is the plain CRC32 of its audio (track 2 matched). First and last tracks are still unconfirmed, and the last track cannot be ripped at +6 on this drive.
 - **Not done:** the tool does not make this request itself yet (C6). The AccurateRip checksums of this +6 rip (v1 `8e585eeb`, v2 `887223ce`) have no database entry to be compared with.
+
+## Second disc (2026-11-03, owner swapped the disc, then gave a go-ahead for one more request)
+
+A different 3-track audio CD in the same DUD1N. CTDB ID `jFwwdqmGV6Yx3O1W5ZrR_.CdbQk-`, AccurateRip ID `003-0007c15b-0018c0ee-280b5103`, TOC `33:119773:171105:217340` (track 1 starts at LBA 33). One request by hand, same hygiene as the first: HTTP 200, 9 601 bytes, 46 entries, saved as `tests/fixtures/ctdb/disc2-lookup.xml`.
+
+| Rip of track 2 (a middle track, 51 332 or 51 333 sectors, both `secure`) | CRC32 | Against the answer |
+|---|---|---|
+| Offset 0 | `69abec22` | `no_match` |
+| Offset +6 | `0a594d21` | `matched`, confidence 766 (the best of the many entries that list this CRC for track 2) |
+
+- Two discs (7 tracks and 3 tracks, different pressings) now agree: the DUD1N's output matches the database at +6 and not at 0. The first disc's entry had confidence 32, this one 766.
+- The rip logs for this disc were made before the lookup, so they say `not_looked_up`; the comparison above was made with `ctdb-check` against the saved answer. `rip --ctdb-response` would record it in the log.
+- Offset +6 is still **not marked validated**: the owner said "Not yet". The evidence is now two discs, one track each.
+- The parser handled a 46-entry answer unchanged; the answer's other entries (many with confidence 1 and different CRCs) are other rippers' differing results and say nothing about this rip.

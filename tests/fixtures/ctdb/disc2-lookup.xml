@@ -1,0 +1,49 @@
+<ctdb xmlns="http://db.cuetools.net/ns/mmd-1.0#" xmlns:ext="http://db.cuetools.net/ns/ext-1.0#">
+ <entry confidence="766" crc32="f8341e7c" hasparity="http://p.cuetools.net/975516" id="975516" npar="8" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+w==" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="126618c4" id="1972664" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="4bacc8e0 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="d585b999" id="2311467" npar="16" stride="5880" syndrome="nbWjECTmja935txrq0ytCbA5X1B4H+ZamrQY8IVxbOI=" toc="33:119773:171105:217340" trackcrcs="c0709860 df45b033 17dbe500" />
+ <entry confidence="1" crc32="54fd423b" id="3155498" npar="16" stride="5880" syndrome="Q2wNHz3KlfkYZyGCGa/14ekJfsqxWhPcFrMsr5KWE5Y=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 40e9909f 17dbf2ed" />
+ <entry confidence="1" crc32="98e7486b" id="3159493" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b a3e0bdc8 25956d1b" />
+ <entry confidence="1" crc32="e84b40ec" id="3420670" npar="16" stride="5880" syndrome="cZGHHID442EYjmsi6huNGWRkH2rSN9fpE4Hp6MoqyV0=" toc="33:119773:171105:217340" trackcrcs="681abbef 9084cd09 961a34c5" />
+ <entry confidence="1" crc32="2f233d3e" id="3440575" npar="16" stride="5880" syndrome="7miS/tujkddv7FS4Yk1rpcYkKhLLUUfFRkze5gFVVBc=" toc="33:119773:171105:217340" trackcrcs="2c2d9b41 9084cd09 961a34c5" />
+ <entry confidence="1" crc32="ddbaa0a5" id="3741131" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 001bd3c2" />
+ <entry confidence="1" crc32="73d6ebbd" id="3928887" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 ae7798da" />
+ <entry confidence="1" crc32="10b7157a" id="3939826" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 cd16661d" />
+ <entry confidence="1" crc32="e52741e1" id="4720080" npar="16" stride="5880" syndrome="oWwqPRbP34SZjPpY6pJKSWQkUNDju3xJcdCTAOhiMLg=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 9084cd09 1ebc6929" />
+ <entry confidence="1" crc32="3c8efd37" id="4743334" npar="16" stride="5880" syndrome="vD/XelnNlUHso+8zcwMqJtYoo4CzI4lIsetjqw9LB04=" toc="33:119773:171105:217340" trackcrcs="97ff8b64 4ef1438f 274ec1ed" />
+ <entry confidence="1" crc32="86584ce8" id="4788763" npar="16" stride="5880" syndrome="qGxn51ChhFG+KiiWpGc4ShyrHSXhLau5JrIvEczWEJY=" toc="33:119773:171105:217340" trackcrcs="a9e81d34 40cfa5af 25594ae7" />
+ <entry confidence="1" crc32="daa6226b" id="4823273" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 0707510c" />
+ <entry confidence="1" crc32="41ed8e3b" id="5455693" npar="16" stride="5880" syndrome="WcigDl8z/YfQVgcoygYoJj+S08k82QmxlizLes7Y2qY=" toc="33:119773:171105:217340" trackcrcs="adf168fe ee8689c5 58fca31b" />
+ <entry confidence="2" crc32="4a58d0af" hasparity="http://p.cuetools.net/5684909" id="5684909" npar="8" stride="5880" syndrome="oWwqPRbP34SZjPpY6pJKSQ==" toc="33:119773:171105:217340" trackcrcs="2f6d3743 9084cd09 b1c3f867" />
+ <entry confidence="1" crc32="5c3bb8e7" id="5688388" npar="16" stride="5880" syndrome="I5/DDqMSG73jgC5SRrezjeMqAaKl7tMnEOCVzgUcltg=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 9084cd09 a7a0902f" />
+ <entry confidence="1" crc32="358fc5b2" id="5822648" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="53f7e64f 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="1b1376d6" id="5944690" npar="16" stride="5880" syndrome="Bl+JalkuRvll3/Pw8bVdWZBhq1FHBZ6ylvczDtPBOjg=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 c6b205b1" />
+ <entry confidence="1" crc32="ddea2ef4" id="5976866" npar="16" stride="5880" syndrome="KVr9mZ4ghNynKqz7xavzlEV6gWw2qeBKUcwY1/g/KnU=" toc="33:119773:171105:217340" trackcrcs="f14ffd38 2955870d 220db90a" />
+ <entry confidence="1" crc32="ae9a2b8b" id="6030870" npar="16" stride="5880" syndrome="R23ofWDR00S9vcOP7kiRM5GWulcY96svthb9P0BBAZg=" toc="33:119773:171105:217340" trackcrcs="9a24ffd9 5f7158e6 ac8a58be" />
+ <entry confidence="1" crc32="b312a285" id="6241245" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="4d55f977 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="e0d9b9ee" id="6507037" npar="16" stride="5880" syndrome="mpNgILb48fsR2TgaOS0+W+qLmEm87Q1bBGUl8V7CmmE=" toc="33:119773:171105:217340" trackcrcs="30784723 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="7765339b" id="6526211" npar="16" stride="5880" syndrome="U6QZD0mPf7ZDFarJPKIYS9TfDR6fkMIB3EnlxJZ1rAY=" toc="33:119773:171105:217340" trackcrcs="05b5d38f 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="7f4353e4" id="6975088" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="05741c6d 0a594d21 ee8056e7" />
+ <entry confidence="1" crc32="fc638338" id="6999813" npar="16" stride="5880" syndrome="JGEuksGsgu4tSuePLxKCvI+FLN+pUBLFethnTT1ORlg=" toc="33:119773:171105:217340" trackcrcs="7793cd2d 677f9964 98496bcb" />
+ <entry confidence="1" crc32="56be896e" id="7189967" npar="16" stride="5880" syndrome="9k2riDvF+T3OTtXCBTk6dQxHSYEz9pAdikBOC44bVRE=" toc="33:119773:171105:217340" trackcrcs="7aa798a4 5f7158e6 25be7da0" />
+ <entry confidence="1" crc32="8410828a" id="7210640" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="b86e2485 778034e7 bf762ded" />
+ <entry confidence="1" crc32="cdb60b3e" id="7825425" npar="16" stride="5880" syndrome="ZQKEpjUQCnCBKdViFz5K2uZCnGniJWyAqTUTWReDzCE=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 f12ab311 0001a6be" />
+ <entry confidence="1" crc32="ce3b5089" id="7929164" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 139a23ee" />
+ <entry confidence="1" crc32="5c73fdc8" id="8110881" npar="16" stride="5880" syndrome="FXUMKCd7Ei9HN0kduWlpq1kFTCYJPYR/hTm4ZrVmp1E=" toc="33:119773:171105:217340" trackcrcs="d188c6e3 4b565960 4869cfda" />
+ <entry confidence="1" crc32="16d9af77" id="8656859" npar="16" stride="5880" syndrome="oWwqPRbP34SZjPpY6pJKSWQkUNDju3xJcdCTAOhiMLg=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 79d75208 761bde5b" />
+ <entry confidence="1" crc32="e40b4988" id="9123405" npar="16" stride="5880" syndrome="+Fv5xOtL0xHfWB/FW1JivBQjzvnDr99cCpvKOq+EF10=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b d6e3b118 43cf0df9" />
+ <entry confidence="1" crc32="e1f14a30" id="9147867" npar="16" stride="5880" syndrome="HG58F9Qr4B+lnLB2Ml7aGBoowdz2KHugzVlYiiookp0=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 b69067e7 961a34c5" />
+ <entry confidence="1" crc32="7c277155" id="9151997" npar="16" stride="5880" syndrome="VWl98wivEGh33FZhnwg4/amwBkBEZ/02vIz1+qZVkbw=" toc="33:119773:171105:217340" trackcrcs="a93a7e58 444e12b5 8a60a281" />
+ <entry confidence="1" crc32="a6c09462" id="10358921" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b 0a594d21 7b61e705" />
+ <entry confidence="1" crc32="9c13dc26" id="10661991" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b f25f1874 25956d1b" />
+ <entry confidence="1" crc32="c1e5c91c" id="10662024" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="8d6bda2b d5a7a2c4 25956d1b" />
+ <entry confidence="1" crc32="c1ed19b0" id="11200767" npar="16" stride="5880" syndrome="oWwqPRbP34SZjPpY6pJKSWQkUNDju3xJcdCTAOhiMLg=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 207178b0 e33aec2d" />
+ <entry confidence="1" crc32="39efad62" id="11284559" npar="16" stride="5880" syndrome="j4tP6Yl7ppMf1SMgHbud1hG5AAYJftXgjrQD4FLk+OE=" toc="33:119773:171105:217340" trackcrcs="489debb0 c75ef232 a2605954" />
+ <entry confidence="1" crc32="4c8a1bea" id="11507687" npar="16" stride="5880" syndrome="NF/y5scouc4mL4w0/gws+89ESUyd+yvWL5U0a8TTieM=" toc="33:119773:171105:217340" trackcrcs="50b79900 0a594d21 25956d1b" />
+ <entry confidence="1" crc32="f2464e51" id="12163580" npar="16" stride="5880" syndrome="VWl98wivEGh33FZhnwg4/amwBkBEZ/02vIz1+qZVkbw=" toc="33:119773:171105:217340" trackcrcs="282fdb61 444e12b5 85da5438" />
+ <entry confidence="1" crc32="6e0e1c9a" id="12798520" npar="16" stride="5880" syndrome="Nd28mJ/MavJ3gYeT9DG3dQHGIADS+cnN3MXvdkkoDSs=" toc="33:119773:171105:217340" trackcrcs="c085cb6b c5dcd40d eeb94a21" />
+ <entry confidence="1" crc32="c6a06942" id="12941697" npar="16" stride="5880" syndrome="bGzPu0S2rfSIW2CSoOQ3bKwIq71SJQLy3XM603Ix0M4=" toc="33:119773:171105:217340" trackcrcs="5c574328 f13a4db8 831bb927" />
+ <entry confidence="1" crc32="e4c9915d" id="12960877" npar="16" stride="5880" syndrome="oWwqPRbP34SZjPpY6pJKSWQkUNDju3xJcdCTAOhiMLg=" toc="33:119773:171105:217340" trackcrcs="2f6d3743 c50d4797 961a34c5" />
+ <entry confidence="1" crc32="6eeedd99" id="12976950" npar="16" stride="5880" syndrome="bUx/91KisDQROlIp1dhPfHmghOGV1kMCW1L2iDvvsYg=" toc="33:119773:171105:217340" trackcrcs="d7665a2e 0a594d21 25956d1b" />
+ <metadata />
+</ctdb>
