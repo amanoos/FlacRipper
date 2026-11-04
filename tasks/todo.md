@@ -226,3 +226,19 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 ## Recorded offset validation (owner: "Yes, mark it", then "Yes, build it", 2026-11-03)
 - [x] **O1: record the DUD1N +6 validation** — `docs/offset-validation.md` (two discs, CTDB matches at +6 and not at 0; limits stated).
 - [x] **O2: tool reads the record** — `crates/drive-characterization/data/offset-validations.json`, `ValidationSet`, `find_offset_validated`; drive report shows the finding as `confirmed` with its measurements; rip log schema 1.4 `offset.validation`; validators reject a bare `true`, a record for another offset/revision/model, and a record on an unvalidated offset; FLAC comment and terminal summary say so. Hardware check on the DUD1N recorded in `docs/offset-validation.md`.
+
+## Deliverable B: `metadata-core` (spec: `SPEC-metadata.md`, approved 2026-11-04)
+- [ ] **M1: `metadata` crate: model and file parsing** (M) — unknown fields refused, every audio track once, text rules, dates, MusicBrainz IDs as UUIDs.
+  - Files: `crates/metadata/{Cargo.toml,src/{lib,model,file}.rs,tests/file.rs}`
+- [ ] **M2: Windows-safe names and the layout** (S) — forbidden characters, reserved names, trailing dots and spaces, length; `{albumartist}/{year} - {album}/[Disc N/]NN - Title.flac`.
+  - Files: `crates/metadata/src/names.rs`, `tests/names.rs`
+- [ ] **M3: tags and the database-aware `COMMENT`** (M) — Vorbis comments from the model; `COMMENT` follows the rip log.
+  - Files: `crates/metadata/src/tags.rs`, `crates/flac-output/src/tags.rs`, `crates/secure-rip/src/log.rs`
+- [ ] **M4: CD-Text, `metadata-template`, `metadata-check`** (M)
+  - Files: `crates/metadata/src/cdtext.rs`, `crates/discovery-app/src/metadata_cmd.rs`
+- [ ] **M5: rip integration and log schema 1.5** (L) — `--metadata`, `--cd-text`, `--layout flat`; the `metadata` block; paths checked before any sector.
+  - Files: `crates/discovery-app/src/{rip_cmd,main}.rs`, `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
+- [ ] **M6: hardware run, docs, acceptance** (S) — `docs/metadata-file.md`, `docs/acceptance-metadata.md`.
+
+### Checkpoint 9: metadata-core complete (gate)
+- [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cue-sheet or metadata-musicbrainz)
