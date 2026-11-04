@@ -281,6 +281,30 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- Artist: {}", m.track.artist);
     }
 
+    if let Some(c) = &log.subchannel {
+        let _ = writeln!(out, "\n## Sub-channel scan\n");
+        let _ = writeln!(out, "- Scan file: {}", c.file);
+        let _ = writeln!(out, "- SHA-256: {}", c.sha256);
+        match (c.pregap_start_lba, c.pregap_sectors) {
+            (Some(lba), Some(n)) => {
+                let _ = writeln!(
+                    out,
+                    "- Pre-gap before this track: from sector {lba}, {n} sectors"
+                );
+            }
+            _ => {
+                let _ = writeln!(out, "- Pre-gap before this track: none found");
+            }
+        }
+        if let Some(isrc) = &c.isrc {
+            let _ = writeln!(out, "- ISRC: {isrc}");
+        }
+        if let Some(mcn) = &c.mcn {
+            let _ = writeln!(out, "- Catalogue number: {mcn}");
+        }
+        let _ = writeln!(out, "- {}", c.note);
+    }
+
     if let Some(c) = &log.cover {
         let _ = writeln!(
             out,

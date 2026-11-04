@@ -30,9 +30,11 @@ pub const SCHEMA_VERSION_METADATA: &str = "1.5";
 pub const SCHEMA_VERSION_CUE: &str = "1.6";
 /// Logs that carry a `cover` block.
 pub const SCHEMA_VERSION_COVER: &str = "1.7";
+/// Logs that carry a `subchannel` block.
+pub const SCHEMA_VERSION_SUBCHANNEL: &str = "1.8";
 
 /// Every schema version, oldest first. A log never moves to an older one.
-const SCHEMA_ORDER: [&str; 8] = [
+const SCHEMA_ORDER: [&str; 9] = [
     SCHEMA_VERSION,
     SCHEMA_VERSION_FLAC,
     SCHEMA_VERSION_ACCURATERIP,
@@ -41,6 +43,7 @@ const SCHEMA_ORDER: [&str; 8] = [
     SCHEMA_VERSION_METADATA,
     SCHEMA_VERSION_CUE,
     SCHEMA_VERSION_COVER,
+    SCHEMA_VERSION_SUBCHANNEL,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -359,6 +362,27 @@ pub struct CoverRecord {
     pub note: String,
 }
 
+/// What a sub-channel scan gave this track and the disc, as the disc advertises it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubchannelRecord {
+    /// The scan file as given to `--subchannel`.
+    pub file: String,
+    /// SHA-256 of the scan file's bytes.
+    pub sha256: String,
+    /// Where the pre-gap before this track starts, if the scan found one to the sector.
+    pub pregap_start_lba: Option<u32>,
+    /// The pre-gap's length in sectors (the track's start minus `pregap_start_lba`).
+    pub pregap_sectors: Option<u32>,
+    /// This track's ISRC as used for the FLAC tag: only one that the scan found well-formed,
+    /// agreed by several frames and not shared with another track.
+    pub isrc: Option<String>,
+    /// The disc's catalogue number, under the same conditions.
+    pub mcn: Option<String>,
+    /// Always `advertised_by_disc_crc_checked`.
+    pub evidence: String,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CueRecord {
     /// The sheet, relative to the output folder with `/` between the parts.
@@ -410,6 +434,9 @@ pub struct RipLog {
     /// Present only when a cover picture was stored in the FLAC file (schema 1.7).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover: Option<CoverRecord>,
+    /// Present only when a sub-channel scan was used for this run (schema 1.8).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subchannel: Option<SubchannelRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -573,6 +600,13 @@ impl RipLog {
     pub fn with_cue(mut self, record: CueRecord) -> Self {
         self.raise_schema(SCHEMA_VERSION_CUE);
         self.cue = Some(record);
+        self
+    }
+
+    /// Attach the sub-channel record; the log becomes at least schema 1.8.
+    pub fn with_subchannel(mut self, record: SubchannelRecord) -> Self {
+        self.raise_schema(SCHEMA_VERSION_SUBCHANNEL);
+        self.subchannel = Some(record);
         self
     }
 
@@ -757,6 +791,7 @@ impl RipLog {
             metadata: None,
             cue: None,
             cover: None,
+            subchannel: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

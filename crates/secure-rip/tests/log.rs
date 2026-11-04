@@ -9,7 +9,7 @@ use secure_rip::{
     validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
     CoverRecord, CtdbRecord, CueRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord,
     MetadataTrackRecord, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
-    SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
+    SectorOutcome, SecureReadResult, Stop, SubchannelRecord, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -1456,6 +1456,111 @@ fn the_markdown_names_the_picture_and_calls_it_decoration() {
     assert!(text.contains(&"ab".repeat(32)), "{text}");
     assert!(text.contains("decoration"), "{text}");
     let section = text.split("## Cover picture").nth(1).unwrap();
+    let section = section
+        .split(
+            "
+## ",
+        )
+        .next()
+        .unwrap()
+        .to_lowercase();
+    assert!(!section.contains("verified"), "{section}");
+    assert!(!section.contains("accurate"), "{section}");
+}
+
+// ---- subchannel block (schema 1.8) ----
+
+fn subchannel_record() -> SubchannelRecord {
+    SubchannelRecord {
+        file: "scan.json".into(),
+        sha256: "ef".repeat(32),
+        pregap_start_lba: Some(119_390),
+        pregap_sectors: Some(383),
+        isrc: Some("USRC17607839".into()),
+        mcn: Some("0028941381828".into()),
+        evidence: "advertised_by_disc_crc_checked".into(),
+        note: "what the disc advertises in its Q sub-channel, not compared with any database"
+            .into(),
+    }
+}
+
+fn subchannel_log() -> RipLog {
+    cover_log().with_subchannel(subchannel_record())
+}
+
+#[test]
+fn a_subchannel_block_makes_a_valid_schema_1_8_log_and_nothing_lowers_it() {
+    let json = json_of(&subchannel_log());
+    assert_eq!(json["schema_version"], "1.8");
+    assert_eq!(json["subchannel"]["file"], "scan.json");
+    assert_eq!(json["subchannel"]["isrc"], "USRC17607839");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+    let json = json_of(&metadata_log("file").with_subchannel(subchannel_record()));
+    assert_eq!(json["schema_version"], "1.8");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+    assert!(json_of(&cover_log()).get("subchannel").is_none());
+}
+
+fn sub_mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&subchannel_log());
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_subchannel_block_that_claims_more_than_a_scan_could_read() {
+    let errors = sub_mutated(|v| v["subchannel"]["evidence"] = "verified".into());
+    assert!(errors.iter().any(|e| e.contains("evidence")), "{errors:?}");
+    let errors = sub_mutated(|v| v["subchannel"]["sha256"] = "xyz".into());
+    assert!(errors.iter().any(|e| e.contains("sha256")), "{errors:?}");
+    let errors = sub_mutated(|v| v["subchannel"]["isrc"] = "us-rc".into());
+    assert!(errors.iter().any(|e| e.contains("isrc")), "{errors:?}");
+    let errors = sub_mutated(|v| v["subchannel"]["mcn"] = "4006381333932".into());
+    assert!(errors.iter().any(|e| e.contains("mcn")), "{errors:?}");
+    let errors = sub_mutated(|v| v["subchannel"]["pregap_sectors"] = 0.into());
+    assert!(errors.iter().any(|e| e.contains("pregap")), "{errors:?}");
+    let errors = sub_mutated(|v| {
+        v["subchannel"]["pregap_start_lba"] = Value::Null;
+    });
+    assert!(errors.iter().any(|e| e.contains("pregap")), "{errors:?}");
+    let errors = sub_mutated(|v| v["subchannel"]["file"] = "".into());
+    assert!(
+        errors.iter().any(|e| e.contains("subchannel.file")),
+        "{errors:?}"
+    );
+    let errors = sub_mutated(|v| v["subchannel"]["note"] = "".into());
+    assert!(errors.iter().any(|e| e.contains("note")), "{errors:?}");
+    let errors = sub_mutated(|v| v["schema_version"] = "1.7".into());
+    assert!(errors.iter().any(|e| e.contains("1.8")), "{errors:?}");
+}
+
+#[test]
+fn a_sheet_may_claim_index_00_isrc_or_catalog_only_with_a_subchannel_block() {
+    // Without a block the flags must be false, as before.
+    for key in ["index_00", "isrc", "catalog"] {
+        let errors = cue_mutated(|v| v["cue"][key] = true.into());
+        assert!(errors.iter().any(|e| e.contains(key)), "{key}: {errors:?}");
+    }
+    // With one they may be true.
+    let mut v = json_of(&subchannel_log().with_cue(cue_record()));
+    for key in ["index_00", "isrc", "catalog"] {
+        v["cue"][key] = true.into();
+    }
+    assert_eq!(validate_rip_log_json(&v), Ok(()));
+    // But never anything other than a boolean.
+    v["cue"]["isrc"] = Value::Null;
+    assert!(validate_rip_log_json(&v).is_err());
+}
+
+#[test]
+fn the_markdown_names_the_scan_and_says_what_the_values_are() {
+    let text = render_rip_markdown(&subchannel_log());
+    assert!(text.contains("## Sub-channel scan"), "{text}");
+    assert!(text.contains("scan.json"), "{text}");
+    assert!(text.contains("USRC17607839"), "{text}");
+    assert!(text.contains("0028941381828"), "{text}");
+    assert!(text.contains("advertises"), "{text}");
+    let section = text.split("## Sub-channel scan").nth(1).unwrap();
     let section = section
         .split(
             "

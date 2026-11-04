@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::log::{
     SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_COVER, SCHEMA_VERSION_CTDB,
     SCHEMA_VERSION_CUE, SCHEMA_VERSION_FLAC, SCHEMA_VERSION_METADATA,
-    SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION_OFFSET_VALIDATION, SCHEMA_VERSION_SUBCHANNEL,
 };
 
 const REQUIRED_KEYS: [&str; 15] = [
@@ -60,6 +60,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION_METADATA,
         SCHEMA_VERSION_CUE,
         SCHEMA_VERSION_COVER,
+        SCHEMA_VERSION_SUBCHANNEL,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
@@ -119,7 +120,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
                 "a cue block needs schema_version \"{SCHEMA_VERSION_CUE}\""
             ));
         }
-        check_cue(log, &mut errors);
+        check_cue(log, map.contains_key("subchannel"), &mut errors);
     }
     if map.contains_key("cover") {
         if !at_least(SCHEMA_VERSION_COVER) {
@@ -135,6 +136,14 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         }
         check_cover(log, &mut errors);
     }
+    if map.contains_key("subchannel") {
+        if !at_least(SCHEMA_VERSION_SUBCHANNEL) {
+            errors.push(format!(
+                "a subchannel block needs schema_version \"{SCHEMA_VERSION_SUBCHANNEL}\""
+            ));
+        }
+        check_subchannel(log, &mut errors);
+    }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
         errors.push(format!("run_status must be one of {RUN_STATUSES:?}"));
@@ -148,6 +157,46 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// The sub-channel record must name a real scan file and claim nothing a scan could not read.
+fn check_subchannel(log: &Value, errors: &mut Vec<String>) {
+    let c = &log["subchannel"];
+    if !c["file"].as_str().is_some_and(|f| !f.trim().is_empty()) {
+        errors.push("$.subchannel.file must name the scan file".to_string());
+    }
+    let hash_ok = c["sha256"]
+        .as_str()
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !hash_ok {
+        errors.push("$.subchannel.sha256 must be 64 hexadecimal digits".to_string());
+    }
+    match (c["pregap_start_lba"].as_u64(), c["pregap_sectors"].as_u64()) {
+        (None, None) if c["pregap_start_lba"].is_null() && c["pregap_sectors"].is_null() => {}
+        (Some(_), Some(n)) if n >= 1 => {}
+        _ => errors.push(
+            "$.subchannel.pregap_start_lba and pregap_sectors go together: both absent, or a start and a length of at least 1"
+                .to_string(),
+        ),
+    }
+    if !c["isrc"].is_null() && !c["isrc"].as_str().is_some_and(subchannel::is_valid_isrc) {
+        errors.push("$.subchannel.isrc must be a well-formed ISRC or null".to_string());
+    }
+    if !c["mcn"].is_null() && !c["mcn"].as_str().is_some_and(subchannel::is_valid_mcn) {
+        errors.push(
+            "$.subchannel.mcn must be a 13-digit number with a valid check digit or null"
+                .to_string(),
+        );
+    }
+    if c["evidence"].as_str() != Some("advertised_by_disc_crc_checked") {
+        errors.push(
+            "$.subchannel.evidence must be advertised_by_disc_crc_checked: a scan reads what the disc says and compares it with nothing"
+                .to_string(),
+        );
+    }
+    if !c["note"].as_str().is_some_and(|n| !n.trim().is_empty()) {
+        errors.push("$.subchannel.note must say what the values are".to_string());
     }
 }
 
@@ -192,7 +241,7 @@ fn check_cover(log: &Value, errors: &mut Vec<String>) {
 }
 
 /// The CUE record must describe a real sheet and must not claim what the tool cannot know.
-fn check_cue(log: &Value, errors: &mut Vec<String>) {
+fn check_cue(log: &Value, has_subchannel: bool, errors: &mut Vec<String>) {
     let c = &log["cue"];
     if !c["file"]
         .as_str()
@@ -210,10 +259,12 @@ fn check_cue(log: &Value, errors: &mut Vec<String>) {
         errors.push("$.cue.tracks must be at least 1".to_string());
     }
     for key in ["index_00", "isrc", "catalog"] {
-        if c[key].as_bool() != Some(false) {
-            errors.push(format!(
-                "$.cue.{key} must be false: this tool does not read the sub-channel"
-            ));
+        match c[key].as_bool() {
+            Some(false) => {}
+            Some(true) if has_subchannel => {}
+            _ => errors.push(format!(
+                "$.cue.{key} must be false unless a subchannel block (a scan of the sub-channel) backs it"
+            )),
         }
     }
     if !c["note"].as_str().is_some_and(|n| !n.trim().is_empty()) {

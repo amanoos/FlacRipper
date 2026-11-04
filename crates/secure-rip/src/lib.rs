@@ -21,9 +21,10 @@ pub use log::{
     accuraterip_meaning, ctdb_meaning, flac_check_meaning, status_meaning, to_json,
     AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, CoverRecord, CtdbRecord, CueRecord,
     FlacRecord, MetadataAlbumRecord, MetadataRecord, MetadataTrackRecord, OffsetApplied,
-    OutputFile, OutputInfo, RipLog, RipLogInput, TrackInfo, SCHEMA_VERSION,
+    OutputFile, OutputInfo, RipLog, RipLogInput, SubchannelRecord, TrackInfo, SCHEMA_VERSION,
     SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_COVER, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_CUE,
     SCHEMA_VERSION_FLAC, SCHEMA_VERSION_METADATA, SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION_SUBCHANNEL,
 };
 pub use markdown::render_rip_markdown;
 pub use validate::validate_rip_log_json;
