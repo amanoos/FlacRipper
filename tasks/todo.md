@@ -262,7 +262,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/musicbrainz/src/{answer,candidates,album}.rs`, `tests/`
 - [x] **B3: `musicbrainz-fetch`** (S) — https only, no redirects, size cap, timeout, User-Agent with the contact (checked).
   - Files: `crates/musicbrainz-fetch/`
-- [ ] **B4: `musicbrainz-id` and `musicbrainz-lookup`** (M) — offline `--response`, online with `--contact`; `--pick`; saved raw answer; refuses before any request without a contact.
+- [x] **B4: `musicbrainz-id` and `musicbrainz-lookup`** (M) — offline `--response`, online with `--contact`; `--pick`; saved raw answer; refuses before any request without a contact.
   - Files: `crates/discovery-app/src/{musicbrainz_cmd,main}.rs`
 - [ ] **B5: docs, first live lookup (owner go-ahead), acceptance** (S) — `docs/musicbrainz.md`, `docs/acceptance-musicbrainz.md`.
 

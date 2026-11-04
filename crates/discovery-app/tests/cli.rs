@@ -880,3 +880,83 @@ fn the_cue_flag_and_command_are_documented_and_the_flag_needs_all() {
         .expect("run discovery");
     assert_eq!(missing.status.code(), Some(2), "{:?}", missing.stderr);
 }
+
+#[test]
+fn musicbrainz_lookup_needs_a_drive_or_a_saved_answer_and_an_output_file() {
+    let out = discovery()
+        .args(["musicbrainz-lookup", "--out", "album.json"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let out = discovery()
+        .args(["musicbrainz-lookup", "--drive", "G:"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_saved_answer_cannot_be_combined_with_a_contact_or_fuzzy() {
+    for extra in [["--contact", "x https://example.org"], ["--fuzzy", ""]] {
+        let mut args = vec![
+            "musicbrainz-lookup",
+            "--response",
+            "answer.json",
+            "--out",
+            "album.json",
+            extra[0],
+        ];
+        if !extra[1].is_empty() {
+            args.push(extra[1]);
+        }
+        let out = discovery().args(args).output().expect("run discovery");
+        assert_eq!(out.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("cannot be used with"), "stderr was: {err}");
+    }
+}
+
+#[test]
+fn a_pick_below_one_is_a_usage_error() {
+    let out = discovery()
+        .args([
+            "musicbrainz-lookup",
+            "--response",
+            "answer.json",
+            "--out",
+            "album.json",
+            "--pick",
+            "0",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_missing_saved_answer_is_reported_without_touching_a_drive() {
+    let out = discovery()
+        .args([
+            "musicbrainz-lookup",
+            "--response",
+            "this-file-does-not-exist.json",
+            "--out",
+            "album.json",
+        ])
+        .output()
+        .expect("run discovery");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot read"), "stderr was: {err}");
+}
+
+#[test]
+fn musicbrainz_help_documents_the_contact_and_that_the_saved_form_uses_no_network() {
+    let out = discovery()
+        .args(["musicbrainz-lookup", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("FLACRIPPER_CONTACT"), "{text}");
+    assert!(text.contains("no network"), "{text}");
+}

@@ -3,6 +3,7 @@ mod ctdb_cmd;
 mod cue_cmd;
 mod encode_cmd;
 mod metadata_cmd;
+mod musicbrainz_cmd;
 mod probe;
 mod read_test;
 mod report_cmd;
@@ -208,6 +209,42 @@ enum Cmd {
         /// The saved CTDB response for this disc
         #[arg(long)]
         response: PathBuf,
+    },
+    /// Print the MusicBrainz disc ID, lookup URL and disc page of the disc in the drive. Reads
+    /// the table of contents only; makes no network request.
+    #[command(name = "musicbrainz-id")]
+    MusicbrainzId {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+    },
+    /// List the MusicBrainz releases for the disc and write the chosen one as a metadata file to
+    /// review. With --drive it asks MusicBrainz (one request, announced first, needs --contact or
+    /// FLACRIPPER_CONTACT); with --response it reads a saved answer and uses no network.
+    #[command(name = "musicbrainz-lookup")]
+    MusicbrainzLookup {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive, required_unless_present = "response")]
+        drive: Option<char>,
+        /// A saved answer (musicbrainz-<discid>.json) to read instead of asking MusicBrainz
+        #[arg(long, conflicts_with_all = ["contact", "fuzzy"])]
+        response: Option<PathBuf>,
+        /// Who MusicBrainz may contact about this program: your name and a web address or e-mail.
+        /// Sent in the request only; never written to a file. Default: FLACRIPPER_CONTACT
+        #[arg(long)]
+        contact: Option<String>,
+        /// Also send the track offsets, so near matches are listed too (marked approximate)
+        #[arg(long)]
+        fuzzy: bool,
+        /// Which candidate to write when several match
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        pick: Option<u16>,
+        /// The metadata file to write; the saved answer goes beside it
+        #[arg(long)]
+        out: PathBuf,
+        /// Replace existing files instead of refusing
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Make a FLAC file from a raw PCM file (16-bit stereo, 44.1 kHz, as `rip` writes) and check
     /// it by decoding it again. Needs no drive.
@@ -502,6 +539,46 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::MusicbrainzId { drive } => match musicbrainz_cmd::run_ids(drive) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::MusicbrainzLookup {
+            drive,
+            response,
+            contact,
+            fuzzy,
+            pick,
+            out,
+            overwrite,
+        } => {
+            let contact = if response.is_some() {
+                None
+            } else {
+                contact.or_else(|| std::env::var("FLACRIPPER_CONTACT").ok())
+            };
+            match musicbrainz_cmd::run_lookup(&musicbrainz_cmd::LookupArgs {
+                drive,
+                response,
+                contact,
+                fuzzy,
+                pick: pick.map(usize::from),
+                out,
+                overwrite,
+            }) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::CtdbCrc { flac } => match ctdb_cmd::run_disc_crc(&flac) {
             Ok(text) => {
                 print!("{text}");

@@ -263,6 +263,8 @@ dependencies = [
  "flac-output",
  "metadata",
  "mmc-transport",
+ "musicbrainz",
+ "musicbrainz-fetch",
  "offset-fetch",
  "secure-rip",
  "serde_json",

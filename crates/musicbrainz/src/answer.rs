@@ -24,6 +24,9 @@ pub enum AnswerError {
 pub struct Candidate {
     /// 1, 2, ... in the order of the answer; what `--pick` takes.
     pub index: usize,
+    /// True when the release was returned for a fuzzy (offsets) lookup and no medium carries
+    /// this exact disc ID: it matches by track count and approximate layout only.
+    pub approximate: bool,
     pub release_id: String,
     pub release_group_id: Option<String>,
     pub title: String,
@@ -32,7 +35,10 @@ pub struct Candidate {
     pub date: Option<String>,
     pub country: Option<String>,
     pub barcode: Option<String>,
+    /// Each label with its catalogue number in brackets when there is one.
     pub labels: Vec<String>,
+    /// The format of the matching medium (`CD`, `HDCD`, ...), if the answer says.
+    pub format: Option<String>,
     /// The position of the matching medium and the number of media in the release.
     pub disc: u32,
     pub disc_total: u32,
@@ -57,6 +63,25 @@ pub fn parse_answer(
     disc_id: &str,
     audio_tracks: &[u8],
 ) -> Result<Vec<Candidate>, AnswerError> {
+    parse(json, disc_id, audio_tracks, false)
+}
+
+/// Like [`parse_answer`] for the answer to a fuzzy lookup: a release with no medium carrying
+/// `disc_id` but a medium of the right track count is a candidate too, marked `approximate`.
+pub fn parse_answer_fuzzy(
+    json: &str,
+    disc_id: &str,
+    audio_tracks: &[u8],
+) -> Result<Vec<Candidate>, AnswerError> {
+    parse(json, disc_id, audio_tracks, true)
+}
+
+fn parse(
+    json: &str,
+    disc_id: &str,
+    audio_tracks: &[u8],
+    fuzzy: bool,
+) -> Result<Vec<Candidate>, AnswerError> {
     let root: Value =
         serde_json::from_str(json).map_err(|e| AnswerError::NotJson(e.to_string()))?;
     let object = root
@@ -72,7 +97,7 @@ pub fn parse_answer(
     };
     let mut found = Vec::new();
     for release in releases {
-        if let Some(mut candidate) = candidate_from(release, disc_id, audio_tracks) {
+        if let Some(mut candidate) = candidate_from(release, disc_id, audio_tracks, fuzzy) {
             candidate.index = found.len() + 1;
             found.push(candidate);
         }
@@ -117,19 +142,34 @@ fn date_of(release: &Value) -> Option<String> {
     }
 }
 
-fn candidate_from(release: &Value, disc_id: &str, audio_tracks: &[u8]) -> Option<Candidate> {
+fn candidate_from(
+    release: &Value,
+    disc_id: &str,
+    audio_tracks: &[u8],
+    fuzzy: bool,
+) -> Option<Candidate> {
     let release_id = text(release, "id")?.to_string();
     let title = text(release, "title")?.to_string();
     let artist = credit(release.get("artist-credit")?)?;
     let media = release.get("media")?.as_array()?;
-    let (position, medium) = media.iter().enumerate().find_map(|(i, m)| {
+    let exact = media.iter().enumerate().find_map(|(i, m)| {
         let carries = m
             .get("discs")?
             .as_array()?
             .iter()
             .any(|d| text(d, "id") == Some(disc_id));
         carries.then_some((i, m))
-    })?;
+    });
+    let approximate = exact.is_none();
+    let (position, medium) = match exact {
+        Some(found) => found,
+        None if fuzzy => media.iter().enumerate().find(|(_, m)| {
+            m.get("tracks")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.len() == audio_tracks.len())
+        })?,
+        None => return None,
+    };
     let listed = medium.get("tracks")?.as_array()?;
     if listed.len() != audio_tracks.len() {
         return None;
@@ -160,13 +200,19 @@ fn candidate_from(release: &Value, disc_id: &str, audio_tracks: &[u8]) -> Option
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
-                .filter_map(|l| l.get("label").and_then(|x| text(x, "name")))
-                .map(str::to_string)
+                .filter_map(|l| {
+                    let name = l.get("label").and_then(|x| text(x, "name"))?;
+                    Some(match text(l, "catalog-number") {
+                        Some(number) => format!("{name} ({number})"),
+                        None => name.to_string(),
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default();
     Some(Candidate {
         index: 0,
+        approximate,
         release_id,
         release_group_id: release
             .get("release-group")
@@ -178,6 +224,7 @@ fn candidate_from(release: &Value, disc_id: &str, audio_tracks: &[u8]) -> Option
         country: text(release, "country").map(str::to_string),
         barcode: text(release, "barcode").map(str::to_string),
         labels,
+        format: text(medium, "format").map(str::to_string),
         disc: u32::try_from(position + 1).ok()?,
         disc_total: u32::try_from(media.len()).ok()?,
         tracks,

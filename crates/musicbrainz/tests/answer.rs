@@ -4,7 +4,7 @@
 //! recorded answer. The first approved live lookup will add a real one.
 
 use metadata::parse_metadata;
-use musicbrainz::{album_file, parse_answer, AnswerError};
+use musicbrainz::{album_file, parse_answer, parse_answer_fuzzy, AnswerError};
 
 const DISC: &str = "TpR_G7JiCujOrukJb2G0ZszWBbE-";
 const FIXTURE: &str = include_str!("fixtures/synthetic-answer.json");
@@ -32,7 +32,8 @@ fn a_candidate_carries_the_release_the_group_and_the_recordings() {
     assert_eq!(c.artist, "Test Artist");
     assert_eq!(c.date.as_deref(), Some("2024-11-04"));
     assert_eq!(c.country.as_deref(), Some("XW"));
-    assert_eq!(c.labels, ["Test Label"]);
+    assert_eq!(c.labels, ["Test Label (TST-1)"]);
+    assert_eq!(c.format.as_deref(), Some("CD"));
     assert_eq!(
         c.release_group_id.as_deref(),
         Some("22222222-2222-4222-8222-222222222222")
@@ -120,4 +121,29 @@ fn a_release_without_a_title_or_artist_is_skipped_not_guessed() {
         "tracks": [{"position": 1, "title": "Only"}]}]}]}"#;
     let found = parse_answer(text, DISC, &[1]).unwrap();
     assert!(found.is_empty());
+}
+
+const APPROXIMATE: &str = r#"{"releases": [{"id": "66666666-6666-4666-8666-666666666666",
+    "title": "Near Match", "artist-credit": [{"name": "Near Artist", "joinphrase": ""}],
+    "media": [{"position": 1, "discs": [{"id": "SomeOtherDiscIdSomeOtherDiscI-"}],
+    "tracks": [{"position": 1, "title": "A"}, {"position": 2, "title": "B"}, {"position": 3, "title": "C"}]}]}]}"#;
+
+#[test]
+fn an_approximate_release_is_a_candidate_only_in_a_fuzzy_lookup_and_is_marked() {
+    assert!(parse_answer(APPROXIMATE, DISC, &[1, 2, 3])
+        .unwrap()
+        .is_empty());
+    let fuzzy = parse_answer_fuzzy(APPROXIMATE, DISC, &[1, 2, 3]).unwrap();
+    assert_eq!(fuzzy.len(), 1);
+    assert!(fuzzy[0].approximate);
+    assert_eq!(fuzzy[0].title, "Near Match");
+}
+
+#[test]
+fn a_fuzzy_lookup_does_not_mark_an_exact_match_as_approximate() {
+    let found = parse_answer_fuzzy(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|c| !c.approximate));
+    // The two-medium release still points at the medium that carries the disc ID.
+    assert_eq!((found[1].disc, found[1].disc_total), (2, 2));
 }
