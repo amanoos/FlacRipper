@@ -104,3 +104,7 @@ pub fn check_image(bytes: &[u8]) -> Result<ImageInfo, ImageError>;
 - V4 log schema 1.7 `cover` block and validator (S)
 - V5 commands `cover-check`, `cover-fetch` and `rip --cover` (M)
 - V6 docs, acceptance sheet, then one live lookup with your go-ahead (S)
+
+## Decisions and changes after approval (2026-11-04)
+- **Approved as drafted** (user: "Approve as drafted"): all eight recommendations stand (hand-followed redirects, at most 3 hops, https only, hosts `coverartarchive.org` / `archive.org` / `*.archive.org`; default size 500; 5 MB embedding limit; log schema 1.7 `cover` block; source always `user_supplied_file`; contact required and never stored; GIF refused; front only, embedded only).
+- The live lookup still needs the owner's go-ahead at V6.

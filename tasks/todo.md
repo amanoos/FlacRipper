@@ -268,3 +268,12 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 
 ### Checkpoint 11: metadata-musicbrainz complete (gate)
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cover art, or sub-channel reading)
+
+## Deliverable V: `cover-art` (spec: `SPEC-cover-art.md`, approved 2026-11-04)
+- [ ] **V1: `cover-art` crate: URL, redirect decisions, image check** (S)
+- [ ] **V2: `cover-art-fetch`: hand-followed allowlisted redirects, limits, local-server tests** (M)
+- [ ] **V3: `flac-output`: picture option and read-back check** (M)
+- [ ] **V4: log schema 1.7 `cover` block and validator** (S)
+- [ ] **V5: commands `cover-check`, `cover-fetch` and `rip --cover`** (M)
+- [ ] **V6: docs, acceptance sheet, then one live lookup with the owner's go-ahead** (S)
+- [ ] **Checkpoint 12:** owner review of the cover-art module.
