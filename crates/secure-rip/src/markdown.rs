@@ -281,6 +281,14 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- Artist: {}", m.track.artist);
     }
 
+    if let Some(c) = &log.cue {
+        let _ = writeln!(out, "\n## CUE sheet\n");
+        let _ = writeln!(out, "- File: {}", c.file);
+        let _ = writeln!(out, "- SHA-256: {}", c.sha256);
+        let _ = writeln!(out, "- Audio tracks listed: {}", c.tracks);
+        let _ = writeln!(out, "- {}", c.note);
+    }
+
     if let Some(c) = &log.ctdb {
         let _ = writeln!(out, "\n## CTDB\n");
         let _ = writeln!(out, "- Result: {}", c.result);

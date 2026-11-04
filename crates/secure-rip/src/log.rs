@@ -26,15 +26,18 @@ pub const SCHEMA_VERSION_CTDB: &str = "1.3";
 pub const SCHEMA_VERSION_OFFSET_VALIDATION: &str = "1.4";
 /// Logs that carry a `metadata` block.
 pub const SCHEMA_VERSION_METADATA: &str = "1.5";
+/// Logs that carry a `cue` block.
+pub const SCHEMA_VERSION_CUE: &str = "1.6";
 
 /// Every schema version, oldest first. A log never moves to an older one.
-const SCHEMA_ORDER: [&str; 6] = [
+const SCHEMA_ORDER: [&str; 7] = [
     SCHEMA_VERSION,
     SCHEMA_VERSION_FLAC,
     SCHEMA_VERSION_ACCURATERIP,
     SCHEMA_VERSION_CTDB,
     SCHEMA_VERSION_OFFSET_VALIDATION,
     SCHEMA_VERSION_METADATA,
+    SCHEMA_VERSION_CUE,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -332,6 +335,24 @@ pub struct MetadataRecord {
     pub track: MetadataTrackRecord,
 }
 
+/// The CUE sheet written for the album this track belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CueRecord {
+    /// The sheet, relative to the output folder with `/` between the parts.
+    pub file: String,
+    /// SHA-256 of the sheet's bytes.
+    pub sha256: String,
+    /// The number of audio tracks it lists.
+    pub tracks: u32,
+    /// Always false: the table of contents has no index 00, so the sheet has none.
+    pub index_00: bool,
+    /// Always false: ISRCs come from the sub-channel, which this tool does not read.
+    pub isrc: bool,
+    /// Always false: the catalogue number comes from the sub-channel too.
+    pub catalog: bool,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
@@ -360,6 +381,9 @@ pub struct RipLog {
     /// Present only when the tags and file name came from album metadata (schema 1.5).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MetadataRecord>,
+    /// Present only for the last track of a run that wrote a CUE sheet (schema 1.6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue: Option<CueRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -516,6 +540,13 @@ impl RipLog {
             ),
         };
         self.accuraterip = Some(record);
+        self
+    }
+
+    /// Attach the CUE sheet record; the log becomes at least schema 1.6.
+    pub fn with_cue(mut self, record: CueRecord) -> Self {
+        self.raise_schema(SCHEMA_VERSION_CUE);
+        self.cue = Some(record);
         self
     }
 
@@ -691,6 +722,7 @@ impl RipLog {
             accuraterip: None,
             ctdb: None,
             metadata: None,
+            cue: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

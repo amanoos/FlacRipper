@@ -7,9 +7,9 @@ use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
     accuraterip_meaning, ctdb_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
     validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
-    CtdbRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord, MetadataTrackRecord,
-    OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome,
-    SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
+    CtdbRecord, CueRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord,
+    MetadataTrackRecord, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
+    SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -1287,4 +1287,83 @@ fn the_markdown_names_the_source_of_the_metadata() {
         assert!(!section.contains("verified"), "{section}");
         assert!(!section.contains("accurate"), "{section}");
     }
+}
+
+// ---- CUE block (schema 1.6) ----
+
+fn cue_record() -> CueRecord {
+    CueRecord {
+        file: "Band/1999 - Album/Album.cue".into(),
+        sha256: "cd".repeat(32),
+        tracks: 3,
+        index_00: false,
+        isrc: false,
+        catalog: false,
+        note: "no INDEX 00, ISRC or CATALOG lines: the sub-channel is not read".into(),
+    }
+}
+
+fn cue_log() -> RipLog {
+    metadata_log("file").with_cue(cue_record())
+}
+
+#[test]
+fn a_cue_block_makes_a_valid_schema_1_6_log_and_nothing_lowers_it() {
+    let json = json_of(&cue_log());
+    assert_eq!(json["schema_version"], "1.6");
+    assert_eq!(json["cue"]["file"], "Band/1999 - Album/Album.cue");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+
+    let log = cue_log()
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record("no_match"));
+    let flac = flac_passed(&log);
+    let json = json_of(&log.with_flac(flac).with_metadata(metadata_record("file")));
+    assert_eq!(json["schema_version"], "1.6");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+
+    assert!(json_of(&metadata_log("file")).get("cue").is_none());
+}
+
+fn cue_mutated(f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&cue_log());
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_sheet_that_claims_what_the_tool_cannot_know() {
+    for key in ["index_00", "isrc", "catalog"] {
+        let errors = cue_mutated(|v| v["cue"][key] = true.into());
+        assert!(errors.iter().any(|e| e.contains(key)), "{key}: {errors:?}");
+        let errors = cue_mutated(|v| v["cue"][key] = Value::Null);
+        assert!(errors.iter().any(|e| e.contains(key)), "{key}: {errors:?}");
+    }
+}
+
+#[test]
+fn the_validator_rejects_a_cue_block_with_bad_fields_or_in_an_older_schema() {
+    let errors = cue_mutated(|v| v["cue"]["file"] = "Album.txt".into());
+    assert!(errors.iter().any(|e| e.contains("cue.file")), "{errors:?}");
+    let errors = cue_mutated(|v| v["cue"]["sha256"] = "xyz".into());
+    assert!(errors.iter().any(|e| e.contains("sha256")), "{errors:?}");
+    let errors = cue_mutated(|v| v["cue"]["tracks"] = 0.into());
+    assert!(errors.iter().any(|e| e.contains("tracks")), "{errors:?}");
+    let errors = cue_mutated(|v| v["cue"]["note"] = "".into());
+    assert!(errors.iter().any(|e| e.contains("note")), "{errors:?}");
+    let errors = cue_mutated(|v| v["schema_version"] = "1.5".into());
+    assert!(errors.iter().any(|e| e.contains("1.6")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_names_the_sheet_and_its_limits() {
+    let text = render_rip_markdown(&cue_log());
+    assert!(text.contains("## CUE sheet"), "{text}");
+    assert!(text.contains("Band/1999 - Album/Album.cue"), "{text}");
+    assert!(text.contains(&"cd".repeat(32)), "{text}");
+    assert!(text.contains("no INDEX 00, ISRC or CATALOG"), "{text}");
+    let section = text.split("## CUE sheet").nth(1).unwrap();
+    let section = section.split("\n## ").next().unwrap().to_lowercase();
+    assert!(!section.contains("verified"), "{section}");
+    assert!(!section.contains("accurate"), "{section}");
 }

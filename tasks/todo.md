@@ -246,7 +246,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 ## Deliverable B: `cue-sheet` (spec: `SPEC-cue-sheet.md`, approved 2026-11-04)
 - [x] **U1: `cue` crate** (M) — sheet model, MSF, text rules, rendering, and a reader used by the tests.
   - Files: `crates/cue/{Cargo.toml,src/{lib,model,render,parse}.rs,tests/{render,parse}.rs}`
-- [ ] **U2: rip log schema 1.6 `cue` block** (S) — validator, Markdown, schema doc.
+- [x] **U2: rip log schema 1.6 `cue` block** (S) — validator, Markdown, schema doc.
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
 - [ ] **U3: `rip --all --cue` and the `cue` command** (M) — sheet written after the last track, checked before any read; refused without `--flac` and metadata.
   - Files: `crates/discovery-app/src/{cue_cmd,rip_cmd,main}.rs`

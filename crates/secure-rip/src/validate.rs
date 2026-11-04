@@ -4,8 +4,8 @@
 use serde_json::Value;
 
 use crate::log::{
-    SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_FLAC,
-    SCHEMA_VERSION_METADATA, SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_CUE,
+    SCHEMA_VERSION_FLAC, SCHEMA_VERSION_METADATA, SCHEMA_VERSION_OFFSET_VALIDATION,
 };
 
 const REQUIRED_KEYS: [&str; 15] = [
@@ -57,6 +57,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION_CTDB,
         SCHEMA_VERSION_OFFSET_VALIDATION,
         SCHEMA_VERSION_METADATA,
+        SCHEMA_VERSION_CUE,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
@@ -110,6 +111,14 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         }
         check_metadata(log, &mut errors);
     }
+    if map.contains_key("cue") {
+        if !at_least(SCHEMA_VERSION_CUE) {
+            errors.push(format!(
+                "a cue block needs schema_version \"{SCHEMA_VERSION_CUE}\""
+            ));
+        }
+        check_cue(log, &mut errors);
+    }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
         errors.push(format!("run_status must be one of {RUN_STATUSES:?}"));
@@ -123,6 +132,36 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// The CUE record must describe a real sheet and must not claim what the tool cannot know.
+fn check_cue(log: &Value, errors: &mut Vec<String>) {
+    let c = &log["cue"];
+    if !c["file"]
+        .as_str()
+        .is_some_and(|f| f.to_ascii_lowercase().ends_with(".cue") && f.trim().len() > 4)
+    {
+        errors.push("$.cue.file must name the .cue file".to_string());
+    }
+    let hash_ok = c["sha256"]
+        .as_str()
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !hash_ok {
+        errors.push("$.cue.sha256 must be 64 hexadecimal digits".to_string());
+    }
+    if !c["tracks"].as_u64().is_some_and(|n| n >= 1) {
+        errors.push("$.cue.tracks must be at least 1".to_string());
+    }
+    for key in ["index_00", "isrc", "catalog"] {
+        if c[key].as_bool() != Some(false) {
+            errors.push(format!(
+                "$.cue.{key} must be false: this tool does not read the sub-channel"
+            ));
+        }
+    }
+    if !c["note"].as_str().is_some_and(|n| !n.trim().is_empty()) {
+        errors.push("$.cue.note must say what the sheet leaves out".to_string());
     }
 }
 
