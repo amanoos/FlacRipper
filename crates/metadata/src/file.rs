@@ -12,6 +12,8 @@ pub enum MetadataError {
     Json(String),
     #[error("the disc has no audio tracks to tag")]
     NoAudioTracks,
+    #[error("{0}")]
+    CdText(String),
     #[error("track {0} has no entry in the metadata file")]
     MissingTrack(u8),
     #[error("track {0} is in the metadata file but is not an audio track of this disc")]
@@ -56,7 +58,7 @@ struct RawTrack {
 }
 
 /// Text that goes into a tag: not empty, no control characters, not absurdly long.
-fn check_text(field: &str, value: &str) -> Result<(), MetadataError> {
+pub(crate) fn check_text(field: &str, value: &str) -> Result<(), MetadataError> {
     if value.trim().is_empty() {
         return Err(MetadataError::Empty(field.to_string()));
     }

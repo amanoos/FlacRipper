@@ -5,11 +5,13 @@
 //! goes into tags and into file names (after they are made safe for Windows), never into a
 //! command, a URL or a format string.
 
+mod cdtext;
 mod file;
 mod model;
 mod names;
 mod tags;
 
+pub use cdtext::{album_from_cdtext, template_json};
 pub use file::{parse_metadata, sha256_hex, MetadataError};
 pub use model::{Album, Track};
 pub use names::{

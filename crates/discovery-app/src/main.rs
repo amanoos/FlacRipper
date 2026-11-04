@@ -1,6 +1,7 @@
 mod accuraterip_cmd;
 mod ctdb_cmd;
 mod encode_cmd;
+mod metadata_cmd;
 mod probe;
 mod read_test;
 mod report_cmd;
@@ -128,6 +129,37 @@ enum Cmd {
         /// The saved database file (dBAR-...bin) for this disc
         #[arg(long)]
         entry: PathBuf,
+    },
+    /// Write a metadata file to fill in (album, artist, titles) for the disc in the drive. Reads
+    /// the table of contents, and the CD-Text with --cd-text; makes no network request.
+    #[command(name = "metadata-template")]
+    MetadataTemplate {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// The metadata file to write
+        #[arg(long, default_value = "album.json")]
+        out: PathBuf,
+        /// Fill in what the disc's CD-Text carries (reading it can take several seconds)
+        #[arg(long)]
+        cd_text: bool,
+        /// Replace an existing file instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Check a metadata file and show the tags and file paths it would give. Reads files only;
+    /// makes no network request and needs no drive.
+    #[command(name = "metadata-check")]
+    MetadataCheck {
+        /// The metadata file
+        #[arg(long)]
+        metadata: PathBuf,
+        /// The disc has audio tracks 1 to this number (default: the tracks the file lists)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+        tracks: Option<u8>,
+        /// The output folder the paths are checked against
+        #[arg(long, default_value = "rips")]
+        out: PathBuf,
     },
     /// Print the CTDB (CUETools database) disc ID and lookup URL of the disc in the drive. Reads
     /// the table of contents only; makes no network request.
@@ -366,6 +398,44 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Cmd::MetadataTemplate {
+            drive,
+            out,
+            cd_text,
+            overwrite,
+        } => match metadata_cmd::run_template(&metadata_cmd::TemplateArgs {
+            drive,
+            out,
+            cd_text,
+            overwrite,
+        }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::MetadataCheck {
+            metadata,
+            tracks,
+            out,
+        } => match metadata_cmd::run_check(&metadata_cmd::CheckArgs {
+            metadata,
+            tracks,
+            out_dir: out,
+        }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
         Cmd::CtdbId { drive } => match ctdb_cmd::run_ids(drive) {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {

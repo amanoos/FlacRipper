@@ -14,6 +14,7 @@ clap = { version = "4.6.7", features = ["derive"] }
 drive-characterization = { version = "0.1.0", path = "../drive-characterization" }
 drive-discovery = { version = "0.1.0", path = "../drive-discovery" }
 flac-output = { version = "0.1.0", path = "../flac-output" }
+metadata = { version = "0.1.0", path = "../metadata" }
 mmc-transport = { version = "0.1.0", path = "../mmc-transport" }
 offset-fetch = { version = "0.1.0", path = "../offset-fetch" }
 secure-rip = { version = "0.1.0", path = "../secure-rip" }

@@ -721,3 +721,70 @@ fn rip_ctdb_is_documented_and_cannot_be_combined_with_a_saved_response() {
         .expect("run discovery");
     assert_eq!(both.status.code(), Some(2), "{:?}", both.stderr);
 }
+
+#[test]
+fn metadata_check_shows_paths_and_tags_for_a_good_file_and_refuses_a_bad_one() {
+    let dir = scratch_dir("metadata-check");
+    std::fs::write(
+        dir.join("good.json"),
+        r#"{"title":"Album","artist":"Band","date":"1999","tracks":[{"number":1,"title":"One"},{"number":2,"title":"Two"}]}"#,
+    )
+    .unwrap();
+    let good = discovery()
+        .args(["metadata-check", "--tracks", "2", "--metadata"])
+        .arg(dir.join("good.json"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(good.status.code(), Some(0), "{:?}", good.stderr);
+    let text = String::from_utf8_lossy(&good.stdout);
+    assert!(text.contains("01 - One.flac"), "{text}");
+    assert!(text.contains("  TITLE=Two"), "{text}");
+
+    std::fs::write(
+        dir.join("bad.json"),
+        r#"{"title":"Album","artist":"Band","tracks":[]}"#,
+    )
+    .unwrap();
+    let bad = discovery()
+        .args(["metadata-check", "--tracks", "2", "--metadata"])
+        .arg(dir.join("bad.json"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(bad.status.code(), Some(2), "{:?}", bad.stderr);
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("track 1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_metadata_commands_are_documented_and_metadata_template_never_replaces_a_file() {
+    let help = discovery().arg("--help").output().expect("run discovery");
+    let text = String::from_utf8_lossy(&help.stdout);
+    for name in ["metadata-template", "metadata-check"] {
+        assert!(text.contains(name), "help was: {text}");
+    }
+    for sub in ["metadata-template", "metadata-check"] {
+        let out = discovery()
+            .args([sub, "--help"])
+            .output()
+            .expect("run discovery");
+        let flat = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(flat.contains("no network request"), "{sub}: {flat}");
+    }
+    // An existing file stops the command before the drive is touched.
+    let dir = scratch_dir("metadata-template");
+    std::fs::write(dir.join("album.json"), "keep me").unwrap();
+    let out = discovery()
+        .args(["metadata-template", "--drive", "G:", "--out"])
+        .arg(dir.join("album.json"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("album.json")).unwrap(),
+        "keep me"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
