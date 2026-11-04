@@ -238,7 +238,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/metadata/src/cdtext.rs`, `crates/discovery-app/src/metadata_cmd.rs`
 - [x] **M5: rip integration and log schema 1.5** (L) — `--metadata`, `--cd-text`, `--layout flat`; the `metadata` block; paths checked before any sector.
   - Files: `crates/discovery-app/src/{rip_cmd,main}.rs`, `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
-- [ ] **M6: hardware run, docs, acceptance** (S) — `docs/metadata-file.md`, `docs/acceptance-metadata.md`.
+- [x] **M6: hardware run, docs, acceptance** (S) — `docs/metadata-file.md`, `docs/acceptance-metadata.md`.
 
 ### Checkpoint 9: metadata-core complete (gate)
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cue-sheet or metadata-musicbrainz)
