@@ -43,3 +43,14 @@ The ID layout was found the same way: the cdtoc crate description left the buffe
 - **Discs with data tracks** (enhanced CDs) are refused for the ID, because their ID layout was not confirmed.
 - **Offsets.** A CRC only matches at the alignment of the entry's other rips. The DUD1N's +6 is unvalidated; the last track cannot take a positive offset on this drive (it will report `not_computed`).
 - **No `rip --all` hardware run with the new block**, and the ignored hardware suite was not re-run.
+
+## First live lookup (2026-11-03, with the owner's go-ahead)
+
+One request, made by hand with curl (not yet by the tool): `GET https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0:43435:65367:121400:150602:179057:203862:267415` (the URL `ctdb-id` prints for the DUD1N disc), user agent naming this tool, HTTPS only, no redirects, 30 s timeout, 8 MB cap. Answer: HTTP 200, 404 bytes, `text/xml`, saved as `tests/fixtures/ctdb/dud1n-lookup.xml` (the contents of the database are public domain). Nothing but the table of contents was sent.
+
+- **The disc is in CTDB:** one entry, confidence 32, `crc32` `2d082750`, seven track CRCs. The parser read the real answer correctly without changes (the real shape: an `entry` element with `confidence`, `crc32`, `trackcrcs`, `toc`, `syndrome`, `npar`, `stride` and `hasparity` attributes, and an empty `metadata` element).
+- **Track 2, no offset:** CRC32 `4827de72` against the entry's `a4109ef1`: `no_match`. Expected, because the alignment differs.
+- **Track 2, offset +6** (`rip --track 2 --offset 6 --ctdb-response ...`, secure, 21 933 sectors): CRC32 `a4109ef1` equals the entry's track 2 CRC. Result `matched`, confidence 32, recorded as `database` evidence in a schema 1.3 log that validates. This is the first match against a real database entry in the project.
+- **What it shows:** other people's rips of this pressing, at their alignment, produced the same audio as this rip at offset +6. That is independent evidence that +6 is the right offset for this drive and this pressing. It does not validate the offset: the log still says `validated_for_physical_drive: false`, because one disc and one pressing is the only evidence, and marking an offset validated is a separate step for the owner to decide.
+- **What it settles about the rules:** the per-track CRC for a middle track is the plain CRC32 of its audio (track 2 matched). First and last tracks are still unconfirmed, and the last track cannot be ripped at +6 on this drive.
+- **Not done:** the tool does not make this request itself yet (C6). The AccurateRip checksums of this +6 rip (v1 `8e585eeb`, v2 `887223ce`) have no database entry to be compared with.

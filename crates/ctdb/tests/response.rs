@@ -131,3 +131,39 @@ fn an_oversized_response_is_refused() {
         Err(ResponseError::TooLarge(_))
     ));
 }
+
+/// A real answer from the server for the DUD1N reference disc (7 audio tracks), saved by the
+/// first live lookup. The database contents are public domain.
+const REAL_ANSWER: &str = include_str!("../../../tests/fixtures/ctdb/dud1n-lookup.xml");
+
+#[test]
+fn a_real_server_answer_is_read_correctly() {
+    let r = parse_response(REAL_ANSWER, 7).unwrap();
+    assert_eq!(r.entries.len(), 1);
+    let e = &r.entries[0];
+    assert_eq!(e.confidence, 32);
+    assert_eq!(e.crc32, Some(0x2d08_2750));
+    assert_eq!(
+        e.track_crcs,
+        [
+            0x4b3d_f1de,
+            0xa410_9ef1,
+            0x5c30_ed5d,
+            0xda3f_ded0,
+            0x31f6_beae,
+            0x1ad5_136d,
+            0xc3a9_a2db
+        ]
+    );
+}
+
+#[test]
+fn a_real_answer_for_a_disc_of_another_size_is_refused() {
+    assert_eq!(
+        parse_response(REAL_ANSWER, 6),
+        Err(ResponseError::CrcCount {
+            expected: 6,
+            got: 7
+        })
+    );
+}
