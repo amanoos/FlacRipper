@@ -411,6 +411,7 @@ pub fn scan_disc(
     if c.ok_reads == 0 {
         return Err(ScanError::NoData(c.last_error));
     }
+    mark_shared_isrcs(&mut tracks);
     let mcn = decide(
         &mcn_values,
         is_valid_mcn,
@@ -424,4 +425,40 @@ pub fn scan_disc(
         mcn,
         reads: c.reads,
     })
+}
+
+/// An ISRC identifies one recording. When the same value is read on more than one track (some
+/// pressings carry a single ISRC across the whole disc) it is not a per-track fact, so it is not
+/// used for any of those tracks.
+fn mark_shared_isrcs(tracks: &mut [TrackScan]) {
+    let shared: Vec<String> = tracks
+        .iter()
+        .filter_map(|t| match &t.isrc {
+            Found::Present { value, .. } => Some(value.clone()),
+            _ => None,
+        })
+        .filter(|v| {
+            tracks
+                .iter()
+                .filter(|t| matches!(&t.isrc, Found::Present { value, .. } if value == v))
+                .count()
+                > 1
+        })
+        .collect();
+    for value in shared {
+        let numbers: Vec<String> = tracks
+            .iter()
+            .filter(|t| matches!(&t.isrc, Found::Present { value: v, .. } if *v == value))
+            .map(|t| t.number.to_string())
+            .collect();
+        let why = format!(
+            "the same ISRC {value} is read on tracks {}; an ISRC identifies one recording, so it is not used for any of them",
+            numbers.join(", ")
+        );
+        for t in tracks.iter_mut() {
+            if matches!(&t.isrc, Found::Present { value: v, .. } if *v == value) {
+                t.isrc = Found::Unreliable(why.clone());
+            }
+        }
+    }
 }

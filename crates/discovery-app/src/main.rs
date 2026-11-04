@@ -252,6 +252,29 @@ enum Cmd {
         #[arg(long, value_parser = probe::parse_drive)]
         drive: char,
     },
+    /// Read the disc's Q sub-channel (read-only, READ CD): where each track's pre-gap starts, each
+    /// track's ISRC and the catalogue number, all as the disc advertises them (CRC-checked, not
+    /// compared with any database). Prints a table and, with --out, saves a scan file for
+    /// `rip --subchannel` and `cue --subchannel`.
+    #[command(name = "subchannel")]
+    Subchannel {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// Save the scan to this file (JSON)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Replace an existing scan file instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Validate a saved sub-channel scan file and show it. Reads the file only; needs no drive.
+    #[command(name = "subchannel-check")]
+    SubchannelCheck {
+        /// The scan file written by `subchannel --out`
+        #[arg(long)]
+        scan: PathBuf,
+    },
     /// Print the MusicBrainz disc ID, lookup URL and disc page of the disc in the drive. Reads
     /// the table of contents only; makes no network request.
     #[command(name = "musicbrainz-id")]
@@ -576,6 +599,34 @@ fn main() -> ExitCode {
             flat: layout.as_deref() == Some("flat"),
             overwrite,
         }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::Subchannel {
+            drive,
+            out,
+            overwrite,
+        } => match subchannel_cmd::run_scan(&subchannel_cmd::ScanArgs {
+            drive,
+            out,
+            overwrite,
+        }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::SubchannelCheck { scan } => match subchannel_cmd::run_check(&scan) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS

@@ -371,3 +371,22 @@ impl FakeDisc {
         self.layout()
     }
 }
+
+#[test]
+fn one_isrc_on_several_tracks_is_not_used_for_any_of_them() {
+    // Some pressings carry a single ISRC across the whole disc. An ISRC identifies one
+    // recording, so it cannot be a per-track fact when two tracks show the same one.
+    let mut d = disc();
+    d.isrc.insert(1, "DEF057901270".to_string());
+    d.isrc.insert(2, "DEF057901270".to_string());
+    d.isrc.insert(3, "DEF057901271".to_string());
+    let layout = d.layout();
+    let scan = scan_disc(&mut d, &layout, &Limits::default()).unwrap();
+    for n in [1, 2] {
+        match isrc_of(&scan, n) {
+            Found::Unreliable(why) => assert!(why.contains("tracks 1, 2"), "{why}"),
+            other => panic!("track {n}: {other:?}"),
+        }
+    }
+    assert!(matches!(isrc_of(&scan, 3), Found::Present { value, .. } if value == "DEF057901271"));
+}
