@@ -81,6 +81,8 @@ pub fn sheet_plan(
             title: entry.title.clone(),
             performer: entry.artist.clone(),
             pre_emphasis,
+            isrc: None,
+            pregap_offset: None,
         });
     }
     let sheet = Sheet {
@@ -105,6 +107,8 @@ pub fn sheet_plan(
             .map(|t| t.number)
             .collect(),
         tracks,
+        catalog: None,
+        subchannel: false,
     };
     Ok((path, sheet))
 }

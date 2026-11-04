@@ -9,6 +9,8 @@ fn track(number: u8, file: &str, title: &str, performer: &str, pre: bool) -> She
         title: title.to_string(),
         performer: performer.to_string(),
         pre_emphasis: pre,
+        isrc: None,
+        pregap_offset: None,
     }
 }
 
@@ -39,6 +41,8 @@ fn full() -> Sheet {
                 true,
             ),
         ],
+        catalog: None,
+        subchannel: false,
     }
 }
 

@@ -9,6 +9,8 @@ fn sheet() -> Sheet {
         title: title.to_string(),
         performer: performer.to_string(),
         pre_emphasis: pre,
+        isrc: None,
+        pregap_offset: None,
     };
     Sheet {
         title: "Album".into(),
@@ -25,6 +27,8 @@ fn sheet() -> Sheet {
             track(2, "02 - Two \u{2665}.flac", "Two", "Guest", true),
             track(3, "03 - Three.flac", "Three", "Band", false),
         ],
+        catalog: None,
+        subchannel: false,
     }
 }
 

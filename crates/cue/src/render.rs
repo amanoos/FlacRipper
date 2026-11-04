@@ -51,10 +51,17 @@ pub fn render(sheet: &Sheet) -> String {
         lines.push(format!("REM TOTALDISCS {total}"));
     }
     lines.push(format!("REM COMMENT {}", quoted(&sheet.tool)));
-    lines.push(
-        "REM No INDEX 00, ISRC or CATALOG lines: this tool does not read the sub-channel."
-            .to_string(),
-    );
+    if sheet.subchannel {
+        lines.push(
+            "REM INDEX 00, ISRC and CATALOG lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database."
+                .to_string(),
+        );
+    } else {
+        lines.push(
+            "REM No INDEX 00, ISRC or CATALOG lines: this tool does not read the sub-channel."
+                .to_string(),
+        );
+    }
     if sheet.hidden_start_sectors > 0 {
         lines.push(format!(
             "REM Hidden audio before track 1, {} sectors ({}), was not ripped.",
@@ -69,15 +76,30 @@ pub fn render(sheet: &Sheet) -> String {
             numbers.join(", ")
         ));
     }
+    if let Some(catalog) = &sheet.catalog {
+        lines.push(format!("CATALOG {}", clean(catalog)));
+    }
     lines.push(format!("PERFORMER {}", quoted(&sheet.performer)));
     lines.push(format!("TITLE {}", quoted(&sheet.title)));
-    for track in &sheet.tracks {
-        lines.push(format!("FILE {} WAVE", quoted(&track.file)));
+    for (i, track) in sheet.tracks.iter().enumerate() {
+        // A pre-gap is the end of the previous track's file: the way EAC writes one file per
+        // track, the track and its INDEX 00 come first, then the track's own file with INDEX 01.
+        let gap = if i > 0 { track.pregap_offset } else { None };
+        if gap.is_none() {
+            lines.push(format!("FILE {} WAVE", quoted(&track.file)));
+        }
         lines.push(format!("  TRACK {:02} AUDIO", track.number));
         lines.push(format!("    TITLE {}", quoted(&track.title)));
         lines.push(format!("    PERFORMER {}", quoted(&track.performer)));
         if track.pre_emphasis {
             lines.push("    FLAGS PRE".to_string());
+        }
+        if let Some(isrc) = &track.isrc {
+            lines.push(format!("    ISRC {}", clean(isrc)));
+        }
+        if let Some(offset) = gap {
+            lines.push(format!("    INDEX 00 {}", msf(offset)));
+            lines.push(format!("FILE {} WAVE", quoted(&track.file)));
         }
         lines.push("    INDEX 01 00:00:00".to_string());
     }

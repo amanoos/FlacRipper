@@ -4,14 +4,18 @@ pub struct ParsedTrack {
     pub number: u8,
     /// `AUDIO`, `MODE1/2352` and so on.
     pub kind: String,
-    /// The file the track is in (the last `FILE` before it).
+    /// The file the track is in: the file of its `INDEX 01` (before that is read, the last
+    /// `FILE` before the `TRACK` line).
     pub file: String,
     pub title: Option<String>,
     pub performer: Option<String>,
     pub isrc: Option<String>,
     pub flags: Vec<String>,
-    /// `(index number, position in sectors from the start of the file)`.
+    /// `(index number, position in sectors from the start of the file that index is in)`.
     pub indexes: Vec<(u8, u32)>,
+    /// The file each entry of `indexes` is in. With one file per track and a pre-gap, `INDEX 00`
+    /// is in the previous track's file and `INDEX 01` in the track's own.
+    pub index_files: Vec<String>,
 }
 
 /// What a sheet says, as far as this tool needs to read it.
@@ -183,6 +187,7 @@ pub fn parse(text: &str) -> Result<ParsedSheet, ParseError> {
                     isrc: None,
                     flags: Vec::new(),
                     indexes: Vec::new(),
+                    index_files: Vec::new(),
                 });
             }
             "INDEX" => {
@@ -197,7 +202,14 @@ pub fn parse(text: &str) -> Result<ParsedSheet, ParseError> {
                 let number = number
                     .parse::<u8>()
                     .map_err(|_| err(line, format!("index number {number:?} is not a number")))?;
-                track.indexes.push((number, time(at, line)?));
+                let position = time(at, line)?;
+                if number == 1 {
+                    if let Some(current) = &file {
+                        track.file = current.clone();
+                    }
+                }
+                track.indexes.push((number, position));
+                track.index_files.push(file.clone().unwrap_or_default());
             }
             "FLAGS" => {
                 let w = words(rest, line)?;

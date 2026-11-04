@@ -8,6 +8,11 @@ pub struct SheetTrack {
     pub performer: String,
     /// The table of contents says the track was recorded with pre-emphasis.
     pub pre_emphasis: bool,
+    /// The track's ISRC, as the disc advertises it (from a sub-channel scan).
+    pub isrc: Option<String>,
+    /// Sectors from the start of the previous track's file to where this track's index 0 starts
+    /// (its pre-gap is the end of that file). Not used for track 1.
+    pub pregap_offset: Option<u32>,
 }
 
 /// A sheet for one disc whose audio tracks are separate files.
@@ -29,4 +34,9 @@ pub struct Sheet {
     /// Data tracks of the disc, not ripped.
     pub data_tracks: Vec<u8>,
     pub tracks: Vec<SheetTrack>,
+    /// The disc's catalogue number, as the disc advertises it (from a sub-channel scan).
+    pub catalog: Option<String>,
+    /// The `INDEX 00`, `ISRC` and `CATALOG` lines come from a sub-channel scan; the sheet says
+    /// so instead of saying the tool does not read the sub-channel.
+    pub subchannel: bool,
 }
