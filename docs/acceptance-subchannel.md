@@ -50,3 +50,4 @@ Scan file `reports/bb/scan.json` (not in the repository), DUD1N MDM2, 225 read c
 - **Catalogue number:** none seen.
 - **Pre-gaps:** found for 2 tracks (7 and 12, 268 sectors each); track 13 and track 1 have none; for 12 tracks the scan answered `unknown`: the Q time disagreed with the sector it had read by thousands of sectors (for example Q says sector 6022 where 11895 was read), so the tool refused to place a pre-gap. Why the drive returns such Q times on this disc is not known (not investigated); the refusal is the designed behaviour, but it means pre-gaps are often unavailable on this disc.
 - Still open: a pre-gap compared with an independent reference.
+- The owner does not have the BB King disc (the EAC sheet and log came with an album ripped earlier), so that comparison cannot be made. A pre-gap reference needs a disc the owner holds that also has an EAC (or similar) sheet from the same pressing.
