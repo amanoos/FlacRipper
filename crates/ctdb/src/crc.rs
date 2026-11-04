@@ -71,6 +71,67 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     stream.finish()
 }
 
+/// Frames CTDB leaves out at each end of the disc when it takes the disc's CRC32. Found by
+/// experiment: with this cut the CRC32 of a real 16-track disc's audio equals the entry id
+/// printed in its EAC log.
+pub const DISC_SKIP_FRAMES: usize = 5_880;
+
+/// The CRC32 CTDB keeps for a whole disc: the CRC32 of its audio (16-bit stereo, tracks in order)
+/// without the first and last [`DISC_SKIP_FRAMES`] frames. A disc with no more than twice that
+/// many frames has nothing left, and its value is that of empty input, zero.
+///
+/// It takes the audio in pieces; the last [`DISC_SKIP_FRAMES`] frames are held back until more
+/// audio arrives, so they never enter the CRC.
+#[derive(Debug, Clone)]
+pub struct DiscCrc {
+    crc: Crc32,
+    head_left: usize,
+    held: Vec<u8>,
+    bytes: u64,
+}
+
+const BYTES_PER_FRAME: usize = 4;
+
+impl Default for DiscCrc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DiscCrc {
+    pub fn new() -> Self {
+        DiscCrc {
+            crc: Crc32::new(),
+            head_left: DISC_SKIP_FRAMES * BYTES_PER_FRAME,
+            held: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        self.bytes += bytes.len() as u64;
+        let drop = self.head_left.min(bytes.len());
+        self.head_left -= drop;
+        bytes = &bytes[drop..];
+        self.held.extend_from_slice(bytes);
+        let keep = DISC_SKIP_FRAMES * BYTES_PER_FRAME;
+        if self.held.len() > keep {
+            let release = self.held.len() - keep;
+            self.crc.update(&self.held[..release]);
+            self.held.drain(..release);
+        }
+    }
+
+    /// All frames seen so far, including the ones left out.
+    pub fn frames(&self) -> u64 {
+        self.bytes / BYTES_PER_FRAME as u64
+    }
+
+    pub fn finish(&self) -> u32 {
+        self.crc.finish()
+    }
+}
+
 fn times(matrix: &[u32; 32], mut vector: u32) -> u32 {
     let mut sum = 0;
     let mut row = 0;

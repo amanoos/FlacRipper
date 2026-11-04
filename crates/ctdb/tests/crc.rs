@@ -1,6 +1,6 @@
 //! CRC32 against published check values, chunking, and combination.
 
-use ctdb::{combine_crc32, crc32, Crc32};
+use ctdb::{combine_crc32, crc32, Crc32, DiscCrc};
 
 /// Deterministic bytes without a random-number crate.
 fn bytes(len: usize, seed: u32) -> Vec<u8> {
@@ -72,4 +72,44 @@ fn many_parts_combine_in_order() {
         running = combine_crc32(running, crc32(p), p.len() as u64);
     }
     assert_eq!(running, crc32(&all));
+}
+
+#[test]
+fn the_disc_crc_leaves_out_the_first_and_last_5880_frames() {
+    let data = bytes(4 * 30_000, 11);
+    let skip = 5_880 * 4;
+    let expected = crc32(&data[skip..data.len() - skip]);
+    for chunk in [1usize, 3, 4, 588, 2352, 70_001, 120_000] {
+        let mut disc = DiscCrc::new();
+        for part in data.chunks(chunk) {
+            disc.update(part);
+        }
+        assert_eq!(disc.finish(), expected, "chunk {chunk}");
+    }
+}
+
+#[test]
+fn the_disc_crc_of_several_tracks_is_the_crc_of_the_joined_audio() {
+    let a = bytes(4 * 12_000, 21);
+    let b = bytes(4 * 9_000, 22);
+    let mut joined = a.clone();
+    joined.extend_from_slice(&b);
+    let skip = 5_880 * 4;
+    let mut disc = DiscCrc::new();
+    disc.update(&a);
+    disc.update(&b);
+    assert_eq!(disc.finish(), crc32(&joined[skip..joined.len() - skip]));
+    assert_eq!(disc.frames(), 21_000);
+}
+
+#[test]
+fn a_disc_too_short_to_have_anything_left_gives_the_empty_crc() {
+    for frames in [0usize, 1, 5_880, 11_759, 11_760] {
+        let mut disc = DiscCrc::new();
+        disc.update(&bytes(4 * frames, 5));
+        assert_eq!(disc.finish(), 0, "{frames} frames");
+    }
+    let mut disc = DiscCrc::new();
+    disc.update(&bytes(4 * 11_761, 5));
+    assert_ne!(disc.finish(), 0);
 }

@@ -145,6 +145,27 @@ pub fn run_ids(drive: char) -> Result<(), Failure> {
     Ok(())
 }
 
+// ---- ctdb-crc ----
+
+/// The CTDB whole-disc CRC32 of FLAC track files given in disc order.
+pub fn run_disc_crc(files: &[PathBuf]) -> Result<String, Failure> {
+    let mut disc = ctdb::DiscCrc::new();
+    for path in files {
+        let pcm = flac_output::decode_pcm(path)
+            .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?;
+        disc.update(&pcm);
+    }
+    Ok(format!(
+        "Whole-disc CRC32 (the CTDB rule: the first and last {} frames are left out): {:08x}\n\
+         Over {} frames from {} track file(s), in the order given. It can only match a database \
+         entry if these are all the disc's audio tracks, in disc order, at the entry's alignment.\n",
+        ctdb::DISC_SKIP_FRAMES,
+        disc.finish(),
+        disc.frames(),
+        files.len()
+    ))
+}
+
 // ---- ctdb-check ----
 
 pub struct CheckArgs {

@@ -655,3 +655,40 @@ fn ctdb_check_rejects_missing_files_and_an_old_log_with_the_usage_exit_code() {
     assert_eq!(bad_drive.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ctdb_crc_gives_the_disc_crc_of_flac_tracks_given_in_disc_order() {
+    let dir = scratch_dir("ctdb-crc");
+    let p1: Vec<u8> = (0..80_000).map(|i| (i * 7 % 251) as u8).collect();
+    let p2: Vec<u8> = (0..80_000).map(|i| (i * 11 % 241) as u8).collect();
+    for (name, pcm) in [("a", &p1), ("b", &p2)] {
+        std::fs::write(dir.join(format!("{name}.pcm")), pcm).unwrap();
+        let enc = discovery()
+            .args(["encode", "--pcm"])
+            .arg(dir.join(format!("{name}.pcm")))
+            .output()
+            .expect("run discovery");
+        assert_eq!(enc.status.code(), Some(0), "{:?}", enc.stderr);
+    }
+    let out = discovery()
+        .args(["ctdb-crc", "--flac"])
+        .arg(dir.join("a.flac"))
+        .arg(dir.join("b.flac"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    // zlib.crc32 of the two tracks joined, without the first and last 5880 frames.
+    assert!(text.contains("f15ef029"), "{text}");
+    assert!(text.contains("40000 frames"), "{text}");
+
+    let bad = discovery()
+        .args(["ctdb-crc", "--flac"])
+        .arg(dir.join("a.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(bad.status.code(), Some(2), "{:?}", bad.stderr);
+    let none = discovery().arg("ctdb-crc").output().expect("run discovery");
+    assert_eq!(none.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

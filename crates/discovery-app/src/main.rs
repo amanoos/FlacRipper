@@ -137,6 +137,14 @@ enum Cmd {
         #[arg(long, value_parser = probe::parse_drive)]
         drive: char,
     },
+    /// Compute the CTDB whole-disc CRC32 of FLAC track files (16-bit stereo 44.1 kHz) given in
+    /// disc order, for example another ripper's files, to compare with its log. Reads files only.
+    #[command(name = "ctdb-crc")]
+    CtdbCrc {
+        /// Every audio track of the disc as a FLAC file, in disc order
+        #[arg(long, num_args = 1.., required = true)]
+        flac: Vec<PathBuf>,
+    },
     /// Compare a finished rip log with a saved CTDB response (XML) for the disc. Reads files
     /// only; makes no network request.
     #[command(name = "ctdb-check")]
@@ -353,6 +361,16 @@ fn main() -> ExitCode {
         }
         Cmd::CtdbId { drive } => match ctdb_cmd::run_ids(drive) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::CtdbCrc { flac } => match ctdb_cmd::run_disc_crc(&flac) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
             Err(failure) => {
                 eprintln!("error: {failure}");
                 ExitCode::from(read_test::exit_code(&failure))
