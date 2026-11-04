@@ -250,7 +250,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
 - [x] **U3: `rip --all --cue` and the `cue` command** (M) — sheet written after the last track, checked before any read; refused without `--flac` and metadata.
   - Files: `crates/discovery-app/src/{cue_cmd,rip_cmd,main}.rs`
-- [ ] **U4: hardware run, docs, acceptance** (S) — `docs/cue-sheet.md`, `docs/acceptance-cue.md`.
+- [x] **U4: hardware run, docs, acceptance** (S) — `docs/cue-sheet.md`, `docs/acceptance-cue.md`.
 
 ### Checkpoint 10: cue-sheet complete (gate)
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (metadata-musicbrainz, or sub-channel reading for index 00 / ISRC / MCN)
