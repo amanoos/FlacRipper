@@ -9,6 +9,7 @@ mod probe;
 mod read_test;
 mod report_cmd;
 mod rip_cmd;
+mod subchannel_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -241,6 +242,15 @@ enum Cmd {
         /// Replace an existing file instead of refusing
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Ask the drive for the Q sub-channel of a few sectors of the first audio track, each way
+    /// the tool can, and say whether the frames pass their CRC. Read-only (READ CD, the command
+    /// that reads audio); makes no network request.
+    #[command(name = "subchannel-probe")]
+    SubchannelProbe {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
     },
     /// Print the MusicBrainz disc ID, lookup URL and disc page of the disc in the drive. Reads
     /// the table of contents only; makes no network request.
@@ -566,6 +576,16 @@ fn main() -> ExitCode {
             flat: layout.as_deref() == Some("flat"),
             overwrite,
         }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::SubchannelProbe { drive } => match subchannel_cmd::run_probe(drive) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS

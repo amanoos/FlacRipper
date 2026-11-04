@@ -5,7 +5,11 @@
 //! disc advertises, with its CRC checked; it is never compared with a database.
 
 mod q;
+mod reader;
 
 pub use q::{
     abs_lba, decode_q, is_valid_isrc, is_valid_mcn, QData, QError, QFrame, QTrack, RAW_PW_BYTES,
+};
+pub use reader::{
+    probe, DriveQ, Layout, ProbeReport, ProbeSample, QSource, ReadError, PROBE_SECTORS,
 };

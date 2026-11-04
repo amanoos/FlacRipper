@@ -23,6 +23,7 @@ musicbrainz = { version = "0.1.0", path = "../musicbrainz" }
 musicbrainz-fetch = { version = "0.1.0", path = "../musicbrainz-fetch" }
 offset-fetch = { version = "0.1.0", path = "../offset-fetch" }
 secure-rip = { version = "0.1.0", path = "../secure-rip" }
+subchannel = { version = "0.1.0", path = "../subchannel" }
 serde_json = "1.0.154"
 
 [features]

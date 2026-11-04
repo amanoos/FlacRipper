@@ -1014,3 +1014,17 @@ fn cover_help_documents_the_contact_and_that_check_uses_no_network() {
         .expect("run discovery");
     assert!(String::from_utf8_lossy(&out.stdout).contains("no network"));
 }
+
+#[test]
+fn subchannel_probe_needs_a_drive_and_says_it_reads_only() {
+    let out = discovery()
+        .args(["subchannel-probe"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let out = discovery()
+        .args(["subchannel-probe", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Read-only"));
+}

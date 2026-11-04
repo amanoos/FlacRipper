@@ -6,4 +6,5 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+mmc-transport = { version = "0.1.0", path = "../mmc-transport" }
 thiserror = "2.0.21"
