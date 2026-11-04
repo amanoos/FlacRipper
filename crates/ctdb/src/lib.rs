@@ -6,5 +6,7 @@
 //! except a result that is tied to a matched CRC.
 
 mod crc;
+mod id;
 
 pub use crc::{combine_crc32, crc32, Crc32};
+pub use id::{ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, IdError};
