@@ -1,0 +1,9 @@
+[package]
+name = "subchannel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = "2.0.21"

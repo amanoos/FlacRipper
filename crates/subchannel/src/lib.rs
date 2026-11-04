@@ -1,0 +1,11 @@
+//! The Q sub-channel of an audio CD: decoding a frame, and the checks on the ISRC and the media
+//! catalogue number it can carry.
+//!
+//! Everything here works on byte slices; nothing talks to a drive. What a frame says is what the
+//! disc advertises, with its CRC checked; it is never compared with a database.
+
+mod q;
+
+pub use q::{
+    abs_lba, decode_q, is_valid_isrc, is_valid_mcn, QData, QError, QFrame, QTrack, RAW_PW_BYTES,
+};

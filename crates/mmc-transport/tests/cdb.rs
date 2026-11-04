@@ -135,3 +135,19 @@ fn write_erase_format_and_eject_opcodes_are_rejected() {
         assert!(!is_allowed(op), "opcode {op:#04x} must be rejected");
     }
 }
+
+#[test]
+fn read_cd_sub_asks_for_the_raw_subchannel_with_or_without_user_data() {
+    let only = Cdb::read_cd_sub(0x0001_0203, 5, false);
+    assert_eq!(
+        only.as_bytes(),
+        &[0xBE, 0x04, 0x00, 0x01, 0x02, 0x03, 0, 0, 5, 0x00, 0x01, 0]
+    );
+    let with = Cdb::read_cd_sub(16, 1, true);
+    assert_eq!(
+        with.as_bytes(),
+        &[0xBE, 0x04, 0, 0, 0, 16, 0, 0, 1, 0x10, 0x01, 0]
+    );
+    // The same opcode the allowlist already holds: nothing new is sent to the drive.
+    assert!(is_allowed(only.opcode()));
+}

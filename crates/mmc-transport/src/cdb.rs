@@ -88,6 +88,24 @@ impl Cdb {
         Self::from_array(b)
     }
 
+    /// READ CD for CD-DA sectors with the raw P-W sub-channel (96 bytes per sector). With
+    /// `user_data` the 2352 audio bytes come first in each sector; without, only the 96
+    /// sub-channel bytes are returned. Same opcode as [`Cdb::read_cd`].
+    ///
+    /// # Panics
+    /// If `blocks` does not fit in 24 bits.
+    pub fn read_cd_sub(lba: u32, blocks: u32, user_data: bool) -> Self {
+        assert!(blocks <= 0x00FF_FFFF, "READ CD transfer length is 24 bits");
+        let mut b = [0u8; 12];
+        b[0] = op::READ_CD;
+        b[1] = 0x01 << 2; // expected sector type: CD-DA
+        b[2..6].copy_from_slice(&lba.to_be_bytes());
+        b[6..9].copy_from_slice(&blocks.to_be_bytes()[1..]);
+        b[9] = if user_data { 0x10 } else { 0x00 };
+        b[10] = 0x01; // sub-channel selection: raw P-W
+        Self::from_array(b)
+    }
+
     pub fn read10(lba: u32, blocks: u16) -> Self {
         let mut b = Self::cdb10(op::READ_10);
         b[2..6].copy_from_slice(&lba.to_be_bytes());

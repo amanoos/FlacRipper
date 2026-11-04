@@ -279,7 +279,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [ ] **Checkpoint 12:** owner review of the cover-art module.
 
 ## Deliverable S: `subchannel` (spec: `SPEC-subchannel.md`, approved 2026-11-04)
-- [ ] **S1: `Cdb::read_cd_sub` and the Q decoder (frames, CRC, ISRC, MCN)** (M)
+- [x] **S1: `Cdb::read_cd_sub` and the Q decoder (frames, CRC, ISRC, MCN)** (M)
 - [ ] **S2: `subchannel-probe` and the characterization fact; hardware probe decides S3-S8** (M)
 - [ ] **S3: pre-gap search and ISRC/MCN gathering against a fake disc** (M)
 - [ ] **S4: scan file, `subchannel` and `subchannel-check` commands** (M)
