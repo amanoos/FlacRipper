@@ -17,7 +17,7 @@ discovery musicbrainz-lookup --response musicbrainz-<discid>.json [--drive G:] [
 - An existing `--out` file or saved answer is never replaced without `--overwrite`; the check happens before the request.
 
 ## What is sent
-To `https://musicbrainz.org/ws/2/discid/<disc id>?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+discids+labels`, and nothing else:
+To `https://musicbrainz.org/ws/2/discid/<disc id>?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+labels`, and nothing else:
 - the **disc ID** (derived from the table of contents, which is what identifies a disc), and with `--fuzzy` also the track offsets (`&toc=...`);
 - a `User-Agent` of the form `flacripper-discovery/<version> ( <your contact> )` and `Accept: application/json`.
 

@@ -84,14 +84,25 @@ pub enum FetchError {
     NotHttps(String),
     #[error("refusing {0}: a MusicBrainz lookup may only go to {LOOKUP_PREFIX}")]
     NotMusicBrainz(String),
-    #[error("the server answered with HTTP status {0}")]
-    Status(u16),
+    #[error(
+        "the server answered with HTTP status {status}{}",
+        message_suffix(message)
+    )]
+    Status { status: u16, message: String },
     #[error("the answer is larger than {0} bytes")]
     TooLarge(u64),
     #[error("the answer is not text")]
     NotText,
     #[error("could not fetch the answer: {0}")]
     Network(String),
+}
+
+fn message_suffix(message: &str) -> String {
+    if message.is_empty() {
+        String::new()
+    } else {
+        format!(": {message}")
+    }
 }
 
 /// Plain http is allowed only to the machine itself, so tests can use a local server.
@@ -118,6 +129,7 @@ pub fn fetch_text(
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(limits.timeout))
         .user_agent(contact.user_agent())
+        .http_status_as_error(false)
         .https_only(!loopback)
         .max_redirects(0)
         .build()
@@ -126,14 +138,21 @@ pub fn fetch_text(
         .get(url)
         .header("Accept", "application/json")
         .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(code) => FetchError::Status(code),
-            other => FetchError::Network(other.to_string()),
-        })?;
+        .map_err(|e| FetchError::Network(e.to_string()))?;
     // Without redirects a 3xx comes back as a response; it is not an answer.
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(FetchError::Status(status));
+        // The server's own explanation (MusicBrainz sends a short JSON error), kept short.
+        let message = response
+            .body_mut()
+            .with_config()
+            .limit(2000)
+            .read_to_string()
+            .unwrap_or_default();
+        return Err(FetchError::Status {
+            status,
+            message: message.trim().to_string(),
+        });
     }
     let bytes = response
         .body_mut()

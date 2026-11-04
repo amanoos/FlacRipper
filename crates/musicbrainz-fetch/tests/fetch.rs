@@ -99,7 +99,7 @@ fn an_error_status_a_redirect_and_a_non_text_answer_are_refused() {
     );
     assert!(matches!(
         fetch_text(&url, &contact(), &FetchLimits::default()),
-        Err(FetchError::Status(503))
+        Err(FetchError::Status { status: 503, .. })
     ));
     let (url, _r) = serve_once(
         b"HTTP/1.1 302 Found\r\nLocation: https://elsewhere.example/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -111,6 +111,26 @@ fn an_error_status_a_redirect_and_a_non_text_answer_are_refused() {
         fetch_text(&url, &contact(), &FetchLimits::default()),
         Err(FetchError::NotText)
     ));
+}
+
+#[test]
+fn a_rejected_request_reports_what_the_server_said() {
+    let body = br#"{"error":"Invalid inc parameter: discids"}"#;
+    let mut response = format!(
+        "HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Content-Length: {}
+Connection: close
+
+",
+        body.len()
+    )
+    .into_bytes();
+    response.extend_from_slice(body);
+    let (url, _r) = serve_once(response);
+    let err = fetch_text(&url, &contact(), &FetchLimits::default()).unwrap_err();
+    assert!(matches!(err, FetchError::Status { status: 400, .. }));
+    assert!(err.to_string().contains("Invalid inc parameter"), "{err}");
 }
 
 #[test]

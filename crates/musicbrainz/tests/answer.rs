@@ -123,6 +123,22 @@ fn a_release_without_a_title_or_artist_is_skipped_not_guessed() {
     assert!(found.is_empty());
 }
 
+const NO_DISC_LISTS: &str = r#"{"releases": [{"id": "99999999-9999-4999-8999-999999999999",
+    "title": "Plain", "artist-credit": [{"name": "Plain Artist", "joinphrase": ""}],
+    "media": [{"position": 1, "tracks": [{"position": 1, "title": "A"}, {"position": 2, "title": "B"}]},
+              {"position": 2, "tracks": [{"position": 1, "title": "C"}, {"position": 2, "title": "D"}, {"position": 3, "title": "E"}]}]}]}"#;
+
+#[test]
+fn an_answer_without_disc_lists_uses_the_medium_with_the_right_track_count() {
+    // The disc-ID service returns only releases that carry the disc; when the media do not say
+    // which disc they carry, the medium with the right number of tracks is the one.
+    let found = parse_answer(NO_DISC_LISTS, DISC, &[1, 2, 3]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].tracks[0].title, "C");
+    assert_eq!((found[0].disc, found[0].disc_total), (2, 2));
+    assert!(!found[0].approximate);
+}
+
 const APPROXIMATE: &str = r#"{"releases": [{"id": "66666666-6666-4666-8666-666666666666",
     "title": "Near Match", "artist-credit": [{"name": "Near Artist", "joinphrase": ""}],
     "media": [{"position": 1, "discs": [{"id": "SomeOtherDiscIdSomeOtherDiscI-"}],

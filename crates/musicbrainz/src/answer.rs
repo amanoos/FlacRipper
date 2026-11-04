@@ -160,9 +160,21 @@ fn candidate_from(
             .any(|d| text(d, "id") == Some(disc_id));
         carries.then_some((i, m))
     });
-    let approximate = exact.is_none();
+    // Media that do not list discs at all (the request does not ask for them) cannot be told
+    // apart by disc ID; the service returned this release for the ID, so the medium with the
+    // right number of tracks is taken.
+    let lists_discs = media.iter().any(|m| m.get("discs").is_some());
+    let by_count = || {
+        media.iter().enumerate().find(|(_, m)| {
+            m.get("tracks")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.len() == audio_tracks.len())
+        })
+    };
+    let approximate = exact.is_none() && lists_discs;
     let (position, medium) = match exact {
         Some(found) => found,
+        None if !lists_discs => by_count()?,
         None if fuzzy => media.iter().enumerate().find(|(_, m)| {
             m.get("tracks")
                 .and_then(Value::as_array)

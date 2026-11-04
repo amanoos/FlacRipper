@@ -25,3 +25,6 @@ Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: 
 - `--fuzzy` against the real service.
 - Discs with a data track (refused by design).
 - Rate limit: one request per run, nothing enforces a gap between separate runs.
+
+## First live request (2026-11-04)
+One request, approved by the owner, for the second test disc (`TpR_G7JiCujOrukJb2G0ZszWBbE-`) with `inc=artist-credits+recordings+release-groups+discids+labels`: **MusicBrainz answered HTTP 400**; nothing was written. The tool then threw the error text away, so the cause was not seen. Changes after it: a rejected request now reports the server's message; `discids` was dropped from `inc` (the likely cause, unconfirmed), and an answer whose media list no discs falls back to the medium with the right track count. A second request needs the owner's approval.

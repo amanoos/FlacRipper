@@ -9,7 +9,7 @@ const SERVICE: &str = "https://musicbrainz.org/ws/2/discid/";
 /// The lookup for one disc ID, with the fields the album file needs.
 pub fn lookup_url(disc_id: &str) -> String {
     format!(
-        "{SERVICE}{disc_id}?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+discids+labels"
+        "{SERVICE}{disc_id}?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+labels"
     )
 }
 

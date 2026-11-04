@@ -128,7 +128,7 @@ fn the_url_asks_for_the_disc_and_nothing_else() {
     let id = "TpR_G7JiCujOrukJb2G0ZszWBbE-";
     assert_eq!(
         lookup_url(id),
-        "https://musicbrainz.org/ws/2/discid/TpR_G7JiCujOrukJb2G0ZszWBbE-?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+discids+labels"
+        "https://musicbrainz.org/ws/2/discid/TpR_G7JiCujOrukJb2G0ZszWBbE-?fmt=json&cdstubs=no&inc=artist-credits+recordings+release-groups+labels"
     );
     assert_eq!(
         cdtoc_page(id),
