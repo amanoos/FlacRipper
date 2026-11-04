@@ -528,6 +528,7 @@ fn make_flac(
         level: flac.level,
         tags,
         overwrite: args.overwrite,
+        picture: None,
     };
     if let Some(parent) = p.flac.parent() {
         // A folder that cannot be made shows up as the encoder's own error, recorded below.

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use flac_codec::byteorder::LittleEndian;
 use flac_codec::encode::{FlacByteWriter, Options};
+use flac_codec::metadata::{blocks_of, Picture, PictureType};
 use sha2::{Digest, Sha256};
 
 use crate::verify::{decode_digest, hex};
@@ -19,6 +20,9 @@ pub struct EncodeOptions {
     pub tags: Vec<(String, String)>,
     /// Replace an existing output file.
     pub overwrite: bool,
+    /// A JPEG or PNG to store as the front cover (a PICTURE block). It is read back and compared
+    /// before the file is kept.
+    pub picture: Option<Vec<u8>>,
 }
 
 impl Default for EncodeOptions {
@@ -27,6 +31,7 @@ impl Default for EncodeOptions {
             level: 5,
             tags: Vec::new(),
             overwrite: false,
+            picture: None,
         }
     }
 }
@@ -72,6 +77,9 @@ pub fn encode_and_verify_with(
 
     let partial = partial_path(out);
     let source = write_flac(pcm, &partial, len, options)?;
+    if let Some(image) = &options.picture {
+        check_picture(&partial, image)?;
+    }
     let Decoded {
         digest: decoded,
         decoder,
@@ -108,7 +116,11 @@ fn partial_path(out: &Path) -> PathBuf {
 }
 
 /// Encoder settings for a level: 0 is the library's fastest, 8 its smallest, 5 its default.
-fn flac_options(level: u8, tags: &[(String, String)]) -> Result<Options, FlacError> {
+fn flac_options(
+    level: u8,
+    tags: &[(String, String)],
+    picture: Option<&[u8]>,
+) -> Result<Options, FlacError> {
     let bad = |e: flac_codec::encode::OptionsError| FlacError::Encode(e.to_string());
     let mut options = match level {
         0 => Options::fast(),
@@ -120,8 +132,27 @@ fn flac_options(level: u8, tags: &[(String, String)]) -> Result<Options, FlacErr
     for (field, value) in tags {
         options = options.tag(field, value);
     }
+    if let Some(image) = picture {
+        let picture = Picture::new(PictureType::FrontCover, "", image)
+            .map_err(|e| FlacError::Picture(e.to_string()))?;
+        options = options.picture(picture);
+    }
     // The partial name is ours, so a leftover from an earlier failed run is replaced.
     Ok(options.overwrite())
+}
+
+/// The file must hold exactly one PICTURE block and its bytes must be the picture given.
+fn check_picture(flac: &Path, image: &[u8]) -> Result<(), FlacError> {
+    let found = blocks_of::<_, Picture>(flac)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| FlacError::Picture(format!("cannot read the picture back: {e}")))?;
+    match found.as_slice() {
+        [one] if one.data == image && one.picture_type == PictureType::FrontCover => Ok(()),
+        [] => Err(FlacError::Picture("the file has no picture block".into())),
+        _ => Err(FlacError::Picture(
+            "the picture in the file is not the one given".into(),
+        )),
+    }
 }
 
 /// Write `pcm` to `partial` as FLAC and return the length and SHA-256 of what was read.
@@ -131,7 +162,7 @@ fn write_flac(
     len: u64,
     options: &EncodeOptions,
 ) -> Result<PcmDigest, FlacError> {
-    let flac_options = flac_options(options.level, &options.tags)?;
+    let flac_options = flac_options(options.level, &options.tags, options.picture.as_deref())?;
     let mut writer =
         FlacByteWriter::<_, LittleEndian>::create_cdda(partial, flac_options, Some(len))
             .map_err(|e| FlacError::Encode(e.to_string()))?;

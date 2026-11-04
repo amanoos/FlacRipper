@@ -18,6 +18,8 @@ pub enum FlacError {
     BadLevel(u8),
     #[error("{} already exists; pass --overwrite to replace it", .0.display())]
     AlreadyExists(PathBuf),
+    #[error("the cover picture cannot be stored: {0}")]
+    Picture(String),
     #[error("encoding failed: {0}")]
     Encode(String),
     #[error("decoding the FLAC file failed: {0}")]

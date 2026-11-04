@@ -56,6 +56,7 @@ pub fn run(args: &EncodeArgs) -> Result<FlacReport, Failure> {
             format!("discovery {}", env!("CARGO_PKG_VERSION")),
         )],
         overwrite: args.overwrite,
+        picture: None,
     };
     eprintln!(
         "Encoding {} and decoding it again to check it...",
