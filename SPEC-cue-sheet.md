@@ -86,3 +86,7 @@ pub fn msf(sectors: u32) -> String;                     // 75 frames to the seco
 4. **Log:** an optional `cue` block (schema 1.6) in the last track's log of the run (recommended; one sheet per run). Or write a separate small `rip.json` for the album?
 5. **The `cue` command** for files that were already ripped: include it (recommended) or only `rip --all --cue`?
 6. **Quotes:** a double quote in a title becomes a single quote in the sheet only (the tags keep it). OK?
+
+## Decisions and changes after approval (2026-11-04)
+- **Approved as drafted** (user: "Approve as drafted"): all six questions as recommended: per-track files only with `INDEX 01 00:00:00` and no index 00, ISRC or catalogue number; `--cue` opt-in; UTF-8 without a byte-order mark and CRLF; an optional `cue` block (schema 1.6) in the last track's log of the run; the `cue` command for files already ripped; a double quote in a title becomes a single quote in the sheet only.
+- **Tasks:** U1 `cue` crate (model, MSF, render, reader); U2 rip log schema 1.6 `cue` block; U3 `rip --all --cue` and the `cue` command; U4 hardware run, docs, acceptance.
