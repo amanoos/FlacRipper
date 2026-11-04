@@ -42,3 +42,11 @@ Spec: `SPEC-subchannel.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2
 - The formatted-Q fallback was not built (the drive returns raw); a drive that cannot return raw sub-channel is reported, not worked around.
 - About 1 sector in 100-200 fails its Q CRC on this drive; the scan tolerates it, but a badly scratched disc may give "unknown" pre-gaps.
 - No third-party player or CUETools has read the new sheet layout.
+
+## Third hardware scan: a 16-track disc (2026-11-04)
+Scan file `reports/bb/scan.json` (not in the repository), DUD1N MDM2, 225 read commands, sub-channel read alone.
+- **It was not the disc the owner's EAC sheets describe.** Its track starts (0, 12007, 29255, ...; lead-out 317385) match neither the BB King `CD01` nor the `CD02` EAC log, so the comparison with the EAC `INDEX 00` values could not be made. Which disc this is was not established.
+- **Per-track ISRCs, first time from a real disc:** all 16 tracks carry a different, well-formed ISRC (`USMC16449162`, `USMC16449163`, `USMC16348806`, ...), 2 or 3 agreeing frames each. The tag path with distinct real ISRCs was not exercised by a rip; only the scan read them.
+- **Catalogue number:** none seen.
+- **Pre-gaps:** found for 2 tracks (7 and 12, 268 sectors each); track 13 and track 1 have none; for 12 tracks the scan answered `unknown`: the Q time disagreed with the sector it had read by thousands of sectors (for example Q says sector 6022 where 11895 was read), so the tool refused to place a pre-gap. Why the drive returns such Q times on this disc is not known (not investigated); the refusal is the designed behaviour, but it means pre-gaps are often unavailable on this disc.
+- Still open: a pre-gap compared with an independent reference.
