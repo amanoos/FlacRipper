@@ -484,6 +484,7 @@ fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog 
             &log.result.status,
             args.offset,
             log.offset.validated_for_physical_drive,
+            &log.database_summary(),
         ),
         overwrite: args.overwrite,
     };
@@ -1370,6 +1371,52 @@ mod tests {
             "no validated comment in the FLAC"
         );
         assert!(!text.contains("not validated"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_flac_comment_states_what_the_databases_said() {
+        // No database consulted.
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..args(&dir, 2)
+        };
+        rip(&disc, &CancelToken::new(), &a).unwrap();
+        let bytes = fs::read(dir.join("track02.flac")).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("no database was consulted"),
+            "no phrase in the FLAC"
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        // A CTDB match is stated, and the old claim of no check is gone.
+        let dir = scratch_dir();
+        let crcs = track_crcs();
+        let a = RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..with_response(&dir, 2, &response_xml(&[(9, [1, crcs[1], 3])]))
+        };
+        let disc = SimDisc::new(audio_disc());
+        rip(&disc, &CancelToken::new(), &a).unwrap();
+        let bytes = fs::read(dir.join("track02.flac")).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("CTDB matched (confidence 9)"),
+            "no CTDB phrase in the FLAC"
+        );
+        assert!(
+            !text.contains("no database"),
+            "the FLAC still says no database was used"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

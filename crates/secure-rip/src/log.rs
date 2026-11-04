@@ -385,6 +385,50 @@ impl RipLog {
         }
     }
 
+    /// What the databases said about this track, in a short phrase for the tags of the finished
+    /// file. A checksum that was computed but never looked up is not a consultation, and a miss
+    /// is reported as nothing found: it shows nothing either way.
+    pub fn database_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(a) = &self.accuraterip {
+            match a.result.as_str() {
+                "matched_v1" | "matched_v2" | "matched_v1_and_v2" => {
+                    let mut found = Vec::new();
+                    if let Some(c) = a.v1_confidence {
+                        found.push(format!("v1 checksum, confidence {c}"));
+                    }
+                    if let Some(c) = a.v2_confidence {
+                        found.push(format!("v2 checksum, confidence {c}"));
+                    }
+                    parts.push(format!("AccurateRip matched ({})", found.join("; ")));
+                }
+                "no_match" => parts.push("AccurateRip consulted, no match".to_string()),
+                "disc_not_in_database" => {
+                    parts.push("AccurateRip consulted, disc not in the database".to_string())
+                }
+                _ => {}
+            }
+        }
+        if let Some(c) = &self.ctdb {
+            match c.result.as_str() {
+                "matched" => parts.push(format!(
+                    "CTDB matched (confidence {})",
+                    c.confidence.unwrap_or(0)
+                )),
+                "no_match" => parts.push("CTDB consulted, no match".to_string()),
+                "disc_not_in_database" => {
+                    parts.push("CTDB consulted, disc not in the database".to_string())
+                }
+                _ => {}
+            }
+        }
+        if parts.is_empty() {
+            "no database was consulted".to_string()
+        } else {
+            parts.join("; ")
+        }
+    }
+
     /// Attach the FLAC record; the log becomes at least schema 1.1.
     pub fn with_flac(mut self, flac: FlacRecord) -> Self {
         self.raise_schema(SCHEMA_VERSION_FLAC);

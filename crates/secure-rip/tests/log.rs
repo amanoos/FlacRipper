@@ -1082,3 +1082,68 @@ fn the_markdown_states_what_the_ctdb_crc_covers() {
         "{text}"
     );
 }
+
+// ---- What the databases said, in words (used for the FLAC comment) ----
+
+#[test]
+fn the_database_summary_says_what_was_consulted_and_found() {
+    let none = log_for(&clean_result(), OffsetApplied::none());
+    assert_eq!(none.database_summary(), "no database was consulted");
+
+    // A computed but not looked up checksum is not a consultation.
+    let computed = none
+        .clone()
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record("not_looked_up"));
+    assert_eq!(computed.database_summary(), "no database was consulted");
+
+    let ctdb = ctdb_log("matched");
+    assert_eq!(ctdb.database_summary(), "CTDB matched (confidence 9)");
+
+    let ar =
+        log_for(&clean_result(), OffsetApplied::none()).with_accuraterip(ar_record("matched_v2"));
+    assert_eq!(
+        ar.database_summary(),
+        "AccurateRip matched (v2 checksum, confidence 5)"
+    );
+
+    let both = log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("matched_v1_and_v2"))
+        .with_ctdb(ctdb_record("matched"));
+    assert_eq!(
+        both.database_summary(),
+        "AccurateRip matched (v1 checksum, confidence 12; v2 checksum, confidence 5); CTDB matched (confidence 9)"
+    );
+}
+
+#[test]
+fn a_miss_is_reported_as_nothing_found_never_as_a_problem() {
+    let miss = log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("no_match"))
+        .with_ctdb(ctdb_record("disc_not_in_database"));
+    assert_eq!(
+        miss.database_summary(),
+        "AccurateRip consulted, no match; CTDB consulted, disc not in the database"
+    );
+    let mixed = log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record("no_match"));
+    assert_eq!(mixed.database_summary(), "CTDB consulted, no match");
+}
+
+#[test]
+fn the_database_summary_never_says_verified() {
+    for ar in AR_RESULTS {
+        for ct in CTDB_RESULTS {
+            let log = log_for(&clean_result(), OffsetApplied::none())
+                .with_accuraterip(ar_record(ar))
+                .with_ctdb(ctdb_record(ct));
+            let lower = log
+                .database_summary()
+                .to_lowercase()
+                .replace("accuraterip", "");
+            assert!(!lower.contains("verified"), "{ar} {ct}: {lower}");
+            assert!(!lower.contains("accurate"), "{ar} {ct}: {lower}");
+        }
+    }
+}
