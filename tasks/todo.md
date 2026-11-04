@@ -244,7 +244,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cue-sheet or metadata-musicbrainz)
 
 ## Deliverable B: `cue-sheet` (spec: `SPEC-cue-sheet.md`, approved 2026-11-04)
-- [ ] **U1: `cue` crate** (M) — sheet model, MSF, text rules, rendering, and a reader used by the tests.
+- [x] **U1: `cue` crate** (M) — sheet model, MSF, text rules, rendering, and a reader used by the tests.
   - Files: `crates/cue/{Cargo.toml,src/{lib,model,render,parse}.rs,tests/{render,parse}.rs}`
 - [ ] **U2: rip log schema 1.6 `cue` block** (S) — validator, Markdown, schema doc.
   - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
