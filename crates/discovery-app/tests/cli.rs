@@ -788,3 +788,56 @@ fn the_metadata_commands_are_documented_and_metadata_template_never_replaces_a_f
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rip_metadata_flags_are_documented_and_cannot_be_misused() {
+    let rip = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    let flat = String::from_utf8_lossy(&rip.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for flag in ["--metadata", "--cd-text", "--layout"] {
+        assert!(flat.contains(flag), "{flag}: {flat}");
+    }
+    // A file and CD-Text exclude each other.
+    let both = discovery()
+        .args([
+            "rip",
+            "--drive",
+            "G:",
+            "--track",
+            "2",
+            "--cd-text",
+            "--metadata",
+            "a.json",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(both.status.code(), Some(2), "{:?}", both.stderr);
+    // A layout means nothing without metadata, so it is refused instead of ignored.
+    let layout = discovery()
+        .args(["rip", "--drive", "G:", "--track", "2", "--layout", "flat"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(layout.status.code(), Some(2), "{:?}", layout.stderr);
+    assert!(String::from_utf8_lossy(&layout.stderr).contains("--layout"));
+    // An unknown layout is refused by the parser.
+    let tree = discovery()
+        .args([
+            "rip",
+            "--drive",
+            "G:",
+            "--track",
+            "2",
+            "--metadata",
+            "a.json",
+            "--layout",
+            "tree",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(tree.status.code(), Some(2));
+}

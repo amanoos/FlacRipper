@@ -242,6 +242,17 @@ enum Cmd {
         /// is never fetched by this tool)
         #[arg(long, conflicts_with = "ctdb")]
         ctdb_response: Option<PathBuf>,
+        /// Tag and name the FLAC files from this album metadata file (see metadata-template and
+        /// metadata-check)
+        #[arg(long, conflicts_with = "cd_text")]
+        metadata: Option<PathBuf>,
+        /// Tag and name the FLAC files from the disc's own CD-Text instead of a file
+        #[arg(long)]
+        cd_text: bool,
+        /// With metadata: `flat` keeps the plain trackNN.flac names (default: `album`, the folder
+        /// layout artist/year - album/NN - title.flac)
+        #[arg(long, value_parser = ["album", "flat"])]
+        layout: Option<String>,
         /// Ask the CTDB server about this disc (one HTTPS request to db.cue.tools, sending only
         /// the table of contents), keep the answer next to the rip and compare each track with
         /// it. A failed request never stops the rip
@@ -497,10 +508,17 @@ fn main() -> ExitCode {
             accuraterip_entry,
             ctdb_response,
             ctdb,
+            metadata,
+            cd_text,
+            layout,
             flac,
             flac_level,
             delete_pcm,
         } => {
+            if layout.is_some() && metadata.is_none() && !cd_text {
+                eprintln!("error: --layout only applies with --metadata or --cd-text");
+                return ExitCode::from(EXIT_USAGE);
+            }
             let args = rip_cmd::RipArgs {
                 // Unused by --all, which sets it for each track.
                 track: track.unwrap_or(0),
@@ -514,6 +532,9 @@ fn main() -> ExitCode {
                 ctdb_lookup: ctdb,
                 ctdb_downloaded: false,
                 ctdb_note: None,
+                metadata,
+                cd_text,
+                flat_layout: layout.as_deref() == Some("flat"),
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,

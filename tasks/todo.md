@@ -236,7 +236,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/metadata/src/tags.rs`, `crates/flac-output/src/tags.rs`, `crates/secure-rip/src/log.rs`
 - [x] **M4: CD-Text, `metadata-template`, `metadata-check`** (M)
   - Files: `crates/metadata/src/cdtext.rs`, `crates/discovery-app/src/metadata_cmd.rs`
-- [ ] **M5: rip integration and log schema 1.5** (L) — `--metadata`, `--cd-text`, `--layout flat`; the `metadata` block; paths checked before any sector.
+- [x] **M5: rip integration and log schema 1.5** (L) — `--metadata`, `--cd-text`, `--layout flat`; the `metadata` block; paths checked before any sector.
   - Files: `crates/discovery-app/src/{rip_cmd,main}.rs`, `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
 - [ ] **M6: hardware run, docs, acceptance** (S) — `docs/metadata-file.md`, `docs/acceptance-metadata.md`.
 

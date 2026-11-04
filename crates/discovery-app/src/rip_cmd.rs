@@ -11,8 +11,8 @@ use cd_extraction::{
     lba_to_frame, plan_read, PcmHasher, ReadPlan, SampleOffset, BYTES_PER_FRAME, FRAMES_PER_SECTOR,
 };
 use drive_characterization::{format_utc, SystemInfo, ToolInfo, ValidationSet};
-use drive_discovery::{probe_toc, read_inquiry, DriveInfo, Toc};
-use flac_output::{encode_and_verify, standard_tags, EncodeOptions, FlacError};
+use drive_discovery::{probe_disc, probe_toc, read_inquiry, CdText, DriveInfo, Toc};
+use flac_output::{encode_and_verify, rip_tags, standard_tags, EncodeOptions, FlacError};
 use mmc_transport::{
     cancel_on_ctrl_c, is_elevated, windows_device_info, windows_version, CancelToken,
     SptiTransport, Transport,
@@ -59,6 +59,12 @@ pub struct RipArgs {
     pub ctdb_downloaded: bool,
     /// A note about the lookup that `rip --all` made, for every track's log.
     pub ctdb_note: Option<String>,
+    /// An album metadata file that tags and names the FLAC files.
+    pub metadata: Option<PathBuf>,
+    /// Use the disc's own CD-Text as the album metadata instead of a file.
+    pub cd_text: bool,
+    /// Keep the plain `trackNN.flac` names even with metadata.
+    pub flat_layout: bool,
 }
 
 /// How the CTDB answer for a disc is fetched: the lookup URL in, the answer text or the reason
@@ -81,6 +87,8 @@ pub struct RipContext {
     pub system: SystemInfo,
     pub generated_utc: String,
     pub ctdb_fetch: CtdbFetcher,
+    /// The disc's CD-Text, read before the rip when `--cd-text` asks for it.
+    pub cd_text: Option<CdText>,
 }
 
 pub struct RipOutcome {
@@ -207,14 +215,14 @@ fn plan_track(toc: &Toc, leadout: u32, args: &RipArgs) -> Result<TrackPlan, Fail
 }
 
 /// Refuse to replace existing output unless `--overwrite` was given.
-fn check_outputs(args: &RipArgs) -> Result<(), Failure> {
+fn check_outputs(args: &RipArgs, flac_target: &Path) -> Result<(), Failure> {
     if args.overwrite {
         return Ok(());
     }
     let p = paths(&args.out_dir, args.track);
-    let mut outputs = vec![&p.pcm, &p.json, &p.markdown];
+    let mut outputs: Vec<&Path> = vec![&p.pcm, &p.json, &p.markdown];
     if args.flac.is_some() {
-        outputs.push(&p.flac);
+        outputs.push(flac_target);
     }
     for path in outputs {
         if path.exists() {
@@ -262,7 +270,9 @@ pub fn rip_track<T: Transport + ?Sized>(
         pre_emphasis,
         read: plan,
     } = plan_track(&toc, leadout, args)?;
-    check_outputs(args)?;
+    let resolved = resolve_metadata(args, &context, &toc)?;
+    let flac_path = flac_target(args, resolved.as_ref())?;
+    check_outputs(args, &flac_path)?;
     let entry = match &args.entry {
         Some(path) => {
             let entry = load_entry(path)?;
@@ -290,7 +300,8 @@ pub fn rip_track<T: Transport + ?Sized>(
         }
         (None, false) => (None, "file", None),
     };
-    let p = paths(&args.out_dir, args.track);
+    let mut p = paths(&args.out_dir, args.track);
+    p.flac = flac_path;
     fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
     let partial = open_new(&p.partial, true)
         .map_err(|e| Failure::Device(format!("cannot create {}: {e}", p.partial.display())))?;
@@ -440,9 +451,12 @@ pub fn rip_track<T: Transport + ?Sized>(
     if let Some(note) = lookup_note {
         log.notes.push(note);
     }
+    if let Some(r) = &resolved {
+        log = log.with_metadata(metadata_record(r, args));
+    }
     if let Some(flac) = &args.flac {
         if moved {
-            log = make_flac(log, &p, args, flac);
+            log = make_flac(log, &p, args, flac, resolved.as_ref());
         } else {
             log.notes
                 .push("no FLAC file was made: the run did not finish".to_string());
@@ -474,20 +488,44 @@ fn file_name(path: &Path) -> String {
 
 /// Encode the finished PCM to FLAC, decode it back, and record the result in the log. A failure
 /// is recorded, never hidden: the PCM stays, and a half-written file stays as `.flac.partial`.
-fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog {
+fn make_flac(
+    log: RipLog,
+    p: &Paths,
+    args: &RipArgs,
+    flac: &FlacArgs,
+    resolved: Option<&Resolved>,
+) -> RipLog {
     let tool = format!("{} {}", log.tool.name, log.tool.version);
-    let options = EncodeOptions {
-        level: flac.level,
-        tags: standard_tags(
+    let database = log.database_summary();
+    let tags = match resolved.and_then(|r| metadata::content_tags(&r.album, args.track)) {
+        Some(mut tags) => {
+            tags.extend(rip_tags(
+                &tool,
+                &log.result.status,
+                args.offset,
+                log.offset.validated_for_physical_drive,
+                &database,
+            ));
+            tags
+        }
+        None => standard_tags(
             args.track,
             &tool,
             &log.result.status,
             args.offset,
             log.offset.validated_for_physical_drive,
-            &log.database_summary(),
+            &database,
         ),
+    };
+    let options = EncodeOptions {
+        level: flac.level,
+        tags,
         overwrite: args.overwrite,
     };
+    if let Some(parent) = p.flac.parent() {
+        // A folder that cannot be made shows up as the encoder's own error, recorded below.
+        let _ = fs::create_dir_all(parent);
+    }
     eprintln!(
         "Encoding track {} to FLAC and decoding it again to check it...",
         args.track
@@ -508,7 +546,7 @@ fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog 
     };
     let record = match encode_and_verify(&p.pcm, &p.flac, &options) {
         Ok(report) if report.source.sha256 != source_sha256 => failed(
-            file_name(&p.flac),
+            relative_name(&p.flac, &args.out_dir),
             report.flac_bytes,
             Some(report.decoded.sha256),
             "the PCM file changed between the secure read and the encoding".to_string(),
@@ -519,7 +557,7 @@ fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog 
                 pcm_kept = fs::remove_file(&p.pcm).is_err();
             }
             FlacRecord {
-                file: file_name(&p.flac),
+                file: relative_name(&p.flac, &args.out_dir),
                 bytes: report.flac_bytes,
                 level: report.level,
                 encoder: report.encoder,
@@ -539,7 +577,12 @@ fn make_flac(log: RipLog, p: &Paths, args: &RipArgs, flac: &FlacArgs) -> RipLog 
                 FlacError::Mismatch { decoded, .. } => Some(decoded.sha256.clone()),
                 _ => None,
             };
-            failed(file_name(&partial), bytes, decoded, e.to_string())
+            failed(
+                relative_name(&partial, &args.out_dir),
+                bytes,
+                decoded,
+                e.to_string(),
+            )
         }
     };
     log.with_flac(record)
@@ -591,6 +634,7 @@ pub fn rip_all<T: Transport + ?Sized>(
     if let Some(path) = &base.ctdb_response {
         ctdb_cmd::load_response(path, ctdb_cmd::audio_track_count(&toc))?;
     }
+    let resolved = resolve_metadata(base, &context, &toc)?;
     // One request for the whole disc, before the first sector is read; every track then compares
     // with the saved answer.
     let mut base = base.clone();
@@ -619,7 +663,8 @@ pub fn rip_all<T: Transport + ?Sized>(
     for &track in &audio {
         let args = per_track(track);
         plan_track(&toc, leadout, &args)?;
-        check_outputs(&args)?;
+        let flac_path = flac_target(&args, resolved.as_ref())?;
+        check_outputs(&args, &flac_path)?;
     }
 
     let mut ripped = Vec::new();
@@ -715,6 +760,143 @@ fn join_numbers(numbers: &[u8]) -> String {
 }
 
 /// A short account of a finished rip for the terminal.
+/// The album metadata that tags and names the files of a run, and where it came from.
+struct Resolved {
+    album: metadata::Album,
+    source: MetadataSource,
+}
+
+enum MetadataSource {
+    File { path: String, sha256: String },
+    CdText,
+}
+
+/// Album metadata from the file or the disc's CD-Text, checked against the disc's audio tracks.
+/// Any problem stops the run here, before a sector is read.
+fn resolve_metadata(
+    args: &RipArgs,
+    context: &RipContext,
+    toc: &Toc,
+) -> Result<Option<Resolved>, Failure> {
+    let audio = crate::metadata_cmd::audio_tracks_of(toc);
+    match (&args.metadata, args.cd_text) {
+        (Some(_), true) => Err(Failure::Usage(
+            "--metadata and --cd-text cannot be combined".to_string(),
+        )),
+        (Some(path), false) => {
+            let (album, sha256) = crate::metadata_cmd::load_album(path, Some(&audio))?;
+            Ok(Some(Resolved {
+                album,
+                source: MetadataSource::File {
+                    path: path.display().to_string(),
+                    sha256,
+                },
+            }))
+        }
+        (None, true) => {
+            let cd = context.cd_text.as_ref().ok_or_else(|| {
+                Failure::Usage(
+                    "the disc has no CD-Text, or it could not be read; write a metadata file \
+                     instead (discovery metadata-template) and use --metadata"
+                        .to_string(),
+                )
+            })?;
+            let album = metadata::album_from_cdtext(cd, &audio)
+                .map_err(|e| Failure::Usage(e.to_string()))?;
+            Ok(Some(Resolved {
+                album,
+                source: MetadataSource::CdText,
+            }))
+        }
+        (None, false) => Ok(None),
+    }
+}
+
+/// Where this track's FLAC file goes: the album layout under the output folder when there is
+/// metadata (and `--layout flat` was not given), otherwise `trackNN.flac`.
+fn flac_target(args: &RipArgs, resolved: Option<&Resolved>) -> Result<PathBuf, Failure> {
+    match resolved {
+        Some(r) if !args.flat_layout => {
+            let relative = metadata::flac_relative_path(&r.album, args.track).ok_or_else(|| {
+                Failure::Usage(format!(
+                    "the metadata has no entry for track {}",
+                    args.track
+                ))
+            })?;
+            metadata::check_path_length(&args.out_dir, &relative)
+                .map_err(|e| Failure::Usage(e.to_string()))?;
+            Ok(args.out_dir.join(relative))
+        }
+        _ => Ok(args.out_dir.join(metadata::flat_flac_name(args.track))),
+    }
+}
+
+/// `path` relative to `dir`, with `/` between the parts, as the log records file names.
+fn relative_name(path: &Path, dir: &Path) -> String {
+    match path.strip_prefix(dir) {
+        Ok(rest) => rest
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => file_name(path),
+    }
+}
+
+/// The log's account of where the tags and the name came from.
+fn metadata_record(r: &Resolved, args: &RipArgs) -> secure_rip::MetadataRecord {
+    let a = &r.album;
+    let t = a
+        .track(args.track)
+        .expect("the metadata was checked against this track");
+    let (source, evidence, file, file_sha256) = match &r.source {
+        MetadataSource::File { path, sha256 } => (
+            "file",
+            "user_supplied",
+            Some(path.clone()),
+            Some(sha256.clone()),
+        ),
+        MetadataSource::CdText => ("cd-text", "advertised", None, None),
+    };
+    secure_rip::MetadataRecord {
+        source: source.to_string(),
+        evidence: evidence.to_string(),
+        file,
+        file_sha256,
+        layout: if args.flat_layout { "flat" } else { "album" }.to_string(),
+        album: secure_rip::MetadataAlbumRecord {
+            title: a.title.clone(),
+            artist: a.artist.clone(),
+            date: a.date.clone(),
+            genre: a.genre.clone(),
+            disc: a.disc,
+            disc_total: a.disc_total,
+            musicbrainz_release_id: a.musicbrainz_release_id.clone(),
+            musicbrainz_release_group_id: a.musicbrainz_release_group_id.clone(),
+        },
+        track: secure_rip::MetadataTrackRecord {
+            number: t.number,
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            musicbrainz_recording_id: t.musicbrainz_recording_id.clone(),
+        },
+    }
+}
+
+/// The disc's CD-Text, if `--cd-text` asked for it and the disc has it (reading it can take
+/// several seconds on some drives).
+fn read_cd_text<T: Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+    wanted: bool,
+) -> Option<CdText> {
+    if !wanted {
+        return None;
+    }
+    eprintln!("Reading the disc's CD-Text (this can take several seconds)...");
+    probe_disc(transport, cancel).cd_text.value
+}
+
 /// What asking CTDB about the disc produced.
 struct CtdbLookup {
     /// The usable answer, if there was one.
@@ -832,6 +1014,16 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
         c.unreadable,
         c.expected
     ));
+    if let Some(m) = &log.metadata {
+        let from = match (&m.file, m.source.as_str()) {
+            (Some(file), _) => format!("the file {file}"),
+            _ => "the disc's CD-Text".to_string(),
+        };
+        text.push_str(&format!(
+            "Metadata: {} - {} / {}, from {from}.\n",
+            m.album.artist, m.album.title, m.track.title
+        ));
+    }
     if let (true, Some(v)) = (
         log.offset.validated_for_physical_drive,
         &log.offset.validation,
@@ -916,6 +1108,7 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let cd_text = read_cd_text(&transport, &cancel, args.cd_text);
     let context = RipContext {
         drive: DriveInfo::from_parts(drive, inquiry, windows),
         tool: tool_info(),
@@ -926,6 +1119,7 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
         },
         generated_utc: format_utc(now),
         ctdb_fetch: real_ctdb_fetcher(),
+        cd_text,
     };
     let outcome = rip_track(&transport, &cancel, args, context)?;
     print!("{}", render_outcome(&outcome));
@@ -944,6 +1138,7 @@ pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let cd_text = read_cd_text(&transport, &cancel, args.cd_text);
     let context = RipContext {
         drive: DriveInfo::from_parts(drive, inquiry, windows),
         tool: tool_info(),
@@ -954,6 +1149,7 @@ pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
         },
         generated_utc: format_utc(now),
         ctdb_fetch: real_ctdb_fetcher(),
+        cd_text,
     };
     let all = rip_all(&transport, &cancel, args, context)?;
     print!("{}", render_all(&all));
@@ -1111,6 +1307,7 @@ mod tests {
             ctdb_fetch: std::sync::Arc::new(|url: &str| {
                 Err(format!("unexpected request to {url} in a test"))
             }),
+            cd_text: None,
         }
     }
 
@@ -1128,6 +1325,9 @@ mod tests {
             ctdb_lookup: false,
             ctdb_downloaded: false,
             ctdb_note: None,
+            metadata: None,
+            cd_text: false,
+            flat_layout: false,
         }
     }
 
@@ -2522,6 +2722,296 @@ mod tests {
             fs::read_to_string(saved_answer(&dir)).unwrap(),
             "older answer"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- Metadata: tags and names ----
+
+    const ALBUM_JSON: &str = r#"{"title":"Album","artist":"Band","date":"1999","genre":"Blues",
+        "tracks":[{"number":1,"title":"One"},{"number":2,"title":"Two","artist":"Guest"},
+                  {"number":3,"title":"Three"}]}"#;
+
+    fn with_metadata(dir: &Path, track: u8, json: &str) -> RipArgs {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("album.json");
+        fs::write(&path, json).unwrap();
+        RipArgs {
+            metadata: Some(path),
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..args(dir, track)
+        }
+    }
+
+    fn album_flac(dir: &Path, name: &str) -> PathBuf {
+        dir.join("Band").join("1999 - Album").join(name)
+    }
+
+    fn cd_text_of_the_disc() -> drive_discovery::CdText {
+        let track =
+            |number: u8, title: &str, performer: Option<&str>| drive_discovery::CdTextTrack {
+                number,
+                title: Some(title.to_string()),
+                performer: performer.map(str::to_string),
+            };
+        drive_discovery::CdText {
+            album_title: Some("Album".into()),
+            album_artist: Some("Band".into()),
+            tracks: vec![
+                track(1, "One", None),
+                track(2, "Two", Some("Guest")),
+                track(3, "Three", None),
+            ],
+            raw: vec![],
+        }
+    }
+
+    fn flac_text(path: &Path) -> String {
+        String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
+    }
+
+    #[test]
+    fn a_metadata_file_names_and_tags_the_flac_and_is_recorded() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = with_metadata(&dir, 2, ALBUM_JSON);
+        let outcome = rip(&disc, &CancelToken::new(), &a).unwrap();
+
+        let flac = album_flac(&dir, "02 - Two.flac");
+        assert!(flac.exists(), "the FLAC is in the album folder");
+        assert!(!dir.join("track02.flac").exists());
+        // The PCM and the logs stay in the output folder as working files.
+        assert!(dir.join("track02.pcm").exists() && dir.join("track02.rip.json").exists());
+        let text = flac_text(&flac);
+        for tag in [
+            "TITLE=Two",
+            "ARTIST=Guest",
+            "ALBUM=Album",
+            "ALBUMARTIST=Band",
+            "TRACKNUMBER=2",
+            "TRACKTOTAL=3",
+            "DATE=1999",
+            "GENRE=Blues",
+            "no database was consulted",
+        ] {
+            assert!(text.contains(tag), "the FLAC has no {tag}");
+        }
+        let log = &outcome.log;
+        assert_eq!(
+            log.flac.as_ref().unwrap().file,
+            "Band/1999 - Album/02 - Two.flac"
+        );
+        let m = log.metadata.as_ref().unwrap();
+        assert_eq!(m.source, "file");
+        assert_eq!(m.evidence, "user_supplied");
+        assert_eq!(m.layout, "album");
+        assert_eq!(
+            m.file_sha256.as_deref(),
+            Some(metadata::sha256_hex(ALBUM_JSON.as_bytes()).as_str())
+        );
+        assert_eq!((m.track.number, m.track.title.as_str()), (2, "Two"));
+        let json = log_json(&dir, "track02.rip.json");
+        assert_eq!(json["schema_version"], "1.5");
+        assert_eq!(validate_rip_log_json(&json), Ok(()));
+        assert!(render_outcome(&outcome).contains("Metadata:"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_flat_layout_keeps_the_old_name_but_still_tags() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flat_layout: true,
+            ..with_metadata(&dir, 2, ALBUM_JSON)
+        };
+        let outcome = rip(&disc, &CancelToken::new(), &a).unwrap();
+        assert!(dir.join("track02.flac").exists());
+        assert!(!dir.join("Band").exists());
+        assert!(flac_text(&dir.join("track02.flac")).contains("TITLE=Two"));
+        assert_eq!(outcome.log.flac.as_ref().unwrap().file, "track02.flac");
+        assert_eq!(outcome.log.metadata.as_ref().unwrap().layout, "flat");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cd_text_from_the_disc_names_and_tags_the_same_way_and_says_it_is_advertised() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            cd_text: true,
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..args(&dir, 2)
+        };
+        let ctx = RipContext {
+            cd_text: Some(cd_text_of_the_disc()),
+            ..context()
+        };
+        let outcome = rip_track(&disc, &CancelToken::new(), &a, ctx).unwrap();
+        let flac = dir.join("Band").join("Album").join("02 - Two.flac");
+        assert!(
+            flac.exists(),
+            "no date in CD-Text, so no year in the folder"
+        );
+        assert!(flac_text(&flac).contains("ARTIST=Guest"));
+        let m = outcome.log.metadata.as_ref().unwrap();
+        assert_eq!(
+            (m.source.as_str(), m.evidence.as_str()),
+            ("cd-text", "advertised")
+        );
+        assert!(m.file.is_none() && m.file_sha256.is_none());
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cd_text_that_is_not_there_stops_the_run_before_any_read() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            cd_text: true,
+            ..args(&dir, 2)
+        };
+        let err = rip(&disc, &CancelToken::new(), &a).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("metadata-template")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track02.pcm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_metadata_file_stops_the_run_before_any_read() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        // Track 3 has no entry.
+        let missing = r#"{"title":"A","artist":"B","tracks":[{"number":1,"title":"x"},{"number":2,"title":"y"}]}"#;
+        let err = rip(&disc, &CancelToken::new(), &with_metadata(&dir, 2, missing))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("track 3")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track02.pcm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_and_cd_text_together_are_refused() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            cd_text: true,
+            ..with_metadata(&dir, 2, ALBUM_JSON)
+        };
+        let err = rip(&disc, &CancelToken::new(), &a).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("cannot be combined")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_existing_album_file_stops_the_run_before_any_read_unless_overwrite() {
+        let dir = scratch_dir();
+        let target = album_flac(&dir, "02 - Two.flac");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, "older file").unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let a = with_metadata(&dir, 2, ALBUM_JSON);
+        let err = rip(&disc, &CancelToken::new(), &a).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("already exists")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "older file");
+
+        let a = RipArgs {
+            overwrite: true,
+            ..a
+        };
+        rip(&disc, &CancelToken::new(), &a).unwrap();
+        assert_ne!(fs::read(&target).unwrap(), b"older file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_that_would_be_too_long_stops_the_run_before_any_read() {
+        let disc = SimDisc::new(audio_disc());
+        let dir = scratch_dir();
+        let json_dir = dir.clone();
+        let a = with_metadata(&json_dir, 2, ALBUM_JSON);
+        let long = RipArgs {
+            out_dir: PathBuf::from(format!("E:\\{}", "d".repeat(230))),
+            ..a
+        };
+        let err = rip(&disc, &CancelToken::new(), &long).err().unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("240")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_tags_every_track_and_checks_every_target_before_the_first_read() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            metadata: Some({
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join("album.json"), ALBUM_JSON).unwrap();
+                dir.join("album.json")
+            }),
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..all_args(&dir)
+        };
+        // Track 3's file already exists: nothing is read, not even track 1.
+        let blocked = album_flac(&dir, "03 - Three.flac");
+        fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        fs::write(&blocked, "older file").unwrap();
+        let err = rip_all(&disc, &CancelToken::new(), &a, context())
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("already exists")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.join("track01.pcm").exists());
+
+        fs::remove_file(&blocked).unwrap();
+        let all = rip_all(&disc, &CancelToken::new(), &a, context()).unwrap();
+        assert_eq!(all.exit_code, 0);
+        for (name, title) in [
+            ("01 - One.flac", "One"),
+            ("02 - Two.flac", "Two"),
+            ("03 - Three.flac", "Three"),
+        ] {
+            assert!(
+                flac_text(&album_flac(&dir, name)).contains(&format!("TITLE={title}")),
+                "{name}"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
