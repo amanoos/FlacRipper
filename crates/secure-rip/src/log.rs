@@ -20,6 +20,8 @@ pub const SCHEMA_VERSION: &str = "1.0";
 pub const SCHEMA_VERSION_FLAC: &str = "1.1";
 /// Logs that carry an `accuraterip` block.
 pub const SCHEMA_VERSION_ACCURATERIP: &str = "1.2";
+/// Logs that carry a `ctdb` block.
+pub const SCHEMA_VERSION_CTDB: &str = "1.3";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackInfo {
@@ -220,6 +222,37 @@ pub struct AccurateRipRecord {
     pub meaning: String,
 }
 
+/// What a CTDB result means, in words. Always says what a miss does not mean.
+pub fn ctdb_meaning() -> &'static str {
+    "CTDB (the CUETools database) compares a CRC32 of this track with CRC32 values submitted by \
+     other people who ripped the same disc. A match shows they produced the same audio, which is \
+     independent evidence that this rip, at this offset, is right. No match, or a disc that is \
+     not in the database, shows nothing either way: the pressing or the alignment may differ. It \
+     is not a check of this tool's own reads."
+}
+
+/// The CTDB comparison for the ripped track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CtdbRecord {
+    /// The CTDB disc ID. Absent only when it could not be computed (`not_computed`).
+    pub toc_id: Option<String>,
+    /// The lookup URL for this disc (the only thing a lookup sends).
+    pub lookup_url: Option<String>,
+    /// This track's CRC32, eight lowercase hexadecimal digits.
+    pub crc32: Option<String>,
+    /// `not_looked_up`, `not_computed`, `matched`, `no_match` or `disc_not_in_database`.
+    pub result: String,
+    /// Highest number of submissions behind a matching entry.
+    pub confidence: Option<u32>,
+    /// `none` when no response was consulted, otherwise `file` or `downloaded`.
+    pub response_source: String,
+    /// Why nothing could be computed, when `result` is `not_computed`.
+    pub reason: Option<String>,
+    /// The sample offset applied to this output; a CRC only matches at the right one.
+    pub offset_samples: i32,
+    pub meaning: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
@@ -242,6 +275,9 @@ pub struct RipLog {
     /// Present only when AccurateRip IDs and checksums were handled (schema 1.2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accuraterip: Option<AccurateRipRecord>,
+    /// Present only when the CTDB CRC32 and lookup were handled (schema 1.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ctdb: Option<CtdbRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -316,6 +352,9 @@ impl RipLog {
     /// Attach the AccurateRip record; the log becomes schema 1.2. A match is the only thing that
     /// changes `external_verification`, and it is recorded as `database` evidence (a third-party
     /// reference agrees), never as `confirmed`, which is reserved for tests on the drive itself.
+    ///
+    /// Call this before [`RipLog::with_ctdb`]: it sets `external_verification` from this record
+    /// alone.
     pub fn with_accuraterip(mut self, record: AccurateRipRecord) -> Self {
         self.schema_version = SCHEMA_VERSION_ACCURATERIP.to_string();
         self.external_verification = match record.result.as_str() {
@@ -345,6 +384,44 @@ impl RipLog {
             ),
         };
         self.accuraterip = Some(record);
+        self
+    }
+
+    /// Attach the CTDB record; the log becomes schema 1.3. Like AccurateRip, a match is recorded
+    /// as `database` evidence, never `confirmed`. A match is added to any existing database
+    /// evidence; a miss never removes it.
+    pub fn with_ctdb(mut self, record: CtdbRecord) -> Self {
+        self.schema_version = SCHEMA_VERSION_CTDB.to_string();
+        let current = &self.external_verification;
+        self.external_verification = match record.result.as_str() {
+            "matched" => {
+                let text = format!(
+                    "matches the CTDB entry (CRC32, confidence {})",
+                    record.confidence.unwrap_or(0)
+                );
+                match (&current.value, current.evidence) {
+                    (Some(earlier), Evidence::Database) => Evidenced::new(
+                        Some(format!("{earlier}; {text}")),
+                        Evidence::Database,
+                        format!("{}; CTDB entry for this disc", current.source),
+                    ),
+                    _ => Evidenced::new(
+                        Some(text),
+                        Evidence::Database,
+                        "CTDB database entry for this disc, compared offline",
+                    ),
+                }
+            }
+            "no_match" | "disc_not_in_database" if current.evidence == Evidence::NotTested => {
+                Evidenced::new(
+                    None,
+                    Evidence::Unknown,
+                    "a CTDB response was consulted but gave no match; this shows nothing either way",
+                )
+            }
+            _ => current.clone(),
+        };
+        self.ctdb = Some(record);
         self
     }
 
@@ -468,6 +545,7 @@ impl RipLog {
             ),
             flac: None,
             accuraterip: None,
+            ctdb: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

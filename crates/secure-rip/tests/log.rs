@@ -5,10 +5,10 @@ use drive_characterization::{SystemInfo, ToolInfo};
 use drive_discovery::{parse_inquiry, DriveInfo};
 use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
-    accuraterip_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
+    accuraterip_meaning, ctdb_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
     validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
-    FlacRecord, LbaRange, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue,
-    SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
+    CtdbRecord, FlacRecord, LbaRange, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput,
+    SectorIssue, SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -686,5 +686,214 @@ fn the_markdown_reports_the_result_without_calling_anything_verified() {
 fn the_accuraterip_meaning_never_says_verified_and_says_what_a_miss_means() {
     let lower = accuraterip_meaning().to_lowercase();
     assert!(!lower.contains("verified"), "{lower}");
+    assert!(lower.contains("no match"), "{lower}");
+}
+
+// ---- CTDB block (schema 1.3) ----
+
+const CTDB_RESULTS: [&str; 5] = [
+    "not_looked_up",
+    "not_computed",
+    "matched",
+    "no_match",
+    "disc_not_in_database",
+];
+
+fn ctdb_record(result: &str) -> CtdbRecord {
+    let looked_up = !matches!(result, "not_looked_up" | "not_computed");
+    let computed = result != "not_computed";
+    CtdbRecord {
+        toc_id: computed.then(|| "UHHjeKZ6VdhU_ygPSSmGF0XT_ZQ-".to_string()),
+        lookup_url: computed.then(|| {
+            "https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0:100:200"
+                .to_string()
+        }),
+        crc32: computed.then(|| "11058cde".to_string()),
+        result: result.into(),
+        confidence: (result == "matched").then_some(9),
+        response_source: if looked_up { "file" } else { "none" }.into(),
+        reason: (result == "not_computed").then(|| "the last track at a positive offset".into()),
+        offset_samples: 0,
+        meaning: ctdb_meaning().into(),
+    }
+}
+
+/// An AccurateRip block that found nothing, then the CTDB block.
+fn ctdb_log(result: &str) -> RipLog {
+    log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record(result))
+}
+
+#[test]
+fn every_ctdb_result_makes_a_valid_schema_1_3_log() {
+    for result in CTDB_RESULTS {
+        let json = json_of(&ctdb_log(result));
+        assert_eq!(json["schema_version"], "1.3", "{result}");
+        assert_eq!(json["ctdb"]["result"], result);
+        assert_eq!(validate_rip_log_json(&json), Ok(()), "{result}");
+    }
+    // Without an AccurateRip block the log is still 1.3.
+    let alone = log_for(&clean_result(), OffsetApplied::none()).with_ctdb(ctdb_record("no_match"));
+    let json = json_of(&alone);
+    assert_eq!(json["schema_version"], "1.3");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+}
+
+#[test]
+fn a_log_without_a_ctdb_block_has_no_ctdb_key_and_keeps_its_version() {
+    let json = json_of(&ar_log("no_match"));
+    assert!(json.get("ctdb").is_none());
+    assert_eq!(json["schema_version"], "1.2");
+}
+
+#[test]
+fn a_ctdb_match_is_database_evidence_never_confirmed() {
+    let ev = &ctdb_log("matched").external_verification;
+    assert_eq!(ev.evidence.as_str(), "database");
+    let value = ev.value.as_deref().expect("a value");
+    assert!(value.contains("CTDB"), "{value}");
+    assert!(value.contains("confidence 9"), "{value}");
+    for result in CTDB_RESULTS.iter().filter(|r| **r != "matched") {
+        let ev = &ctdb_log(result).external_verification;
+        assert!(ev.value.is_none(), "{result}");
+        assert_ne!(ev.evidence.as_str(), "database", "{result}");
+        assert_ne!(ev.evidence.as_str(), "confirmed", "{result}");
+    }
+}
+
+#[test]
+fn a_ctdb_miss_does_not_undo_an_accuraterip_match_and_both_matches_are_named() {
+    let ar_only = log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("matched_v2"))
+        .with_ctdb(ctdb_record("no_match"));
+    let ev = &ar_only.external_verification;
+    assert_eq!(ev.evidence.as_str(), "database");
+    assert!(ev.value.as_deref().unwrap().contains("AccurateRip"));
+    assert_eq!(validate_rip_log_json(&json_of(&ar_only)), Ok(()));
+
+    let both = log_for(&clean_result(), OffsetApplied::none())
+        .with_accuraterip(ar_record("matched_v2"))
+        .with_ctdb(ctdb_record("matched"));
+    let value = both.external_verification.value.clone().unwrap();
+    assert!(
+        value.contains("AccurateRip") && value.contains("CTDB"),
+        "{value}"
+    );
+    assert_eq!(validate_rip_log_json(&json_of(&both)), Ok(()));
+}
+
+#[test]
+fn a_flac_block_keeps_a_schema_1_3_log_at_1_3() {
+    let log = ctdb_log("no_match");
+    let flac = flac_passed(&log);
+    assert_eq!(json_of(&log.with_flac(flac))["schema_version"], "1.3");
+}
+
+fn ctdb_mutated(result: &str, f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&ctdb_log(result));
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_ctdb_match_without_the_external_verification_to_go_with_it() {
+    let errors = ctdb_mutated("matched", |v| {
+        v["external_verification"]["evidence"] = "not_tested".into();
+        v["external_verification"]["value"] = Value::Null;
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("external_verification")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_database_evidence_when_neither_database_matched() {
+    let errors = ctdb_mutated("no_match", |v| {
+        v["external_verification"]["evidence"] = "database".into();
+        v["external_verification"]["value"] = "CTDB".into();
+    });
+    assert!(
+        errors.iter().any(|e| e.contains("external_verification")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_confidence_that_contradicts_the_ctdb_result() {
+    let errors = ctdb_mutated("matched", |v| v["ctdb"]["confidence"] = Value::Null);
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+    let errors = ctdb_mutated("matched", |v| v["ctdb"]["confidence"] = 0.into());
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["confidence"] = 3.into());
+    assert!(
+        errors.iter().any(|e| e.contains("confidence")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_an_unknown_ctdb_result_and_a_lookup_that_never_happened() {
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["result"] = "accurate".into());
+    assert!(errors.iter().any(|e| e.contains("result")), "{errors:?}");
+    let errors = ctdb_mutated("not_looked_up", |v| v["ctdb"]["result"] = "no_match".into());
+    assert!(
+        errors.iter().any(|e| e.contains("response_source")),
+        "{errors:?}"
+    );
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["response_source"] = "none".into());
+    assert!(
+        errors.iter().any(|e| e.contains("response_source")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_a_missing_id_url_crc_or_reason() {
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["toc_id"] = Value::Null);
+    assert!(errors.iter().any(|e| e.contains("toc_id")), "{errors:?}");
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["crc32"] = "xyz".into());
+    assert!(errors.iter().any(|e| e.contains("crc32")), "{errors:?}");
+    let errors = ctdb_mutated("no_match", |v| v["ctdb"]["lookup_url"] = Value::Null);
+    assert!(
+        errors.iter().any(|e| e.contains("lookup_url")),
+        "{errors:?}"
+    );
+    let errors = ctdb_mutated("not_computed", |v| v["ctdb"]["reason"] = Value::Null);
+    assert!(errors.iter().any(|e| e.contains("reason")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_ctdb_block_in_an_older_schema() {
+    let errors = ctdb_mutated("no_match", |v| v["schema_version"] = "1.2".into());
+    assert!(errors.iter().any(|e| e.contains("1.3")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_reports_the_ctdb_result_without_calling_anything_verified() {
+    for result in CTDB_RESULTS {
+        let text = render_rip_markdown(&ctdb_log(result));
+        assert!(text.contains("## CTDB"), "{text}");
+        assert!(text.contains(&format!("Result: {result}")), "{text}");
+        let lower = text.to_lowercase();
+        assert!(!lower.contains("ctdb verified"), "{text}");
+        assert!(!lower.contains("status: verified"), "{text}");
+    }
+    let matched = render_rip_markdown(&ctdb_log("matched"));
+    assert!(matched.contains("confidence 9"), "{matched}");
+}
+
+#[test]
+fn the_ctdb_meaning_never_says_verified_and_says_what_a_miss_means() {
+    let lower = ctdb_meaning().to_lowercase();
+    assert!(!lower.contains("verified"), "{lower}");
+    assert!(!lower.contains("accurate"), "{lower}");
     assert!(lower.contains("no match"), "{lower}");
 }

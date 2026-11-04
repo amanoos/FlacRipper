@@ -1,4 +1,4 @@
-# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block)
+# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block; 1.3 with a CTDB block)
 
 Written by `discovery rip` next to the PCM file as `<name>.json` (this schema) and `<name>.md` (the same facts for people). Produced by `secure_rip::RipLog`, checked by `secure_rip::validate_rip_log_json`. Spec: `SPEC-secure-rip.md`.
 
@@ -10,7 +10,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`). Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others). Major bump = breaking change, minor = additions |
 | `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
@@ -24,7 +24,8 @@ A track is called **secure** when every sector was read at least twice, with the
 | `output` | object | `file`, `bytes`, `sha256`, `crc32`, and `scope` (what the checksums cover) |
 | `external_verification` | fact | `{value, evidence, source}`, always `not_tested` |
 | `notes` | list of strings | Caveats such as incomplete cache flushes, silence written, partial output |
-| `accuraterip` | object, optional | Only in schema 1.2: the AccurateRip disc IDs, this track's checksums and the comparison result. See below |
+| `accuraterip` | object, optional | Only in schema 1.2 or later: the AccurateRip disc IDs, this track's checksums and the comparison result. See below |
+| `ctdb` | object, optional | Only in schema 1.3: the CTDB disc ID, this track's CRC32 and the comparison result. See below |
 | `flac` | object, optional | Only in schema 1.1 or later: the FLAC file made from the PCM and the result of decoding it back. See below |
 
 ## `result`
@@ -64,17 +65,32 @@ Spec: `SPEC-accuraterip.md` (Part A, offline; nothing here comes from a network 
 
 A match is the only thing that changes `external_verification`: it becomes `database` evidence (a third-party reference agrees) with a value naming the version and confidence. It is never `confirmed`, which stays reserved for tests on the physical drive. No match leaves the value empty with evidence `unknown`.
 
+## `ctdb` (schema 1.3, optional)
+
+Spec: `SPEC-ctdb.md` (offline; a `downloaded` response source exists only after the live lookup is built).
+
+- `toc_id`: the CTDB disc ID (28 characters, ending in `-`); `lookup_url`: the https URL a lookup uses (the TOC is the only thing it sends); `crc32`: this track's CRC32, eight lowercase hex digits. All three are absent only when `result` is `not_computed`.
+- `result`: `not_looked_up` (CRC computed, no response consulted), `not_computed` (with `reason`), `matched`, `no_match` (the disc has entries, none lists this CRC for this track) or `disc_not_in_database`.
+- `confidence`: the highest number of submissions behind an entry with this track's CRC; present exactly for `matched`, always above zero.
+- `response_source`: `none` when no response was consulted, otherwise `file` or `downloaded`.
+- `offset_samples`: the offset applied to this output. A CRC only matches at the right one.
+- `meaning`: what a match shows, and that a miss shows nothing either way.
+
+A match changes `external_verification` the same way an AccurateRip match does: `database` evidence naming the CTDB entry and confidence, added to any earlier database evidence. It is never `confirmed`. A miss never removes evidence an earlier check established.
+
 ## Validation rules
 
-1. Every required key is present and `schema_version` is `"1.0"` or `"1.1"`.
+1. Every required key is present and `schema_version` is `"1.0"`, `"1.1"`, `"1.2"` or `"1.3"`.
 2. `run_status` and `result.status` are from the lists above.
 3. `offset.validated_for_physical_drive` is `false` and `offset.samples` is an integer.
 4. `external_verification.evidence` is a valid state and is not `confirmed`.
 5. The counts are non-negative integers, do not exceed `expected`, equal it for a completed run, and `expected` equals `settings.read_sectors`.
 6. A `secure` status requires no retries, problems or partial run; `secure_after_retries` and `uncertain` are contradicted by worse counts.
 7. `issues` has one entry per non-clean sector, each inside the sectors read, and the number of entries per outcome matches the counts.
-8. A `flac` block needs schema 1.1 or 1.2; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
-9. An `accuraterip` block needs schema 1.2 and a known `result`. Every result except `not_computed` carries the three IDs, the file name and both checksums as hex; `not_computed` carries a `reason`. `entry_source` is `none` exactly for `not_looked_up` and `not_computed`. Confidences are positive for the matched versions and empty otherwise. `external_verification` is `database` evidence with a value exactly when the result is a match.
+8. A `flac` block needs schema 1.1 or later; `flac.source_sha256` equals `output.sha256`; `decode_back` is `passed` or `failed`; `passed` needs `decoded_sha256` equal to `source_sha256`, a decoder, and no error; `failed` needs an error, unequal or absent decoded hash, and `pcm_kept` true.
+9. An `accuraterip` block needs schema 1.2 or later and a known `result`. Every result except `not_computed` carries the three IDs, the file name and both checksums as hex; `not_computed` carries a `reason`. `entry_source` is `none` exactly for `not_looked_up` and `not_computed`. Confidences are positive for the matched versions and empty otherwise. 
+10. A `ctdb` block needs schema 1.3 and a known `result`. Every result except `not_computed` carries a 28-character `toc_id`, an https `lookup_url` and an 8-digit hex `crc32`; `not_computed` carries a `reason`. `response_source` is `none` exactly for `not_looked_up` and `not_computed`, otherwise `file` or `downloaded`. `confidence` is positive for `matched` and empty otherwise.
+11. When either block is present, `external_verification` is `database` evidence with a value exactly when the AccurateRip result or the CTDB result is a match.
 
 ## Changing the schema
 

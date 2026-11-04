@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 
-use crate::log::{SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_FLAC};
+use crate::log::{
+    SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_FLAC,
+};
 
 const REQUIRED_KEYS: [&str; 15] = [
     "schema_version",
@@ -51,12 +53,18 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION,
         SCHEMA_VERSION_FLAC,
         SCHEMA_VERSION_ACCURATERIP,
+        SCHEMA_VERSION_CTDB,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
     }
+    let at_least = |first: &str| {
+        let from = versions.iter().position(|v| *v == first);
+        let at = versions.iter().position(|v| Some(*v) == version);
+        matches!((from, at), (Some(f), Some(a)) if a >= f)
+    };
     if map.contains_key("flac") {
-        if version != Some(SCHEMA_VERSION_FLAC) && version != Some(SCHEMA_VERSION_ACCURATERIP) {
+        if !at_least(SCHEMA_VERSION_FLAC) {
             errors.push(format!(
                 "a flac block needs schema_version \"{SCHEMA_VERSION_FLAC}\" or later"
             ));
@@ -64,12 +72,23 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         check_flac(log, &mut errors);
     }
     if map.contains_key("accuraterip") {
-        if version != Some(SCHEMA_VERSION_ACCURATERIP) {
+        if !at_least(SCHEMA_VERSION_ACCURATERIP) {
             errors.push(format!(
-                "an accuraterip block needs schema_version \"{SCHEMA_VERSION_ACCURATERIP}\""
+                "an accuraterip block needs schema_version \"{SCHEMA_VERSION_ACCURATERIP}\" or later"
             ));
         }
         check_accuraterip(log, &mut errors);
+    }
+    if map.contains_key("ctdb") {
+        if !at_least(SCHEMA_VERSION_CTDB) {
+            errors.push(format!(
+                "a ctdb block needs schema_version \"{SCHEMA_VERSION_CTDB}\""
+            ));
+        }
+        check_ctdb(log, &mut errors);
+    }
+    if map.contains_key("accuraterip") || map.contains_key("ctdb") {
+        check_database_evidence(log, &mut errors);
     }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
@@ -245,14 +264,92 @@ fn check_accuraterip(log: &Value, errors: &mut Vec<String>) {
             ));
         }
     }
+}
 
+const CTDB_RESULTS: [&str; 5] = [
+    "not_looked_up",
+    "not_computed",
+    "matched",
+    "no_match",
+    "disc_not_in_database",
+];
+
+/// A CTDB result must be backed by what it claims: a computed result needs the ID, the lookup URL
+/// and the CRC, a match needs a confidence, and a response is consulted exactly when the result
+/// says so.
+fn check_ctdb(log: &Value, errors: &mut Vec<String>) {
+    let c = &log["ctdb"];
+    let Some(result) = c["result"].as_str().filter(|r| CTDB_RESULTS.contains(r)) else {
+        errors.push(format!("$.ctdb.result must be one of {CTDB_RESULTS:?}"));
+        return;
+    };
+    if result != "not_computed" {
+        let id_ok = c["toc_id"].as_str().is_some_and(|s| {
+            s.len() == 28
+                && s.ends_with('-')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        });
+        if !id_ok {
+            errors.push("$.ctdb.toc_id must be a 28-character CTDB ID".into());
+        }
+        if !c["lookup_url"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("https://"))
+        {
+            errors.push("$.ctdb.lookup_url must be an https URL".into());
+        }
+        if !c["crc32"]
+            .as_str()
+            .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            errors.push("$.ctdb.crc32 must be 8 hexadecimal digits".into());
+        }
+    } else if !c["reason"].is_string() {
+        errors.push("$.ctdb.reason must say why nothing was computed".to_string());
+    }
+
+    let looked_up = !matches!(result, "not_looked_up" | "not_computed");
+    let source = c["response_source"].as_str();
+    let source_ok = if looked_up {
+        matches!(source, Some("file" | "downloaded"))
+    } else {
+        source == Some("none")
+    };
+    if !source_ok {
+        errors.push(
+            "$.ctdb.response_source must be \"none\" exactly when no response was consulted, \
+             otherwise \"file\" or \"downloaded\""
+                .into(),
+        );
+    }
+
+    let confidence_ok = if result == "matched" {
+        c["confidence"].as_u64().is_some_and(|n| n > 0)
+    } else {
+        c["confidence"].is_null()
+    };
+    if !confidence_ok {
+        errors.push(
+            "$.ctdb.confidence must be a positive number for a match and empty otherwise".into(),
+        );
+    }
+}
+
+/// Database evidence is claimed exactly when a database result is a match, whichever database.
+fn check_database_evidence(log: &Value, errors: &mut Vec<String>) {
+    let accuraterip_matched = matches!(
+        log["accuraterip"]["result"].as_str(),
+        Some("matched_v1" | "matched_v2" | "matched_v1_and_v2")
+    );
+    let ctdb_matched = log["ctdb"]["result"].as_str() == Some("matched");
+    let matched = accuraterip_matched || ctdb_matched;
     let evidence = log["external_verification"]["evidence"].as_str();
     let value = &log["external_verification"]["value"];
-    let matched = wants_v1 || wants_v2;
     if matched != (evidence == Some("database") && value.is_string()) {
         errors.push(
             "$.external_verification must be database evidence with a value exactly when \
-             accuraterip.result is a match"
+             accuraterip.result or ctdb.result is a match"
                 .to_string(),
         );
     }

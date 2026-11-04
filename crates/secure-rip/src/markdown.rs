@@ -225,6 +225,29 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- {}", a.meaning);
     }
 
+    if let Some(c) = &log.ctdb {
+        let _ = writeln!(out, "\n## CTDB\n");
+        let _ = writeln!(out, "- Result: {}", c.result);
+        if let Some(n) = c.confidence {
+            let _ = writeln!(out, "- CRC32 matches an entry with confidence {n}");
+        }
+        if let Some(why) = &c.reason {
+            let _ = writeln!(out, "- Not computed: {why}");
+        }
+        if let Some(id) = &c.toc_id {
+            let _ = writeln!(out, "- CTDB ID: {id}");
+        }
+        if let Some(url) = &c.lookup_url {
+            let _ = writeln!(out, "- Lookup URL: {url}");
+        }
+        if let Some(crc) = &c.crc32 {
+            let _ = writeln!(out, "- This track: CRC32 {crc}");
+        }
+        let _ = writeln!(out, "- Offset applied: {} samples", c.offset_samples);
+        let _ = writeln!(out, "- Database response: {}", c.response_source);
+        let _ = writeln!(out, "- {}", c.meaning);
+    }
+
     let d = &log.drive;
     let _ = writeln!(out, "\n## Drive\n");
     match &d.identity.value {
