@@ -24,14 +24,17 @@ pub const SCHEMA_VERSION_ACCURATERIP: &str = "1.2";
 pub const SCHEMA_VERSION_CTDB: &str = "1.3";
 /// Logs whose offset is validated for the drive and carry the record behind that claim.
 pub const SCHEMA_VERSION_OFFSET_VALIDATION: &str = "1.4";
+/// Logs that carry a `metadata` block.
+pub const SCHEMA_VERSION_METADATA: &str = "1.5";
 
 /// Every schema version, oldest first. A log never moves to an older one.
-const SCHEMA_ORDER: [&str; 5] = [
+const SCHEMA_ORDER: [&str; 6] = [
     SCHEMA_VERSION,
     SCHEMA_VERSION_FLAC,
     SCHEMA_VERSION_ACCURATERIP,
     SCHEMA_VERSION_CTDB,
     SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION_METADATA,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -290,6 +293,45 @@ pub struct CtdbRecord {
     pub meaning: String,
 }
 
+/// The album the tags and names came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MetadataAlbumRecord {
+    pub title: String,
+    pub artist: String,
+    pub date: Option<String>,
+    pub genre: Option<String>,
+    pub disc: u32,
+    pub disc_total: u32,
+    pub musicbrainz_release_id: Option<String>,
+    pub musicbrainz_release_group_id: Option<String>,
+}
+
+/// This track's own metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MetadataTrackRecord {
+    pub number: u8,
+    pub title: String,
+    pub artist: String,
+    pub musicbrainz_recording_id: Option<String>,
+}
+
+/// Where this track's tags and file name came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MetadataRecord {
+    /// `file` (a metadata file the user wrote) or `cd-text` (the disc's own CD-Text).
+    pub source: String,
+    /// `user_supplied` for a file, `advertised` for CD-Text (the disc says so; nobody checked).
+    pub evidence: String,
+    /// The metadata file as given on the command line; only for `file`.
+    pub file: Option<String>,
+    /// SHA-256 of that file's text; only for `file`.
+    pub file_sha256: Option<String>,
+    /// `album` (artist/year - album/NN - title.flac) or `flat` (trackNN.flac).
+    pub layout: String,
+    pub album: MetadataAlbumRecord,
+    pub track: MetadataTrackRecord,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
@@ -315,6 +357,9 @@ pub struct RipLog {
     /// Present only when the CTDB CRC32 and lookup were handled (schema 1.3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ctdb: Option<CtdbRecord>,
+    /// Present only when the tags and file name came from album metadata (schema 1.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<MetadataRecord>,
     /// Database checks (AccurateRip and the like) are not part of this module.
     pub external_verification: Evidenced<Option<String>>,
     pub notes: Vec<String>,
@@ -471,6 +516,13 @@ impl RipLog {
             ),
         };
         self.accuraterip = Some(record);
+        self
+    }
+
+    /// Attach the metadata record; the log becomes at least schema 1.5.
+    pub fn with_metadata(mut self, record: MetadataRecord) -> Self {
+        self.raise_schema(SCHEMA_VERSION_METADATA);
+        self.metadata = Some(record);
         self
     }
 
@@ -638,6 +690,7 @@ impl RipLog {
             flac: None,
             accuraterip: None,
             ctdb: None,
+            metadata: None,
             external_verification: Evidenced::new(
                 None,
                 Evidence::NotTested,

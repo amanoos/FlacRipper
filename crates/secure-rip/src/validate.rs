@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::log::{
     SCHEMA_VERSION, SCHEMA_VERSION_ACCURATERIP, SCHEMA_VERSION_CTDB, SCHEMA_VERSION_FLAC,
-    SCHEMA_VERSION_OFFSET_VALIDATION,
+    SCHEMA_VERSION_METADATA, SCHEMA_VERSION_OFFSET_VALIDATION,
 };
 
 const REQUIRED_KEYS: [&str; 15] = [
@@ -56,6 +56,7 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         SCHEMA_VERSION_ACCURATERIP,
         SCHEMA_VERSION_CTDB,
         SCHEMA_VERSION_OFFSET_VALIDATION,
+        SCHEMA_VERSION_METADATA,
     ];
     if !version.is_some_and(|v| versions.contains(&v)) {
         errors.push(format!("schema_version must be one of {versions:?}"));
@@ -101,6 +102,14 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
             "an offset validation needs schema_version \"{SCHEMA_VERSION_OFFSET_VALIDATION}\""
         ));
     }
+    if map.contains_key("metadata") {
+        if !at_least(SCHEMA_VERSION_METADATA) {
+            errors.push(format!(
+                "a metadata block needs schema_version \"{SCHEMA_VERSION_METADATA}\""
+            ));
+        }
+        check_metadata(log, &mut errors);
+    }
     let run_status = map.get("run_status").and_then(Value::as_str);
     if !run_status.is_some_and(|s| RUN_STATUSES.contains(&s)) {
         errors.push(format!("run_status must be one of {RUN_STATUSES:?}"));
@@ -114,6 +123,60 @@ pub fn validate_rip_log_json(log: &Value) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// The metadata block must say where the tags and the name came from, and fit this log.
+fn check_metadata(log: &Value, errors: &mut Vec<String>) {
+    let m = &log["metadata"];
+    let source = m["source"].as_str();
+    let evidence = m["evidence"].as_str();
+    let text_ok = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    match source {
+        Some("file") => {
+            if !text_ok(&m["file"]) {
+                errors.push("$.metadata.file must name the metadata file".to_string());
+            }
+            let hash_ok = m["file_sha256"]
+                .as_str()
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+            if !hash_ok {
+                errors.push("$.metadata.file_sha256 must be 64 hexadecimal digits".to_string());
+            }
+            if evidence != Some("user_supplied") {
+                errors.push("$.metadata.evidence must be \"user_supplied\" for a file".to_string());
+            }
+        }
+        Some("cd-text") => {
+            if !m["file"].is_null() || !m["file_sha256"].is_null() {
+                errors
+                    .push("$.metadata.file and file_sha256 must be empty for CD-Text".to_string());
+            }
+            if evidence != Some("advertised") {
+                errors.push("$.metadata.evidence must be \"advertised\" for CD-Text".to_string());
+            }
+        }
+        _ => errors.push("$.metadata.source must be \"file\" or \"cd-text\"".to_string()),
+    }
+    if !matches!(m["layout"].as_str(), Some("album" | "flat")) {
+        errors.push("$.metadata.layout must be \"album\" or \"flat\"".to_string());
+    }
+    if !text_ok(&m["album"]["title"]) || !text_ok(&m["album"]["artist"]) {
+        errors.push("$.metadata.album must have a title and an artist".to_string());
+    }
+    let (disc, total) = (
+        m["album"]["disc"].as_u64(),
+        m["album"]["disc_total"].as_u64(),
+    );
+    if !matches!((disc, total), (Some(d), Some(t)) if d >= 1 && d <= t) {
+        errors
+            .push("$.metadata.album disc must be at least 1 and not above disc_total".to_string());
+    }
+    if m["track"]["number"] != log["track"]["number"] {
+        errors.push("$.metadata.track.number must be the track this log is about".to_string());
+    }
+    if !text_ok(&m["track"]["title"]) || !text_ok(&m["track"]["artist"]) {
+        errors.push("$.metadata.track must have a title and an artist".to_string());
     }
 }
 

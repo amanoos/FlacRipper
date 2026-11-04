@@ -7,8 +7,9 @@ use mmc_transport::{BusType, WindowsDeviceInfo};
 use secure_rip::{
     accuraterip_meaning, ctdb_meaning, digest, flac_check_meaning, render_rip_markdown, to_json,
     validate_rip_log_json, AccurateRipChecksum, AccurateRipDisc, AccurateRipRecord, Counts,
-    CtdbRecord, FlacRecord, LbaRange, OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput,
-    SectorIssue, SectorOutcome, SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
+    CtdbRecord, FlacRecord, LbaRange, MetadataAlbumRecord, MetadataRecord, MetadataTrackRecord,
+    OffsetApplied, OutputFile, RetryPolicy, RipLog, RipLogInput, SectorIssue, SectorOutcome,
+    SecureReadResult, Stop, TrackInfo, ValueSeen, FLUSH_SECTORS,
 };
 use serde_json::Value;
 
@@ -1145,5 +1146,145 @@ fn the_database_summary_never_says_verified() {
             assert!(!lower.contains("verified"), "{ar} {ct}: {lower}");
             assert!(!lower.contains("accurate"), "{ar} {ct}: {lower}");
         }
+    }
+}
+
+// ---- Metadata block (schema 1.5) ----
+
+fn metadata_record(source: &str) -> MetadataRecord {
+    let file = source == "file";
+    MetadataRecord {
+        source: source.into(),
+        evidence: if file { "user_supplied" } else { "advertised" }.into(),
+        file: file.then(|| "album.json".to_string()),
+        file_sha256: file.then(|| "ab".repeat(32)),
+        layout: "album".into(),
+        album: MetadataAlbumRecord {
+            title: "Album".into(),
+            artist: "Band".into(),
+            date: Some("1999".into()),
+            genre: None,
+            disc: 1,
+            disc_total: 1,
+            musicbrainz_release_id: None,
+            musicbrainz_release_group_id: None,
+        },
+        track: MetadataTrackRecord {
+            number: 2,
+            title: "Two".into(),
+            artist: "Guest".into(),
+            musicbrainz_recording_id: None,
+        },
+    }
+}
+
+fn metadata_log(source: &str) -> RipLog {
+    log_for(&clean_result(), OffsetApplied::none()).with_metadata(metadata_record(source))
+}
+
+#[test]
+fn each_metadata_source_makes_a_valid_schema_1_5_log() {
+    for source in ["file", "cd-text"] {
+        let json = json_of(&metadata_log(source));
+        assert_eq!(json["schema_version"], "1.5", "{source}");
+        assert_eq!(json["metadata"]["source"], source);
+        assert_eq!(validate_rip_log_json(&json), Ok(()), "{source}");
+    }
+    assert!(json_of(&log_for(&clean_result(), OffsetApplied::none()))
+        .get("metadata")
+        .is_none());
+}
+
+#[test]
+fn the_other_blocks_never_lower_a_schema_1_5_log() {
+    let log = metadata_log("file")
+        .with_accuraterip(ar_record("not_looked_up"))
+        .with_ctdb(ctdb_record("no_match"));
+    let flac = flac_passed(&log);
+    let json = json_of(&log.with_flac(flac));
+    assert_eq!(json["schema_version"], "1.5");
+    assert_eq!(validate_rip_log_json(&json), Ok(()));
+    // A validated offset (1.4) is raised to 1.5, not the other way round.
+    let validated = validated_log().with_metadata(metadata_record("file"));
+    assert_eq!(json_of(&validated)["schema_version"], "1.5");
+    assert_eq!(validate_rip_log_json(&json_of(&validated)), Ok(()));
+}
+
+fn metadata_mutated(source: &str, f: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut v = json_of(&metadata_log(source));
+    f(&mut v);
+    validate_rip_log_json(&v).expect_err("the change must be rejected")
+}
+
+#[test]
+fn the_validator_rejects_a_file_source_without_its_file_and_hash() {
+    let errors = metadata_mutated("file", |v| v["metadata"]["file"] = Value::Null);
+    assert!(
+        errors.iter().any(|e| e.contains("metadata.file")),
+        "{errors:?}"
+    );
+    let errors = metadata_mutated("file", |v| v["metadata"]["file_sha256"] = "xyz".into());
+    assert!(
+        errors.iter().any(|e| e.contains("file_sha256")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_validator_rejects_cd_text_that_claims_a_file_and_the_wrong_evidence() {
+    let errors = metadata_mutated("cd-text", |v| v["metadata"]["file"] = "album.json".into());
+    assert!(
+        errors.iter().any(|e| e.contains("metadata.file")),
+        "{errors:?}"
+    );
+    let errors = metadata_mutated("cd-text", |v| {
+        v["metadata"]["evidence"] = "confirmed".into()
+    });
+    assert!(errors.iter().any(|e| e.contains("evidence")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| v["metadata"]["evidence"] = "advertised".into());
+    assert!(errors.iter().any(|e| e.contains("evidence")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_record_that_does_not_fit_the_log() {
+    // The record is for another track than the one this log is about.
+    let errors = metadata_mutated("file", |v| v["metadata"]["track"]["number"] = 5.into());
+    assert!(errors.iter().any(|e| e.contains("track")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| v["metadata"]["album"]["title"] = "".into());
+    assert!(errors.iter().any(|e| e.contains("title")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| v["metadata"]["track"]["artist"] = "  ".into());
+    assert!(errors.iter().any(|e| e.contains("artist")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| {
+        v["metadata"]["album"]["disc"] = 3.into();
+        v["metadata"]["album"]["disc_total"] = 2.into();
+    });
+    assert!(errors.iter().any(|e| e.contains("disc")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| v["metadata"]["layout"] = "tree".into());
+    assert!(errors.iter().any(|e| e.contains("layout")), "{errors:?}");
+    let errors = metadata_mutated("file", |v| v["metadata"]["source"] = "musicbrainz".into());
+    assert!(errors.iter().any(|e| e.contains("source")), "{errors:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_metadata_block_in_an_older_schema() {
+    let errors = metadata_mutated("file", |v| v["schema_version"] = "1.4".into());
+    assert!(errors.iter().any(|e| e.contains("1.5")), "{errors:?}");
+}
+
+#[test]
+fn the_markdown_names_the_source_of_the_metadata() {
+    let file = render_rip_markdown(&metadata_log("file"));
+    assert!(file.contains("## Metadata"), "{file}");
+    assert!(file.contains("album.json"), "{file}");
+    assert!(file.contains(&"ab".repeat(32)), "{file}");
+    assert!(file.contains("Title: Two"), "{file}");
+    let cd = render_rip_markdown(&metadata_log("cd-text"));
+    assert!(cd.contains("CD-Text"), "{cd}");
+    assert!(cd.contains("advertised"), "{cd}");
+    for text in [&file, &cd] {
+        let section = text.split("## Metadata").nth(1).unwrap();
+        let section = section.split("\n## ").next().unwrap().to_lowercase();
+        assert!(!section.contains("verified"), "{section}");
+        assert!(!section.contains("accurate"), "{section}");
     }
 }

@@ -249,6 +249,38 @@ pub fn render_rip_markdown(log: &RipLog) -> String {
         let _ = writeln!(out, "- {}", a.meaning);
     }
 
+    if let Some(m) = &log.metadata {
+        let _ = writeln!(out, "\n## Metadata\n");
+        match (m.source.as_str(), &m.file, &m.file_sha256) {
+            ("file", Some(file), Some(sha)) => {
+                let _ = writeln!(
+                    out,
+                    "- Source: the metadata file {file} (SHA-256 {sha}); written by the user ({})",
+                    m.evidence
+                );
+            }
+            _ => {
+                let _ = writeln!(
+                    out,
+                    "- Source: the disc's CD-Text ({}: the disc says so, nobody checked)",
+                    m.evidence
+                );
+            }
+        }
+        let _ = writeln!(out, "- Layout: {}", m.layout);
+        let a = &m.album;
+        let _ = writeln!(out, "- Album: {} - {}", a.artist, a.title);
+        if let Some(date) = &a.date {
+            let _ = writeln!(out, "- Date: {date}");
+        }
+        if let Some(genre) = &a.genre {
+            let _ = writeln!(out, "- Genre: {genre}");
+        }
+        let _ = writeln!(out, "- Disc {} of {}", a.disc, a.disc_total);
+        let _ = writeln!(out, "- Title: {}", m.track.title);
+        let _ = writeln!(out, "- Artist: {}", m.track.artist);
+    }
+
     if let Some(c) = &log.ctdb {
         let _ = writeln!(out, "\n## CTDB\n");
         let _ = writeln!(out, "- Result: {}", c.result);
