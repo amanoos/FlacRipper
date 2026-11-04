@@ -7,6 +7,11 @@
 
 mod file;
 mod model;
+mod names;
 
 pub use file::{parse_metadata, sha256_hex, MetadataError};
 pub use model::{Album, Track};
+pub use names::{
+    check_path_length, flac_relative_path, flat_flac_name, safe_component, NamesError,
+    MAX_PATH_CHARS,
+};

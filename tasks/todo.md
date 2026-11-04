@@ -230,7 +230,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 ## Deliverable B: `metadata-core` (spec: `SPEC-metadata.md`, approved 2026-11-04)
 - [x] **M1: `metadata` crate: model and file parsing** (M) — unknown fields refused, every audio track once, text rules, dates, MusicBrainz IDs as UUIDs.
   - Files: `crates/metadata/{Cargo.toml,src/{lib,model,file}.rs,tests/file.rs}`
-- [ ] **M2: Windows-safe names and the layout** (S) — forbidden characters, reserved names, trailing dots and spaces, length; `{albumartist}/{year} - {album}/[Disc N/]NN - Title.flac`.
+- [x] **M2: Windows-safe names and the layout** (S) — forbidden characters, reserved names, trailing dots and spaces, length; `{albumartist}/{year} - {album}/[Disc N/]NN - Title.flac`.
   - Files: `crates/metadata/src/names.rs`, `tests/names.rs`
 - [ ] **M3: tags and the database-aware `COMMENT`** (M) — Vorbis comments from the model; `COMMENT` follows the rip log.
   - Files: `crates/metadata/src/tags.rs`, `crates/flac-output/src/tags.rs`, `crates/secure-rip/src/log.rs`
