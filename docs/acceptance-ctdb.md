@@ -66,5 +66,5 @@ A different 3-track audio CD in the same DUD1N. CTDB ID `jFwwdqmGV6Yx3O1W5ZrR_.C
 
 - Two discs (7 tracks and 3 tracks, different pressings) now agree: the DUD1N's output matches the database at +6 and not at 0. The first disc's entry had confidence 32, this one 766.
 - The rip logs for this disc were made before the lookup, so they say `not_looked_up`; the comparison above was made with `ctdb-check` against the saved answer. `rip --ctdb-response` would record it in the log.
-- Offset +6 is still **not marked validated**: the owner said "Not yet". The evidence is now two discs, one track each.
+- Offset +6: the owner first said "Not yet" (one disc). After this second disc the owner said "Yes, mark it", so it is now recorded as **validated for this drive** in `docs/offset-validation.md` (two discs, one middle track each; limits stated there). The tool's logs and reports still print `validated_for_physical_drive: false` until a change to read that record is approved.
 - The parser handled a 46-entry answer unchanged; the answer's other entries (many with confidence 1 and different CRCs) are other rippers' differing results and say nothing about this rip.
