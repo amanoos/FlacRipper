@@ -202,3 +202,23 @@ Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a):
 
 ### Checkpoint 7 — accuraterip Part A complete (gate)
 - [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner decides about Part B (permission) and supplies a real test vector
+
+## Deliverable B — `ctdb` (spec: `SPEC-ctdb.md`, approved 2026-11-03)
+
+Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one new dependency) with hand-written base64 variant, CRC32 and XML attribute scan; Question 2 `fuzzy=0`; Question 3 schema 1.3 optional `ctdb` block; Question 4 save the response next to the rip; Question 5 scope as drafted (no repair, recovery data, submissions or offset search).
+
+- [ ] **C1: `ctdb` crate: CRC32 stream and combine** (S) — standard vector `cbf43926`, chunk-size independence, combine equals one pass.
+  - Files: `crates/ctdb/{Cargo.toml,src/{lib,crc}.rs,tests/crc.rs}`
+- [ ] **C2: CTDB ID and lookup URL** (S) — reproduces `UHHjeKZ6VdhU_ygPSSmGF0XT_ZQ-` from the B. B. King log's TOC; data-track rules.
+  - Files: `crates/ctdb/src/id.rs`, `tests/id.rs`
+- [ ] **C3: response parser and comparison** (M) — entries, `trackcrcs`, confidence sums; truncation, wrong count, empty answer.
+  - Files: `crates/ctdb/src/{response,compare}.rs`, `tests/`
+- [ ] **C4: rip log schema 1.3 `ctdb` block** (M) — validator, Markdown, schema doc.
+  - Files: `crates/secure-rip/src/{log,validate,markdown}.rs`, `docs/rip-log-schema.md`
+- [ ] **C5: offline commands and the whole-disc CRC experiment** (M) — `ctdb-id`, `checksum` prints crc32, `ctdb-check`, `rip` records CRC32 and `--ctdb-response`; whole-disc CRC from the 16 FLAC files against `11058cde`; `docs/acceptance-ctdb.md`.
+  - Files: `crates/discovery-app/src/*`, `docs/acceptance-ctdb.md`
+
+### Checkpoint 8 — ctdb Part 1 (offline) complete (gate)
+- [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner confirms the first live request
+
+- [ ] **C6: live lookup `rip --ctdb`** (M) — `crates/ctdb-fetch`, one request per disc, announced first; fake-server tests; DUD1N hardware run.
