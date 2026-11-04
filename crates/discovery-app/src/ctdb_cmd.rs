@@ -63,6 +63,7 @@ pub fn build_record(
     offset_samples: i32,
     crc: Result<(u32, String), String>,
     response: Option<&Response>,
+    response_source: &str,
 ) -> CtdbRecord {
     let (id, url) = match (ctdb_id(toc), lookup_url(toc, false)) {
         (Ok(id), Ok(url)) => (id, url),
@@ -105,7 +106,7 @@ pub fn build_record(
             )
         }
     }
-    record.response_source = "file".to_string();
+    record.response_source = response_source.to_string();
     record
 }
 

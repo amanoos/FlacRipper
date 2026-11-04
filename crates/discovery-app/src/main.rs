@@ -208,8 +208,13 @@ enum Cmd {
         accuraterip_entry: Option<PathBuf>,
         /// Compare each track with this saved CTDB response for the disc (offline; the response
         /// is never fetched by this tool)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "ctdb")]
         ctdb_response: Option<PathBuf>,
+        /// Ask the CTDB server about this disc (one HTTPS request to db.cue.tools, sending only
+        /// the table of contents), keep the answer next to the rip and compare each track with
+        /// it. A failed request never stops the rip
+        #[arg(long)]
+        ctdb: bool,
         /// Also make a FLAC file from each finished track, decode it again and compare it with
         /// the PCM that was read (the PCM is kept unless --delete-pcm is given)
         #[arg(long)]
@@ -421,6 +426,7 @@ fn main() -> ExitCode {
             media,
             accuraterip_entry,
             ctdb_response,
+            ctdb,
             flac,
             flac_level,
             delete_pcm,
@@ -435,6 +441,9 @@ fn main() -> ExitCode {
                 media,
                 entry: accuraterip_entry,
                 ctdb_response,
+                ctdb_lookup: ctdb,
+                ctdb_downloaded: false,
+                ctdb_note: None,
                 flac: flac.then_some(rip_cmd::FlacArgs {
                     level: flac_level,
                     delete_pcm,

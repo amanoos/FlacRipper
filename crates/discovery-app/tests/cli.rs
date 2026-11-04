@@ -692,3 +692,32 @@ fn ctdb_crc_gives_the_disc_crc_of_flac_tracks_given_in_disc_order() {
     assert_eq!(none.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rip_ctdb_is_documented_and_cannot_be_combined_with_a_saved_response() {
+    let rip = discovery()
+        .args(["rip", "--help"])
+        .output()
+        .expect("run discovery");
+    let text = String::from_utf8_lossy(&rip.stdout);
+    assert!(text.contains("--ctdb"), "{text}");
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("sending only the table of contents"),
+        "{flat}"
+    );
+    let both = discovery()
+        .args([
+            "rip",
+            "--drive",
+            "G:",
+            "--track",
+            "2",
+            "--ctdb",
+            "--ctdb-response",
+            "x.xml",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(both.status.code(), Some(2), "{:?}", both.stderr);
+}

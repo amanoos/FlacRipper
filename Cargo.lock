@@ -249,6 +249,7 @@ dependencies = [
  "cd-extraction",
  "clap",
  "ctdb",
+ "ctdb-fetch",
  "drive-characterization",
  "drive-discovery",
  "flac-output",

@@ -52,6 +52,25 @@ pub struct RipArgs {
     pub entry: Option<PathBuf>,
     /// A saved CTDB response for this disc to compare each track with, offline.
     pub ctdb_response: Option<PathBuf>,
+    /// Ask the CTDB server about the disc (one request), keep the answer next to the rip and
+    /// compare each track with it.
+    pub ctdb_lookup: bool,
+    /// Set by `rip --all` after its one request: `ctdb_response` is that downloaded answer.
+    pub ctdb_downloaded: bool,
+    /// A note about the lookup that `rip --all` made, for every track's log.
+    pub ctdb_note: Option<String>,
+}
+
+/// How the CTDB answer for a disc is fetched: the lookup URL in, the answer text or the reason
+/// it could not be had out. Tests give it a fake, so none of them uses the network.
+pub type CtdbFetcher = std::sync::Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+/// The real fetcher: one HTTPS request to the CTDB server (`ctdb-fetch`).
+pub fn real_ctdb_fetcher() -> CtdbFetcher {
+    std::sync::Arc::new(|url: &str| {
+        ctdb_fetch::fetch_lookup(url, &ctdb_fetch::FetchLimits::default())
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Who and when, supplied by the caller so the same input gives the same log.
@@ -61,6 +80,7 @@ pub struct RipContext {
     pub tool: ToolInfo,
     pub system: SystemInfo,
     pub generated_utc: String,
+    pub ctdb_fetch: CtdbFetcher,
 }
 
 pub struct RipOutcome {
@@ -251,12 +271,24 @@ pub fn rip_track<T: Transport + ?Sized>(
         }
         None => None,
     };
-    let response = match &args.ctdb_response {
-        Some(path) => Some(ctdb_cmd::load_response(
-            path,
-            ctdb_cmd::audio_track_count(&toc),
-        )?),
-        None => None,
+    let (response, response_source, lookup_note) = match (&args.ctdb_response, args.ctdb_lookup) {
+        (Some(path), _) => (
+            Some(ctdb_cmd::load_response(
+                path,
+                ctdb_cmd::audio_track_count(&toc),
+            )?),
+            if args.ctdb_downloaded {
+                "downloaded"
+            } else {
+                "file"
+            },
+            args.ctdb_note.clone(),
+        ),
+        (None, true) => {
+            let lookup = ask_ctdb(&toc, args, &context)?;
+            (lookup.response, "downloaded", lookup.note)
+        }
+        (None, false) => (None, "file", None),
     };
     let p = paths(&args.out_dir, args.track);
     fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
@@ -403,7 +435,11 @@ pub fn rip_track<T: Transport + ?Sized>(
         args.offset.unwrap_or(0),
         ctdb_crc,
         response.as_ref(),
+        response_source,
     ));
+    if let Some(note) = lookup_note {
+        log.notes.push(note);
+    }
     if let Some(flac) = &args.flac {
         if moved {
             log = make_flac(log, &p, args, flac);
@@ -554,6 +590,27 @@ pub fn rip_all<T: Transport + ?Sized>(
     if let Some(path) = &base.ctdb_response {
         ctdb_cmd::load_response(path, ctdb_cmd::audio_track_count(&toc))?;
     }
+    // One request for the whole disc, before the first sector is read; every track then compares
+    // with the saved answer.
+    let mut base = base.clone();
+    if base.ctdb_lookup && base.ctdb_response.is_none() {
+        let lookup = ask_ctdb(&toc, &base, &context)?;
+        base.ctdb_lookup = false;
+        base.ctdb_note = lookup.note;
+        match (lookup.response, lookup.saved) {
+            (Some(_), Some(saved)) => {
+                base.ctdb_response = Some(saved);
+                base.ctdb_downloaded = true;
+            }
+            (Some(_), None) => {
+                let why = base.ctdb_note.take().unwrap_or_default();
+                base.ctdb_note = Some(format!(
+                    "{why}; the tracks of this run were not compared with it"
+                ));
+            }
+            _ => {}
+        }
+    }
     let per_track = |track: u8| RipArgs {
         track,
         ..base.clone()
@@ -657,6 +714,83 @@ fn join_numbers(numbers: &[u8]) -> String {
 }
 
 /// A short account of a finished rip for the terminal.
+/// What asking CTDB about the disc produced.
+struct CtdbLookup {
+    /// The usable answer, if there was one.
+    response: Option<ctdb::Response>,
+    /// Where it was saved next to the rip.
+    saved: Option<PathBuf>,
+    /// Why there is no answer, or another thing worth recording, for the log.
+    note: Option<String>,
+}
+
+/// Ask CTDB about the disc: one request, announced on the terminal, whose answer is kept next to
+/// the rip. Nothing that goes wrong here may cost the rip, because the disc is the part that is
+/// costly to read again: a failed request or an unusable answer is reported and recorded in the
+/// log, and the rip goes on without it. Only a file that would be overwritten stops the run,
+/// before any request or sector read.
+fn ask_ctdb(toc: &Toc, args: &RipArgs, context: &RipContext) -> Result<CtdbLookup, Failure> {
+    let skipped = |note: String| {
+        eprintln!("{note}");
+        Ok(CtdbLookup {
+            response: None,
+            saved: None,
+            note: Some(note),
+        })
+    };
+    let (id, url) = match (ctdb::ctdb_id(toc), ctdb::lookup_url(toc, false)) {
+        (Ok(id), Ok(url)) => (id, url),
+        (Err(e), _) | (_, Err(e)) => {
+            return skipped(format!("CTDB lookup skipped: {e}"));
+        }
+    };
+    let saved = args.out_dir.join(format!("ctdb-{id}.xml"));
+    if saved.exists() && !args.overwrite {
+        return Err(Failure::Usage(format!(
+            "{} already exists; use --overwrite to replace it",
+            saved.display()
+        )));
+    }
+    eprintln!(
+        "Asking CTDB about this disc: one request to db.cue.tools; only the table of contents \
+         is sent."
+    );
+    let text = match (context.ctdb_fetch)(&url) {
+        Ok(text) => text,
+        Err(why) => {
+            return skipped(format!(
+                "CTDB lookup failed: {why}; no database response was used"
+            ));
+        }
+    };
+    let response = match ctdb::parse_response(&text, ctdb_cmd::audio_track_count(toc)) {
+        Ok(response) => response,
+        Err(e) => {
+            return skipped(format!(
+                "CTDB answer was not usable: {e}; no database response was used"
+            ));
+        }
+    };
+    let mut note = None;
+    let saved = match fs::create_dir_all(&args.out_dir)
+        .and_then(|()| open_new(&saved, args.overwrite))
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+    {
+        Ok(()) => Some(saved),
+        Err(e) => {
+            note = Some(format!(
+                "the CTDB answer could not be saved ({e}); it was still used"
+            ));
+            None
+        }
+    };
+    Ok(CtdbLookup {
+        response: Some(response),
+        saved,
+        note,
+    })
+}
+
 /// The offset record for the log. An offset counts as validated only when a recorded
 /// measurement covers exactly this drive model, firmware revision and offset value; anything
 /// else the user passes is recorded as given and unvalidated.
@@ -790,6 +924,7 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
             elevated: is_elevated(),
         },
         generated_utc: format_utc(now),
+        ctdb_fetch: real_ctdb_fetcher(),
     };
     let outcome = rip_track(&transport, &cancel, args, context)?;
     print!("{}", render_outcome(&outcome));
@@ -817,6 +952,7 @@ pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
             elevated: is_elevated(),
         },
         generated_utc: format_utc(now),
+        ctdb_fetch: real_ctdb_fetcher(),
     };
     let all = rip_all(&transport, &cancel, args, context)?;
     print!("{}", render_all(&all));
@@ -970,6 +1106,10 @@ mod tests {
                 elevated: false,
             },
             generated_utc: "2026-11-03T12:00:00Z".into(),
+            // A test that does not mean to ask CTDB must not reach it.
+            ctdb_fetch: std::sync::Arc::new(|url: &str| {
+                Err(format!("unexpected request to {url} in a test"))
+            }),
         }
     }
 
@@ -984,6 +1124,9 @@ mod tests {
             flac: None,
             entry: None,
             ctdb_response: None,
+            ctdb_lookup: false,
+            ctdb_downloaded: false,
+            ctdb_note: None,
         }
     }
 
@@ -2117,6 +2260,221 @@ mod tests {
         assert!(run("hit.xml").contains("matched (CRC32, confidence 6)"));
         assert!(run("miss.xml").contains("shows nothing either way"));
         assert!(run("none.xml").contains("disc_not_in_database"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- CTDB lookup (a fake fetcher: no network in tests) ----
+
+    type Calls = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// A fetcher that records the URLs it is asked for and gives the same answer every time.
+    fn recording_fetcher(answer: Result<String, String>) -> (CtdbFetcher, Calls) {
+        let calls: Calls = Default::default();
+        let seen = calls.clone();
+        let fetcher: CtdbFetcher = std::sync::Arc::new(move |url: &str| {
+            seen.lock().unwrap().push(url.to_string());
+            answer.clone()
+        });
+        (fetcher, calls)
+    }
+
+    fn with_lookup(dir: &Path, track: u8) -> RipArgs {
+        RipArgs {
+            ctdb_lookup: true,
+            ..args(dir, track)
+        }
+    }
+
+    fn lookup_context(fetcher: CtdbFetcher) -> RipContext {
+        RipContext {
+            ctdb_fetch: fetcher,
+            ..context()
+        }
+    }
+
+    fn saved_answer(dir: &Path) -> PathBuf {
+        let id = ctdb::ctdb_id_from_starts(&[0, 3000, 4000], LEADOUT).unwrap();
+        dir.join(format!("ctdb-{id}.xml"))
+    }
+
+    #[test]
+    fn without_the_flag_no_request_is_made() {
+        let dir = scratch_dir();
+        let (fetcher, calls) = recording_fetcher(Ok(response_xml(&[])));
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &args(&dir, 2),
+            lookup_context(fetcher),
+        )
+        .unwrap();
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(outcome.log.ctdb.as_ref().unwrap().result, "not_looked_up");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_flag_makes_one_request_for_the_toc_and_records_a_downloaded_match() {
+        let dir = scratch_dir();
+        let crcs = track_crcs();
+        let (fetcher, calls) = recording_fetcher(Ok(response_xml(&[(9, [1, crcs[1], 3])])));
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &with_lookup(&dir, 2),
+            lookup_context(fetcher),
+        )
+        .unwrap();
+
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0],
+            ctdb::lookup_url_from_starts(&[0, 3000, 4000], LEADOUT, false).unwrap()
+        );
+        let c = outcome.log.ctdb.as_ref().unwrap();
+        assert_eq!(c.result, "matched");
+        assert_eq!(c.confidence, Some(9));
+        assert_eq!(c.response_source, "downloaded");
+        assert_eq!(
+            outcome.log.external_verification.evidence.as_str(),
+            "database"
+        );
+        // The answer is kept next to the rip, so the check can be repeated offline.
+        let saved = fs::read_to_string(saved_answer(&dir)).unwrap();
+        assert_eq!(saved, response_xml(&[(9, [1, crcs[1], 3])]));
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        assert!(render_outcome(&outcome).contains("CTDB: matched"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_asks_once_for_the_whole_disc() {
+        let dir = scratch_dir();
+        let crcs = track_crcs();
+        let (fetcher, calls) = recording_fetcher(Ok(response_xml(&[
+            (4, [crcs[0], 0, 5]),
+            (3, [9, crcs[1], 6]),
+        ])));
+        let a = RipArgs {
+            ctdb_lookup: true,
+            ..all_args(&dir)
+        };
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_all(&disc, &CancelToken::new(), &a, lookup_context(fetcher)).unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 1, "one request for the disc");
+        let results: Vec<(&str, &str)> = all
+            .ripped
+            .iter()
+            .map(|(_, o)| {
+                let c = o.log.ctdb.as_ref().unwrap();
+                (c.result.as_str(), c.response_source.as_str())
+            })
+            .collect();
+        assert_eq!(
+            results,
+            vec![
+                ("matched", "downloaded"),
+                ("matched", "downloaded"),
+                ("no_match", "downloaded")
+            ]
+        );
+        assert!(saved_answer(&dir).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_request_never_stops_the_rip_and_is_recorded() {
+        let dir = scratch_dir();
+        let (fetcher, calls) = recording_fetcher(Err("the server timed out".into()));
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &with_lookup(&dir, 2),
+            lookup_context(fetcher),
+        )
+        .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.log.result.status, "secure");
+        let c = outcome.log.ctdb.as_ref().unwrap();
+        assert_eq!(c.result, "not_looked_up");
+        assert_eq!(c.response_source, "none");
+        assert!(
+            outcome
+                .log
+                .notes
+                .iter()
+                .any(|n| n.contains("CTDB lookup failed") && n.contains("timed out")),
+            "{:?}",
+            outcome.log.notes
+        );
+        assert!(!saved_answer(&dir).exists());
+        assert_eq!(
+            validate_rip_log_json(&log_json(&dir, "track02.rip.json")),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unusable_answer_never_stops_the_rip_and_is_not_saved() {
+        let dir = scratch_dir();
+        let (fetcher, _calls) = recording_fetcher(Ok("<html>not a ctdb answer</html>".into()));
+        let disc = SimDisc::new(audio_disc());
+        let outcome = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &with_lookup(&dir, 2),
+            lookup_context(fetcher),
+        )
+        .unwrap();
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.log.ctdb.as_ref().unwrap().result, "not_looked_up");
+        assert!(
+            outcome
+                .log
+                .notes
+                .iter()
+                .any(|n| n.contains("CTDB answer was not usable")),
+            "{:?}",
+            outcome.log.notes
+        );
+        assert!(!saved_answer(&dir).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_existing_saved_answer_stops_the_run_before_any_request_or_read() {
+        let dir = scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(saved_answer(&dir), "older answer").unwrap();
+        let (fetcher, calls) = recording_fetcher(Ok(response_xml(&[])));
+        let disc = SimDisc::new(audio_disc());
+        let err = rip_track(
+            &disc,
+            &CancelToken::new(),
+            &with_lookup(&dir, 2),
+            lookup_context(fetcher),
+        )
+        .err()
+        .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("already exists")),
+            "{err}"
+        );
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(disc.reads().is_empty());
+        assert_eq!(
+            fs::read_to_string(saved_answer(&dir)).unwrap(),
+            "older answer"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
