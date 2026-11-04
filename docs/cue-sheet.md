@@ -8,7 +8,7 @@ A text file that describes the disc's track layout for the FLAC files this tool 
 ## Making it
 ```
 discovery rip --drive G: --all --flac --metadata album.json --cue
-discovery cue --drive G: --metadata album.json --out DIR [--layout flat] [--overwrite]
+discovery cue --drive G: --metadata album.json --out DIR [--layout flat] [--overwrite] [--subchannel scan.json]
 ```
 - `--cue` works with `--all` (a sheet describes the whole disc) and needs `--flac` and either `--metadata` or `--cd-text`; otherwise the run is refused before any sector is read. An existing sheet also stops the run before any read, unless `--overwrite`.
 - The sheet is written after the last track, and only if every audio track was ripped, finished and its FLAC file passed the decode-back check. A cancelled or partial run writes none and says so.
@@ -39,8 +39,25 @@ FILE "01 - The Thrill Is Gone.flac" WAVE
 - A comment says when track 1 starts after sector 0 (that audio is not ripped) and which data tracks were not ripped.
 - Times are `MM:SS:FF`, 75 frames to the second. The file is UTF-8 without a byte-order mark, with Windows line ends. A double quote in a title becomes a single quote (the format has no escape); the tags in the FLAC files keep the original text.
 
-## What it never has
-**`INDEX 00`, `ISRC`, `CATALOG`.** The table of contents holds only where each track's index 01 starts. The pre-gap positions (index 00), the ISRC of each track and the disc's catalogue number come from the sub-channel, which this tool does not read; the sheet says so instead of guessing. Each track is read from its own start to the next track's start, so a pre-gap's audio is at the end of the previous track (gaps appended to the previous track). Reading the sub-channel would be a new capability with its own spec.
+## `INDEX 00`, `ISRC`, `CATALOG`: only from a scan
+The table of contents holds only where each track's index 01 starts, so by default the sheet has no `INDEX 00`, `ISRC` or `CATALOG` line and says so. With `--subchannel scan.json` (a scan made by `discovery subchannel`, see `docs/subchannel.md`) the sheet gets them from what the disc advertises in its Q sub-channel (CRC-checked, compared with no database), and its comment says that instead:
+
+```
+REM INDEX 00, ISRC and CATALOG lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database.
+CATALOG 0028941381828
+...
+FILE "01 - ....flac" WAVE
+  TRACK 01 AUDIO
+    ...
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    ...
+    INDEX 00 05:25:05
+FILE "02 - ....flac" WAVE
+    INDEX 01 00:00:00
+```
+- `INDEX 00` is written the way EAC writes one file per track: the pre-gap audio is at the end of the previous track's file (each file runs from its track's index 01 to the next track's index 01, as always), so the track's `TRACK`, `TITLE`, `PERFORMER` and `INDEX 00` follow the previous track's `INDEX 01`, with the time counted from the start of the previous file, and the track's own `FILE` and `INDEX 01 00:00:00` come after it. Track 1's pre-gap is not in any file and has no `INDEX 00` line (the hidden-audio comment stays).
+- A track whose pre-gap the scan could not find, an ISRC the scan could not use, or a disc with no catalogue number gets no such line.
 
 ## The rip log
-Schema 1.6 adds an optional `cue` block to the last track's log of the run: `file` (the sheet relative to `--out`, `/` between the parts), `sha256`, `tracks`, `index_00`, `isrc` and `catalog` (all false) and a `note`. See `docs/rip-log-schema.md`.
+Schema 1.6 adds an optional `cue` block to the last track's log of the run: `file` (the sheet relative to `--out`, `/` between the parts), `sha256`, `tracks`, `index_00`, `isrc` and `catalog` (true only with a sub-channel scan, see `docs/subchannel.md`) and a `note`. See `docs/rip-log-schema.md`.
