@@ -1,4 +1,4 @@
-# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block; 1.3 with a CTDB block; 1.4 with a validated offset; 1.5 with metadata; 1.6 with a CUE sheet)
+# Rip log schema (version 1.0; 1.1 with a FLAC file; 1.2 with an AccurateRip block; 1.3 with a CTDB block; 1.4 with a validated offset; 1.5 with metadata; 1.6 with a CUE sheet; 1.7 with a cover picture)
 
 Written by `discovery rip` next to the PCM file as `<name>.json` (this schema) and `<name>.md` (the same facts for people). Produced by `secure_rip::RipLog`, checked by `secure_rip::validate_rip_log_json`. Spec: `SPEC-secure-rip.md`.
 
@@ -10,7 +10,7 @@ A track is called **secure** when every sector was read at least twice, with the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others); `"1.4"` when the offset is validated (`offset.validation` present; the other blocks may be present too); `"1.5"` when the tags and names came from album metadata (`metadata` present); `"1.6"` when the run wrote a CUE sheet (`cue` present, in the last track's log). Major bump = breaking change, minor = additions |
+| `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others); `"1.4"` when the offset is validated (`offset.validation` present; the other blocks may be present too); `"1.5"` when the tags and names came from album metadata (`metadata` present); `"1.6"` when the run wrote a CUE sheet (`cue` present, in the last track's log); `"1.7"` when a cover picture was stored in the FLAC file (`cover` present). Major bump = breaking change, minor = additions |
 | `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
@@ -27,6 +27,7 @@ A track is called **secure** when every sector was read at least twice, with the
 | `accuraterip` | object, optional | Only in schema 1.2 or later: the AccurateRip disc IDs, this track's checksums and the comparison result. See below |
 | `ctdb` | object, optional | Only in schema 1.3 or later: the CTDB disc ID, this track's CRC32 and the comparison result. See below |
 | `metadata` | object, optional | Only in schema 1.5 or later: where this track's tags and file name came from (a metadata file or the disc's CD-Text). See below |
+| `cover` | object, optional | Only in schema 1.7, only with a `flac` block that passed: the cover picture stored in the FLAC file. See below |
 | `cue` | object, optional | Only in schema 1.6, only in the last track's log of a `rip --all --cue` run: the CUE sheet written for the album. See below |
 | `flac` | object, optional | Only in schema 1.1 or later: the FLAC file made from the PCM and the result of decoding it back. See below |
 
@@ -93,6 +94,15 @@ Spec: `SPEC-metadata.md`; the file format is in `docs/metadata-file.md`.
 
 The tags in the FLAC file are the album and track fields plus `ENCODER` and a `COMMENT` that states the read status, what the databases said (the same words as in this log) and the offset; the text is kept exactly as typed, only the file name is made safe for Windows.
 
+## `cover` (schema 1.7, optional)
+
+Spec: `SPEC-cover-art.md`; see `docs/cover-art.md`. A picture is decoration, not evidence.
+
+- `file`: the picture file as given to `--cover`; `sha256`: the SHA-256 of its bytes; `media_type`: `image/jpeg` or `image/png`; `width`, `height`: pixels (at least 1); `bytes`: its size, 1 to 5 242 880.
+- `embedded`: always `true`. The block exists only when the FLAC file was read back and holds exactly these bytes as its front cover.
+- `source`: always `user_supplied_file`. The log cannot know whether the file came from the Cover Art Archive, so it does not say.
+- `note`: that the picture is decoration.
+
 ## `cue` (schema 1.6, optional)
 
 Spec: `SPEC-cue-sheet.md`; the sheet itself is described in `docs/cue-sheet.md`.
@@ -116,7 +126,7 @@ An offset given on the command line that does not equal a recorded one, or any o
 
 ## Validation rules
 
-1. Every required key is present and `schema_version` is `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"` or `"1.6"`.
+1. Every required key is present and `schema_version` is `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"` or `"1.7"`.
 2. `run_status` and `result.status` are from the lists above.
 3. `offset.samples` is an integer and `offset.validated_for_physical_drive` is a boolean. `false` needs no `offset.validation`. `true` needs schema 1.4, an `offset.validation` with a `record` and non-empty `measurements`, `correction_samples` equal to `offset.samples`, and a vendor, product and firmware revision equal to the drive in the log (a log whose drive identity is unknown cannot be validated). A bare `true` is rejected.
 4. `external_verification.evidence` is a valid state and is not `confirmed`.
@@ -128,6 +138,7 @@ An offset given on the command line that does not equal a recorded one, or any o
 10. A `ctdb` block needs schema 1.3 and a known `result`. Every result except `not_computed` carries a 28-character `toc_id`, an https `lookup_url`, an 8-digit hex `crc32` and its `crc32_scope`; `not_computed` carries a `reason`. `response_source` is `none` exactly for `not_looked_up` and `not_computed`, otherwise `file` or `downloaded`. `confidence` is positive for `matched` and empty otherwise.
 11. When either block is present, `external_verification` is `database` evidence with a value exactly when the AccurateRip result or the CTDB result is a match.
 13. A `cue` block needs schema 1.6. `file` names a `.cue` file, `sha256` is 64 hexadecimal digits, `tracks` is at least 1, `index_00`, `isrc` and `catalog` are `false`, and `note` has text.
+14. A `cover` block needs schema 1.7 and a `flac` block. `file` has text, `sha256` is 64 hexadecimal digits, `media_type` is `image/jpeg` or `image/png`, `width` and `height` are at least 1, `bytes` is between 1 and 5 242 880, `embedded` is `true`, `source` is `user_supplied_file`, and `note` has text.
 12. A `metadata` block needs schema 1.5. `source` is `file` or `cd-text`. A `file` source carries `file` and a 64-digit hex `file_sha256` and has evidence `user_supplied`; a `cd-text` source has neither and evidence `advertised`. `layout` is `album` or `flat`. The album has a title and an artist and `1 <= disc <= disc_total`. The track number is this log's track number, and its title and artist have text.
 
 ## Changing the schema
