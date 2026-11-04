@@ -1,0 +1,10 @@
+[package]
+name = "ctdb-fetch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = "2.0.21"
+ureq = "3.5.1"
