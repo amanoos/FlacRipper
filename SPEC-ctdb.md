@@ -93,3 +93,13 @@ pub fn compare(entries: &Response, track_crcs: &[u32]) -> Vec<TrackResult>;
 
 ## Approvals so far
 "i approve" (2026-11-03), given to: writing this spec, building the offline part first, one live lookup for the DUD1N disc after the offline criteria pass (each live request is still announced before it is sent), and small dependencies (the choice in Question 1 is yours).
+
+## Decisions and changes after approval (2026-11-03)
+- **Approved as drafted** (user: "Approve as drafted"): all five open questions as recommended. Built: tasks C1 to C5, the offline Part 1. Part 2 (the live lookup, C6) waits for the first-request go-ahead.
+- **Dependency:** `sha1` 0.11.0 added to `ctdb`; CRC32, base64 variant and the XML attribute scan are hand-written and tested.
+- **Whole-disc CRC rule (found by experiment):** CTDB leaves the first and last 5880 frames (10 sectors) out of the disc CRC32. With that rule the owner's EAC log entry `11058cde` is reproduced from its 16 FLAC files (`DiscCrc`, `discovery ctdb-crc`). The plain CRC32 of all audio (`79d98b81`) does not match.
+- **Per-track CRC:** plain CRC32 of the track's audio; it equals EAC's "Copy CRC" for all 16 tracks of the same disc, and is the `output.crc32` the rip log already records. Whether the database trims the first and last track is unconfirmed (see `docs/acceptance-ctdb.md`).
+- **ID layout (found by experiment):** the track starts after the first, then the lead-out, relative to track 1, 8 upper-case hex digits each, zero-padded to 800 characters, SHA-1, base64 with `+ / =` replaced by `. _ -`; reproduces the TOC ID in the same log.
+- **Data tracks:** a disc with a data track is refused for the ID and URL (the layout for enhanced CDs is not confirmed), so `rip` records `not_computed` with the reason.
+- **Log block as built (schema 1.3):** per track only: `toc_id`, `lookup_url`, `crc32`, `result` (`not_looked_up`, `not_computed`, `matched`, `no_match`, `disc_not_in_database`), `confidence`, `response_source` (`none`, `file`, `downloaded`), `reason`, `offset_samples`, `meaning`. There is no whole-disc result in a per-track log; the whole-disc CRC is the separate `ctdb-crc` command. Every rip records the block (result `not_looked_up`), so every new log is schema 1.3. A match adds to any AccurateRip database evidence; a miss never removes it.
+- **Commands as built:** `ctdb-id`, `ctdb-crc`, `ctdb-check`, `rip --ctdb-response FILE`, and `checksum` now also prints `crc32`. A response whose number of track CRCs does not fit the disc stops `rip` before any sector is read. The response is not checked against the TOC beyond that count (the parser ignores the entry `toc` attribute).

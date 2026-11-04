@@ -1,0 +1,45 @@
+# ctdb Part 1 acceptance (offline)
+
+Reference drive: HP HLDS DVDROM DUD1N, normal (non-elevated) user, the same clean 7-track audio CD. Release build. Nothing in Part 1 uses the network. Part 2 (the live lookup, task C6) is not built: it waits for the owner's go-ahead for the first request (`SPEC-ctdb.md`).
+
+## External test vector (the owner's EAC log and FLAC files)
+
+B. B. King, *His Definitive Greatest Hits* CD01: EAC V1.0 beta 3 log (secure mode, read offset correction +667, CUETools DB plugin 2.1.3) and the 16 FLAC files it produced. A different disc from the DUD1N one.
+
+| What | Our value | The log's value | Result |
+|---|---|---|---|
+| CTDB disc ID from the log's TOC (`ctdb_id_from_starts`) | `UHHjeKZ6VdhU_ygPSSmGF0XT_ZQ-` | `[CTDB TOCID: UHHjeKZ6VdhU_ygPSSmGF0XT_ZQ-]` | Equal |
+| Plain CRC32 of each of the 16 decoded tracks (`checksum --flac`) | e.g. track 1 `8ecdca1e`, track 16 `7e19918d` | "Copy CRC" of each track, e.g. `8ECDCA1E`, `7E19918D` | 16 of 16 equal |
+| Whole-disc CRC32 with the first and last 5880 frames left out (`ctdb-crc --flac` on the 16 files) | `11058cde` | `[11058cde] (09/11) Accurately ripped` | Equal |
+| AccurateRip v2 checksum of each track (earlier, `docs/acceptance-accuraterip.md`) | 16 values | 16 values | 16 of 16 equal |
+
+How the whole-disc rule was found: a first attempt with the plain CRC32 of all audio gave `79d98b81`, not `11058cde`. The CTDB client source says its disc CRC leaves out a prefix and a suffix tied to its repair block size, so a search over start cuts (0 to 11760 frames) and end cuts (0 to 12000 frames) was run. It had exactly one hit: 5880 frames (10 sectors) at each end. That rule is now `DiscCrc` and the command `discovery ctdb-crc`.
+
+The ID layout was found the same way: the cdtoc crate description left the buffer layout open, and a search over the plausible layouts reproduced the log's ID with exactly one (tracks 2 to n, then the lead-out, relative to track 1, 8 upper-case hex digits each, zero-padded to 800 characters, SHA-1, base64 with `+` `/` `=` replaced by `.` `_` `-`). An independent Python computation gives the other test values.
+
+## What was run on the DUD1N
+
+| Command | Result |
+|---|---|
+| `discovery ctdb-id --drive G:` | `OPx6wzVZgUlfhWkZcASkRoGgMzA-`; lookup URL `https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0:43435:65367:121400:150602:179057:203862:267415`. TOC only, no network. |
+| `discovery rip --drive G: --track 2 --out reports/ctdb-a` | status `secure`, exit 0, SHA-256 `87cc8844...67a3` (the same as every earlier rip of this track), log schema 1.3, `ctdb.result` `not_looked_up`, `ctdb.crc32` `4827de72`; `checksum --pcm` on the finished file prints the same crc32. `external_verification` stays `not_tested`. |
+
+## Spec criteria (SPEC-ctdb.md)
+
+| # | Criterion | Result |
+|---|---|---|
+| 1 | The CTDB ID of the B. B. King log's TOC reproduces; the DUD1N disc's ID prints offline | Pass |
+| 2 | CRC32 passes the standard vector, streaming equals one pass, the whole-disc CRC reproduces `11058cde` from the owner's FLAC files | Pass |
+| 3 | A saved response gives the right per-track result for every case, offline, from `ctdb-check` | Pass on fixture responses and fake-disc rips; **not run on a real server response** (none seen yet) |
+| 4 | The log block validates; the validator rejects inconsistent claims | Pass |
+| 5 | Part 2 exists only after Part 1 passes, one request per disc, only on request with the owner's go-ahead for the first request | Not built (waiting for the go-ahead) |
+| 6 | Lint, format, workspace tests | Pass |
+
+## Not demonstrated, and known gaps
+
+- **The real response format.** The parser follows the shape other clients document (`entry` elements with `confidence`, `crc32`, `trackcrcs`). No real answer from the server has been seen, so the parser, `ctdb-check` and `rip --ctdb-response` have only run on fixtures built from that description. The first live request will test it.
+- **First and last track CRCs.** Middle tracks are plain CRC32 (confirmed by the EAC "Copy CRC" values, which the database's per-track values are believed to equal). It is not known whether the database leaves frames out of the first and last track, as it does for the whole-disc value. If the first live comparison shows a miss for exactly those tracks, that is the first thing to check.
+- **No whole-disc comparison in the rip log.** A log is per track, so the whole-disc CRC is offered as `ctdb-crc` (files in, value out) and is not stored in the log or compared by `rip --all`.
+- **Discs with data tracks** (enhanced CDs) are refused for the ID, because their ID layout was not confirmed.
+- **Offsets.** A CRC only matches at the alignment of the entry's other rips. The DUD1N's +6 is unvalidated; the last track cannot take a positive offset on this drive (it will report `not_computed`).
+- **No `rip --all` hardware run with the new block**, and the ignored hardware suite was not re-run.
