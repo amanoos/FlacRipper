@@ -264,7 +264,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/musicbrainz-fetch/`
 - [x] **B4: `musicbrainz-id` and `musicbrainz-lookup`** (M) — offline `--response`, online with `--contact`; `--pick`; saved raw answer; refuses before any request without a contact.
   - Files: `crates/discovery-app/src/{musicbrainz_cmd,main}.rs`
-- [ ] **B5: docs, first live lookup (owner go-ahead), acceptance** (S) — `docs/musicbrainz.md`, `docs/acceptance-musicbrainz.md`.
+- [x] **B5 (docs; the live lookup still waits for the owner): docs, first live lookup (owner go-ahead), acceptance** (S) — `docs/musicbrainz.md`, `docs/acceptance-musicbrainz.md`.
 
 ### Checkpoint 11: metadata-musicbrainz complete (gate)
 - [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cover art, or sub-channel reading)

@@ -59,4 +59,4 @@ Names are made valid for Windows and cannot leave their folder: the characters `
 Schema 1.5 adds an optional `metadata` block: `source` (`file` or `cd-text`), `evidence` (`user_supplied` for a file, `advertised` for CD-Text: the disc says so, nobody checked), `file` and `file_sha256` (the file as given and the SHA-256 of its text; only for a file), `layout`, the album fields and this track's fields. See `docs/rip-log-schema.md`.
 
 ## What it does not do
-No MusicBrainz or Cover Art Archive lookup, no embedded artwork, no CUE sheet (later modules, see `SPEC-metadata.md`). It never guesses a title: CD-Text with a missing title is refused and you are pointed to the template.
+This module itself looks nothing up. A file can come from a MusicBrainz lookup (`discovery musicbrainz-lookup`, see `docs/musicbrainz.md`), a CUE sheet can be written from it (`docs/cue-sheet.md`), and there is no Cover Art Archive lookup or embedded artwork yet. It never guesses a title: CD-Text with a missing title is refused and you are pointed to the template.

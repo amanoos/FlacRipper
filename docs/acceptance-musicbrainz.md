@@ -1,0 +1,27 @@
+# metadata-musicbrainz acceptance
+
+Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2), normal (non-elevated) user.
+
+**Status (2026-11-04): built and tested offline; no live MusicBrainz request has been made yet.** The first one waits for the owner's go-ahead.
+
+## What was run
+- `discovery musicbrainz-id --drive G:` on the second test disc (3 audio tracks, track 1 at sector 33, lead-out 217 340; no network): disc ID `TpR_G7JiCujOrukJb2G0ZszWBbE-`. The same ID came out of a separate Python implementation of the documented algorithm run on that table of contents before the code was written.
+- Offline tests: the five independently computed disc IDs (16-track, 6-track, 3-track, 1-track, 99-track layouts); URL strings; refusal of data tracks, an incomplete table of contents, a missing lead-out, a non-ascending layout; an invented answer in the documented shape with exact, partial-date, two-medium, wrong-track-count, approximate and error cases; every written file read back by `parse_metadata`; the request tested against a throwaway local server (User-Agent with an invented contact, `Accept`, no cookies, no redirects, size and time limits, only the MusicBrainz address accepted); the commands tested with a fake fetcher (no request without a valid contact, no request when a target file exists, one request when allowed, the raw answer saved, the contact absent from every written file, a failed request writes nothing).
+- Whole workspace: 861 tests pass, clippy and format clean.
+
+## Spec criteria (SPEC-musicbrainz.md)
+| # | Criterion | Result |
+|---|---|---|
+| 1 | The disc ID equals independent computations | Pass for five layouts and for the real disc in the drive. Not yet compared with an ID that MusicBrainz itself shows for a known release |
+| 2 | One request, announced, with a contact; refused without one | Pass (fake fetcher and local server). Not yet exercised against musicbrainz.org |
+| 3 | The answer becomes candidates; several need `--pick`; one is written as a draft | Pass on invented data. **The real answer's shape is unconfirmed** |
+| 4 | The written file passes `metadata-check` and `rip --metadata` | Pass for `parse_metadata`; `metadata-check` and a tagged rip from a MusicBrainz-made file not run |
+| 5 | Existing files are never replaced; the contact is in no file | Pass |
+| 6 | Lint, format, workspace tests | Pass (861 tests) |
+
+## Not demonstrated, and known gaps
+- **No real MusicBrainz answer has been read.** Field names come from the documentation. After the first approved lookup its answer is kept as a fixture and the parser is checked against it.
+- Whether the real answer for the test disc lists any release at all (the second test disc may not be in MusicBrainz).
+- `--fuzzy` against the real service.
+- Discs with a data track (refused by design).
+- Rate limit: one request per run, nothing enforces a gap between separate runs.
