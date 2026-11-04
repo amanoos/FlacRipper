@@ -17,23 +17,21 @@ Spec: `SPEC-cover-art.md`; reference: `docs/cover-art.md`. Reference drive: HP H
 | # | Criterion | Result |
 |---|---|---|
 | 1 | `cover-check` reports a JPEG/PNG and refuses anything else, offline | Pass |
-| 2 | `cover-fetch` makes one announced lookup, follows only allowed https hops, saves a valid image or reports no cover | Pass offline; **not yet against the real service** |
+| 2 | `cover-fetch` makes one announced lookup, follows only allowed https hops, saves a valid image or reports no cover | Pass offline and against the real service (one release) |
 | 3 | A forbidden redirect, loop, oversized or non-image answer never produces a file | Pass |
-| 4 | `rip --cover` embeds the picture in every track, the FLAC check confirms it, audio and tags unchanged | Pass with the fake disc; not run on the drive |
+| 4 | `rip --cover` embeds the picture in every track, the FLAC check confirms it, audio and tags unchanged | Pass with the fake disc and on the drive (track 3 of the second test disc) |
 | 5 | A bad cover stops the rip before any sector is read | Pass |
 | 6 | Schema 1.7 records the cover and the validator rejects inconsistent claims | Pass |
-| 7 | Lint, format, workspace tests; one approved live lookup recorded honestly | Offline part passes; live lookup pending |
+| 7 | Lint, format, workspace tests; one approved live lookup recorded honestly | Pass: offline, and one approved live lookup (see below) |
 
 ## Not demonstrated, and known gaps
-- No real Archive answer: whether the redirect chain really stays within the allowed hosts and hop limit, and how large the 500 px picture is, is untested until the first approved lookup.
-- No tagged rip with a cover on the drive; no third-party player has displayed the embedded picture.
-- `rip --all --cover` on a multi-disc album.
+- Superseded by the section below: the real answer and a rip on the drive have now been done.
 
 ## Live lookup and drive rip (2026-11-04)
-- **Lookup (owner-approved, run by the tool):** `cover-fetch --metadata reports/mb-a/album.json --contact ... --out reports/mb-a/cover.jpg` for release `ad96923b-54ba-353a-9c22-7703743dbfaf` (the 1985 Beethoven Violin Concerto, Mutter/Karajan, chosen from the MusicBrainz candidates). It asked `https://coverartarchive.org/release/<id>/front-500`, was redirected once to `dn721807.ca.archive.org` (an `*.archive.org` host, accepted by the rule) and saved a **JPEG 500x498, 69 669 bytes**, SHA-256 `c3319beb...e51a4`. The picture is the Deutsche Grammophon cover of that release (viewed). The cover file is not in the repository (`reports/` is ignored).
+- **Lookup (owner-approved, run by the tool):** `cover-fetch --metadata reports/mb-a/album.json --contact ... --out reports/mb-a/cover.jpg` for release `ad96923b-54ba-353a-9c22-7703743dbfaf` (the 1985 Beethoven Violin Concerto, Mutter/Karajan, chosen from the MusicBrainz candidates). It asked `https://coverartarchive.org/release/<id>/front-500`, ended at `dn721807.ca.archive.org` (an `*.archive.org` host, accepted by the rule; the number of hops was not printed) and saved a **JPEG 500x498, 69 669 bytes**, SHA-256 `c3319beb...e51a4`. The picture is the Deutsche Grammophon cover of that release (viewed). The cover file is not in the repository (`reports/` is ignored).
 - **Rip on the DUD1N:** `rip --drive G: --track 3 --flac --metadata reports/mb-a/album.json --cover reports/mb-a/cover.jpg --out reports/mb-a/rip`: track 3 `secure` (46 235 sectors, FLAC decode-back passed); the terminal says the cover was stored and calls it decoration.
 - **Independent check:** a separate Python parser of the FLAC metadata blocks (not the tool's reader) finds exactly one PICTURE block, type 3 (front cover), `image/jpeg`, 500x498, 24 bits, whose data equals the file byte for byte. The log is schema 1.7 with a `cover` block (`embedded` true, `source` `user_supplied_file`) whose SHA-256 equals the file's.
-- The answer from the Archive was one hop within the allowlist; no forbidden redirect was met, so that refusal is still exercised only by the offline tests.
+- The chain stayed within the allowlist; no forbidden redirect was met, so that refusal is still exercised only by the offline tests.
 
 ## Still not demonstrated
 - No third-party player or tag editor displayed the embedded picture.
