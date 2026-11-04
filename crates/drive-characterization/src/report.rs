@@ -163,6 +163,15 @@ impl Report {
         if input.pregap_probe.is_some() {
             not_tested.retain(|n| n.id != "pregap_htoa");
         }
+        // A recorded validation is a measurement of the offset on this drive.
+        if input
+            .read_offset
+            .as_ref()
+            .and_then(|f| f.value.as_ref())
+            .is_some_and(|f| f.validated_for_physical_drive)
+        {
+            not_tested.retain(|n| n.id != "read_offset");
+        }
 
         Self {
             schema_version: SCHEMA_VERSION.to_string(),

@@ -12,6 +12,7 @@ mod report;
 mod stream;
 mod time;
 mod validate;
+mod validation;
 
 pub use c2::{assess_c2, C2Assessment, C2ProbeRecord};
 pub use cache::{
@@ -23,7 +24,7 @@ pub use edges::{
     EDGE_PROBE_SECTORS, PREGAP_PROBE_LBA,
 };
 pub use markdown::render_markdown;
-pub use offset::{find_offset, OffsetEntry, OffsetFinding, OffsetSnapshot};
+pub use offset::{find_offset, find_offset_validated, OffsetEntry, OffsetFinding, OffsetSnapshot};
 pub use outcome::{judge, RunVerdict};
 pub use overlap::{
     choose_overlap_positions, run_overlap_test, OverlapComparison, OverlapPlan, OverlapPosition,
@@ -36,3 +37,4 @@ pub use report::{
 pub use stream::{assess_accurate_stream, AccurateStreamAssessment};
 pub use time::{compact_utc, format_utc};
 pub use validate::validate_report_json;
+pub use validation::{OffsetValidation, ValidationMeasurement, ValidationSet};

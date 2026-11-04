@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "validations": [
+    {
+      "vendor": "hp HLDS",
+      "product": "DVDROM DUD1N",
+      "firmware_revision": "MDM2",
+      "correction_samples": 6,
+      "decided_by": "owner",
+      "decided_on": "2026-11-03",
+      "record": "docs/offset-validation.md",
+      "limits": "Two discs, one middle track each; first and last tracks were not checked; this unit of the model only; the last track cannot be ripped at this offset on this drive, so the last 6 frames of a disc stay unreachable.",
+      "measurements": [
+        {
+          "database": "CTDB",
+          "disc_id": "OPx6wzVZgUlfhWkZcASkRoGgMzA-",
+          "track": 2,
+          "crc32_at_offset": "a4109ef1",
+          "confidence": 32,
+          "matched_at_zero": false
+        },
+        {
+          "database": "CTDB",
+          "disc_id": "jFwwdqmGV6Yx3O1W5ZrR_.CdbQk-",
+          "track": 2,
+          "crc32_at_offset": "0a594d21",
+          "confidence": 766,
+          "matched_at_zero": false
+        }
+      ]
+    }
+  ]
+}

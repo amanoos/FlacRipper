@@ -88,6 +88,28 @@ fn check_offset_not_overclaimed(report: &Value, errors: &mut Vec<String>) {
                 .to_string(),
         );
     }
+    // A validation is only as good as the record behind it: the record and its evidence must
+    // travel with the claim, and a record without the claim is a contradiction.
+    let validation = &fact["value"]["validation"];
+    let has_record = validation.is_object();
+    let has_evidence = validation["measurements"]
+        .as_array()
+        .is_some_and(|e| !e.is_empty())
+        && validation["record"].is_string();
+    if claimed && !has_evidence {
+        errors.push(
+            "$.findings.read_offset_lookup: validated_for_physical_drive is true but it carries \
+             no validation record with measurements"
+                .to_string(),
+        );
+    }
+    if !claimed && has_record {
+        errors.push(
+            "$.findings.read_offset_lookup: a validation record is present but \
+             validated_for_physical_drive is not true"
+                .to_string(),
+        );
+    }
 }
 
 fn walk(value: &Value, path: &str, errors: &mut Vec<String>) {

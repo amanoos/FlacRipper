@@ -619,3 +619,92 @@ fn an_overlap_test_that_gave_no_result_leaves_accurate_stream_not_tested() {
     let report = Report::build(input);
     assert!(report.not_tested.iter().any(|n| n.id == "accurate_stream"));
 }
+
+fn validated_report_json() -> Value {
+    let mut data =
+        include_bytes!("../../../tests/fixtures/inquiry/synthetic_cd_dvd_rom.bin").to_vec();
+    data[32..36].copy_from_slice(b"MDM2");
+    let inquiry = drive_discovery::parse_inquiry(&data).unwrap();
+    let mut input = healthy_input();
+    input.read_offset = Some(drive_characterization::find_offset_validated(
+        &drive_characterization::OffsetSnapshot::bundled(),
+        &drive_characterization::ValidationSet::bundled(),
+        Some(&inquiry),
+    ));
+    as_json(&Report::build(input))
+}
+
+#[test]
+fn a_recorded_validation_shows_in_the_report_with_its_evidence() {
+    let json = validated_report_json();
+    let fact = &json["findings"]["read_offset_lookup"];
+    assert_eq!(fact["evidence"], "confirmed");
+    assert_eq!(fact["value"]["validated_for_physical_drive"], true);
+    assert_eq!(
+        fact["value"]["validation"]["record"],
+        "docs/offset-validation.md"
+    );
+    assert_eq!(
+        fact["value"]["validation"]["measurements"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // The offset has been measured, so it is no longer listed as not measured.
+    assert!(!json["not_tested"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["id"] == "read_offset"));
+    assert_eq!(validate_report_json(&json), Ok(()));
+}
+
+#[test]
+fn the_validator_rejects_a_validated_offset_without_its_evidence() {
+    let mut json = validated_report_json();
+    json["findings"]["read_offset_lookup"]["value"]
+        .as_object_mut()
+        .unwrap()
+        .remove("validation");
+    let errs = validate_report_json(&json).unwrap_err();
+    assert!(errs.iter().any(|e| e.contains("validation")), "{errs:?}");
+
+    let mut json = validated_report_json();
+    json["findings"]["read_offset_lookup"]["value"]["validation"]["measurements"] = json!([]);
+    let errs = validate_report_json(&json).unwrap_err();
+    assert!(errs.iter().any(|e| e.contains("measurements")), "{errs:?}");
+}
+
+#[test]
+fn the_validator_rejects_a_validation_block_on_an_offset_that_is_not_validated() {
+    let mut json = validated_report_json();
+    json["findings"]["read_offset_lookup"]["value"]["validated_for_physical_drive"] = json!(false);
+    json["findings"]["read_offset_lookup"]["evidence"] = json!("database");
+    let errs = validate_report_json(&json).unwrap_err();
+    assert!(errs.iter().any(|e| e.contains("validation")), "{errs:?}");
+}
+
+#[test]
+fn the_markdown_says_who_accepted_the_validation_and_where_it_stops() {
+    let text = drive_characterization::render_markdown(&Report::build({
+        let mut data =
+            include_bytes!("../../../tests/fixtures/inquiry/synthetic_cd_dvd_rom.bin").to_vec();
+        data[32..36].copy_from_slice(b"MDM2");
+        let inquiry = drive_discovery::parse_inquiry(&data).unwrap();
+        let mut input = healthy_input();
+        input.read_offset = Some(drive_characterization::find_offset_validated(
+            &drive_characterization::OffsetSnapshot::bundled(),
+            &drive_characterization::ValidationSet::bundled(),
+            Some(&inquiry),
+        ));
+        input
+    }));
+    assert!(
+        text.contains("Validated for this physical drive: yes"),
+        "{text}"
+    );
+    assert!(text.contains("docs/offset-validation.md"), "{text}");
+    assert!(text.contains("Limits:"), "{text}");
+    assert!(text.contains("OPx6wzVZgUlfhWkZcASkRoGgMzA-"), "{text}");
+}

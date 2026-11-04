@@ -7,6 +7,8 @@ use cd_extraction::{DatabaseConvention, SampleOffset};
 use drive_discovery::{Evidence, Evidenced, Inquiry};
 use serde::{Deserialize, Serialize};
 
+use crate::validation::{OffsetValidation, ValidationSet};
+
 const SUPPORTED_FORMAT: u32 = 1;
 const BUNDLED: &str = include_str!("../data/offsets-seed.json");
 
@@ -112,9 +114,13 @@ pub struct OffsetFinding {
     pub drive_entry: String,
     pub snapshot_date: String,
     pub convention: String,
-    /// Always false for a database value: it describes the model, not this physical drive.
+    /// False for a database value: it describes the model, not this physical drive. True only
+    /// when a recorded validation (see [`find_offset_validated`]) covers this drive.
     pub validated_for_physical_drive: bool,
     pub note: String,
+    /// The recorded validation and its evidence, present exactly when the offset is validated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validation: Option<OffsetValidation>,
 }
 
 impl OffsetFinding {
@@ -151,6 +157,7 @@ pub fn find_offset(
                 note: "This is the value published for the drive model. It has not been \
                        measured on this physical drive, so it is not validated."
                     .to_string(),
+                validation: None,
             }),
             Evidence::Database,
             format!("{}; snapshot {}", snapshot.source, snapshot.snapshot_date),
@@ -188,4 +195,43 @@ pub fn find_offset(
             ),
         ),
     }
+}
+
+/// Like [`find_offset`], but a database offset is reported as validated (evidence `confirmed`)
+/// when a recorded validation covers exactly this drive model, firmware revision and offset
+/// value. Otherwise the result is the database lookup, unchanged.
+pub fn find_offset_validated(
+    snapshot: &OffsetSnapshot,
+    validations: &ValidationSet,
+    inquiry: Option<&Inquiry>,
+) -> Evidenced<Option<OffsetFinding>> {
+    let found = find_offset(snapshot, inquiry);
+    let (Some(inquiry), Some(finding)) = (inquiry, found.value.as_ref()) else {
+        return found;
+    };
+    let Some(v) = validations.lookup(
+        &inquiry.vendor,
+        &inquiry.product,
+        &inquiry.revision,
+        finding.correction_samples,
+    ) else {
+        return found;
+    };
+    let mut finding = finding.clone();
+    finding.validated_for_physical_drive = true;
+    finding.note = format!(
+        "Measured on this physical drive and accepted by the {} on {}: audio ripped at this          offset matched {} database entr{} while the same audio ripped with no offset did not.          Limits: {} See {}.",
+        v.decided_by,
+        v.decided_on,
+        v.measurements.len(),
+        if v.measurements.len() == 1 { "y" } else { "ies" },
+        v.limits,
+        v.record
+    );
+    finding.validation = Some(v.clone());
+    let source = format!(
+        "{}; validated by a recorded measurement ({}, decided by {} on {})",
+        found.source, v.record, v.decided_by, v.decided_on
+    );
+    Evidenced::new(Some(finding), Evidence::Confirmed, source)
 }

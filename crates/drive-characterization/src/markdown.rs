@@ -585,6 +585,29 @@ fn read_offset(out: &mut String, r: &Report) {
                 yes_no(f.validated_for_physical_drive)
             ));
             out.push_str(&format!("- Note: {}\n", f.note));
+            if let Some(v) = &f.validation {
+                out.push_str(&format!(
+                    "- Validation accepted by the {} on {} for firmware revision {}; record: {}\n",
+                    v.decided_by, v.decided_on, v.firmware_revision, v.record
+                ));
+                out.push_str(&format!("- Limits: {}\n", v.limits));
+                for e in &v.measurements {
+                    out.push_str(&format!(
+                        "- Evidence: {} disc {}, track {}: CRC32 {} at this offset matched an \
+                         entry with confidence {}; with no offset it {}\n",
+                        e.database,
+                        e.disc_id,
+                        e.track,
+                        e.crc32_at_offset,
+                        e.confidence,
+                        if e.matched_at_zero {
+                            "also matched"
+                        } else {
+                            "did not match"
+                        }
+                    ));
+                }
+            }
         }
         None => out.push_str(&format!("{}\n", unknown_line(fact))),
     }
