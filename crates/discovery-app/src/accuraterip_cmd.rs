@@ -166,8 +166,14 @@ pub fn run_ids(drive: char) -> Result<(), Failure> {
 
 // ---- checksum ----
 
+/// Where the audio of the track comes from.
+pub enum Audio {
+    Pcm(PathBuf),
+    Flac(PathBuf),
+}
+
 pub struct ChecksumArgs {
-    pub pcm: PathBuf,
+    pub audio: Audio,
     pub track: u8,
     /// How many audio tracks the disc has.
     pub of: u8,
@@ -184,10 +190,20 @@ pub fn run_checksum(args: &ChecksumArgs) -> Result<TrackChecksum, Failure> {
             args.track, args.of
         )));
     }
-    let pcm = fs::read(&args.pcm)
-        .map_err(|e| Failure::Usage(format!("cannot read {}: {e}", args.pcm.display())))?;
+    let (path, pcm) = match &args.audio {
+        Audio::Pcm(path) => (
+            path,
+            fs::read(path)
+                .map_err(|e| Failure::Usage(format!("cannot read {}: {e}", path.display())))?,
+        ),
+        Audio::Flac(path) => (
+            path,
+            flac_output::decode_pcm(path)
+                .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?,
+        ),
+    };
     let c = checksum(TrackPosition::of(args.track, args.of), &pcm)
-        .map_err(|e| Failure::Usage(format!("{}: {e}", args.pcm.display())))?;
+        .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?;
     print!("{}", render_checksum(&c, args.track, args.of));
     Ok(c)
 }

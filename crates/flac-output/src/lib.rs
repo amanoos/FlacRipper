@@ -13,7 +13,7 @@ mod verify;
 pub use encode::{encode_and_verify, encode_and_verify_with, EncodeOptions};
 pub use error::FlacError;
 pub use tags::standard_tags;
-pub use verify::decode_digest;
+pub use verify::{decode_digest, decode_pcm};
 
 /// The library that writes the FLAC file. Must match `Cargo.lock` (a test checks this).
 pub const ENCODER: &str = "flac-codec 1.3.3";

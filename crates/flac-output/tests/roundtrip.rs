@@ -323,3 +323,26 @@ fn ordinary_audio_is_checked_by_the_independent_decoder() {
     .unwrap();
     assert_eq!(report.decoder, flac_output::DECODER);
 }
+
+#[test]
+fn decode_pcm_returns_exactly_the_audio_that_was_encoded() {
+    let dir = Scratch::new("decode-pcm");
+    let data = noise(588 * 5 + 17);
+    fs::write(dir.path("in.pcm"), &data).unwrap();
+    encode_and_verify(
+        &dir.path("in.pcm"),
+        &dir.path("o.flac"),
+        &EncodeOptions::default(),
+    )
+    .unwrap();
+    let pcm = flac_output::decode_pcm(&dir.path("o.flac")).unwrap();
+    assert_eq!(pcm, data);
+}
+
+#[test]
+fn decode_pcm_refuses_a_file_that_is_not_flac() {
+    let dir = Scratch::new("decode-pcm-bad");
+    fs::write(dir.path("x.flac"), b"not a flac file at all").unwrap();
+    assert!(flac_output::decode_pcm(&dir.path("x.flac")).is_err());
+    assert!(flac_output::decode_pcm(&dir.path("missing.flac")).is_err());
+}

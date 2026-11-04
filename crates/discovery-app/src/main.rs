@@ -102,11 +102,15 @@ enum Cmd {
         #[arg(long, value_parser = probe::parse_drive)]
         drive: char,
     },
-    /// Compute the AccurateRip v1 and v2 checksums of a raw PCM file, as rip writes it.
+    /// Compute the AccurateRip v1 and v2 checksums of one whole track, from a raw PCM file as
+    /// rip writes it or from a FLAC file (16-bit stereo 44.1 kHz).
     Checksum {
         /// The PCM file of one whole track
+        #[arg(long, conflicts_with = "flac", required_unless_present = "flac")]
+        pcm: Option<PathBuf>,
+        /// The FLAC file of one whole track, for example one made by another ripper
         #[arg(long)]
-        pcm: PathBuf,
+        flac: Option<PathBuf>,
         /// The track number on the disc
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
         track: u8,
@@ -291,8 +295,21 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
-        Cmd::Checksum { pcm, track, of } => {
-            let args = accuraterip_cmd::ChecksumArgs { pcm, track, of };
+        Cmd::Checksum {
+            pcm,
+            flac,
+            track,
+            of,
+        } => {
+            let args = accuraterip_cmd::ChecksumArgs {
+                audio: match (pcm, flac) {
+                    (Some(path), _) => accuraterip_cmd::Audio::Pcm(path),
+                    (None, Some(path)) => accuraterip_cmd::Audio::Flac(path),
+                    (None, None) => unreachable!("clap requires one of --pcm and --flac"),
+                },
+                track,
+                of,
+            };
             match accuraterip_cmd::run_checksum(&args) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(failure) => {

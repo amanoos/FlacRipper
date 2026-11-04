@@ -525,3 +525,57 @@ fn checksum_and_check_reject_bad_input_with_the_usage_exit_code() {
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn checksum_of_a_flac_file_equals_the_checksum_of_its_pcm() {
+    let dir = scratch_dir("checksum-flac");
+    let pcm: Vec<u8> = (0..2352 * 3).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(dir.join("t.pcm"), &pcm).unwrap();
+    let enc = discovery()
+        .args(["encode", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(enc.status.code(), Some(0), "{:?}", enc.stderr);
+
+    let from_pcm = discovery()
+        .args(["checksum", "--track", "1", "--of", "3", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .output()
+        .expect("run discovery");
+    let from_flac = discovery()
+        .args(["checksum", "--track", "1", "--of", "3", "--flac"])
+        .arg(dir.join("t.flac"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(from_flac.status.code(), Some(0), "{:?}", from_flac.stderr);
+    assert_eq!(from_flac.stdout, from_pcm.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn checksum_needs_exactly_one_of_pcm_and_flac_and_rejects_a_bad_flac() {
+    let dir = scratch_dir("checksum-flac-bad");
+    std::fs::write(dir.join("t.pcm"), [0u8; 8]).unwrap();
+    std::fs::write(dir.join("bad.flac"), b"not a flac file").unwrap();
+    let neither = discovery()
+        .args(["checksum", "--track", "1", "--of", "3"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(neither.status.code(), Some(2));
+    let both = discovery()
+        .args(["checksum", "--track", "1", "--of", "3", "--pcm"])
+        .arg(dir.join("t.pcm"))
+        .arg("--flac")
+        .arg(dir.join("bad.flac"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(both.status.code(), Some(2));
+    let bad = discovery()
+        .args(["checksum", "--track", "1", "--of", "3", "--flac"])
+        .arg(dir.join("bad.flac"))
+        .output()
+        .expect("run discovery");
+    assert_eq!(bad.status.code(), Some(2), "{:?}", bad.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+}
