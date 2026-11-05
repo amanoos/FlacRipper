@@ -312,5 +312,5 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **E3: protocol and engine wiring: `plan_rip` estimate, `eta` event, recording clean rips** (M)
 - [x] **E4: the progress panel and the Rip card sentence** (M)
 - [x] **E5: `discovery eta`, docs, hardware timing run, acceptance** (S) - done with one known defect, see E6
-- [ ] **E6: pass-change over-estimate on the real drive** (S): +17 to +20% for about 40 s after each pass change (runs 2 and 3). Reproduce in a scripted test with a long seek counted as read time, fix the cumulative-rate fallback, re-run on the drive.
+- [x] **E6: pass-change over-estimate on the real drive** (S): +17 to +20% for about 40 s after each pass change (runs 2 and 3). Reproduce in a scripted test with a long seek counted as read time, fix the cumulative-rate fallback, re-run on the drive.
 - [ ] **Checkpoint 18:** owner review of the eta module.

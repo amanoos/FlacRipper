@@ -84,3 +84,21 @@ Shown on the DUD1N with one disc (Beethoven/Mutter, 3 tracks, clean):
 - a scratched or slow disc was not measured; the estimate says it takes longer and does not predict by how much;
 - the seek and settling time per pass (about 11 s) is not in the model;
 - cancel from the window on hardware, the live cover through the window, a screenshot of the real window, the clean-PC run, the missing-WebView2 path and reduced motion were not tried.
+
+### Run 4: the E6 fix (2026-11-05)
+Change: while the recent-speed window is empty after a pass or track change, the figure uses the last settled speed instead of the average over the whole run (which counted the seek as reading). Found by reasoning about the page asking every second during the seek, not by the earlier scripted test; new test with a 60 s seek was red (106 s above allowance), then green.
+- **Estimate before the rip:** about 17 min (history). **Real time: 17 min 12 s (1,032 s).** Same disc again; not independent.
+- **Live figure:** 51 readings; from 2 min on the median absolute error was 3.0% of what was really left, worst 16.1%.
+- **The pass-change transient is gone on the drive.** Track 1, pass 1 to pass 2:
+
+| Elapsed | Shown left | Really left | Error |
+|---|---|---|---|
+| 296 s | about 12 min | 736 s | -2% |
+| 316 s | about 12 min | 716 s | +1% |
+| 336 s | about 11 min | 696 s | -5% |
+| 355 s | about 12 min | 677 s | +6% |
+| 377 s | about 11 min | 655 s | +1% |
+
+  (Runs 2 and 3 showed +17% and +20% at 316 s and 336 s.)
+- **Readings still over 12% off with at least 60 s left:** 818 s (+12%), 877 s (+16%), 937 s (+26%: "about 2 min" against 95 s). They are in the last track; the page rounds to whole minutes there, so "about 2 min" covers 90 to 150 s. Not a modelled defect, but not separated from one either.
+- **Same limits as before:** one disc, one drive; a single run per change, so run-to-run spread is not known.
