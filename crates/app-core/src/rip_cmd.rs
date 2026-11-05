@@ -23,6 +23,7 @@ use secure_rip::{
 };
 
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
+use crate::events::{text_sink, Event, EventSink};
 use crate::read_test::{select_track, Failure};
 use crate::report_cmd::tool_info;
 use crate::{cover_cmd, ctdb_cmd, cue_cmd, subchannel_cmd};
@@ -96,6 +97,8 @@ pub struct RipContext {
     pub ctdb_fetch: CtdbFetcher,
     /// The disc's CD-Text, read before the rip when `--cd-text` asks for it.
     pub cd_text: Option<CdText>,
+    /// Where progress and notices go; the command line prints them, a window shows them.
+    pub events: EventSink,
 }
 
 pub struct RipOutcome {
@@ -345,15 +348,12 @@ pub fn rip_track<T: Transport + ?Sized>(
         sectors: plan.sector_count,
     };
 
-    eprintln!(
-        "Ripping track {} (LBA {}..{}, {} sectors); each sector is read at least twice...",
-        args.track,
+    (context.events)(&Event::TrackStart {
+        track: args.track,
         first_lba,
-        first_lba + track_sectors - 1,
-        track_sectors
-    );
-    let mut next_percent = [10u32, 10];
-    let mut last_retry = None;
+        last_lba: first_lba + track_sectors - 1,
+        sectors: track_sectors,
+    });
     let result = secure_read(
         transport,
         cancel,
@@ -362,20 +362,16 @@ pub fn rip_track<T: Transport + ?Sized>(
         &policy,
         &mut |chunk| writer.write(chunk),
         &mut |progress| match progress {
-            Progress::Pass { pass, done, total } => {
-                let percent = (u64::from(done) * 100 / u64::from(total.max(1))) as u32;
-                let next = &mut next_percent[usize::from(pass) - 1];
-                if percent >= *next {
-                    eprintln!("  pass {pass}: {percent}%");
-                    *next = percent / 10 * 10 + 10;
-                }
-            }
-            Progress::Retrying { lba } => {
-                if last_retry != Some(lba) {
-                    last_retry = Some(lba);
-                    eprintln!("  re-reading LBA {lba}");
-                }
-            }
+            Progress::Pass { pass, done, total } => (context.events)(&Event::Pass {
+                track: args.track,
+                pass,
+                done,
+                total,
+            }),
+            Progress::Retrying { lba } => (context.events)(&Event::Retry {
+                track: args.track,
+                lba,
+            }),
         },
     );
     let flushed = writer.out.flush();
@@ -479,9 +475,12 @@ pub fn rip_track<T: Transport + ?Sized>(
                 &p,
                 args,
                 flac,
-                resolved.as_ref(),
-                cover.as_ref(),
-                scan.as_ref(),
+                &FlacInputs {
+                    resolved: resolved.as_ref(),
+                    cover: cover.as_ref(),
+                    scan: scan.as_ref(),
+                    events: &context.events,
+                },
             );
         } else {
             log.notes
@@ -512,6 +511,15 @@ fn file_name(path: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
+/// What `make_flac` takes besides the log and the paths.
+#[derive(Clone, Copy)]
+struct FlacInputs<'a> {
+    resolved: Option<&'a Resolved>,
+    cover: Option<&'a cover_cmd::CoverImage>,
+    scan: Option<&'a subchannel_cmd::LoadedScan>,
+    events: &'a EventSink,
+}
+
 /// Encode the finished PCM to FLAC, decode it back, and record the result in the log. A failure
 /// is recorded, never hidden: the PCM stays, and a half-written file stays as `.flac.partial`.
 fn make_flac(
@@ -519,10 +527,14 @@ fn make_flac(
     p: &Paths,
     args: &RipArgs,
     flac: &FlacArgs,
-    resolved: Option<&Resolved>,
-    cover: Option<&cover_cmd::CoverImage>,
-    scan: Option<&subchannel_cmd::LoadedScan>,
+    inputs: &FlacInputs<'_>,
 ) -> RipLog {
+    let FlacInputs {
+        resolved,
+        cover,
+        scan,
+        events,
+    } = *inputs;
     let tool = format!("{} {}", log.tool.name, log.tool.version);
     let database = log.database_summary();
     let tags = match resolved.and_then(|r| metadata::content_tags(&r.album, args.track)) {
@@ -561,10 +573,7 @@ fn make_flac(
         // A folder that cannot be made shows up as the encoder's own error, recorded below.
         let _ = fs::create_dir_all(parent);
     }
-    eprintln!(
-        "Encoding track {} to FLAC and decoding it again to check it...",
-        args.track
-    );
+    events(&Event::Encoding { track: args.track });
     let source_sha256 = log.output.sha256.clone();
     let failed = |file: String, bytes: u64, decoded: Option<String>, error: String| FlacRecord {
         file,
@@ -1082,7 +1091,7 @@ struct CtdbLookup {
 /// before any request or sector read.
 fn ask_ctdb(toc: &Toc, args: &RipArgs, context: &RipContext) -> Result<CtdbLookup, Failure> {
     let skipped = |note: String| {
-        eprintln!("{note}");
+        (context.events)(&Event::Note(note.clone()));
         Ok(CtdbLookup {
             response: None,
             saved: None,
@@ -1102,10 +1111,11 @@ fn ask_ctdb(toc: &Toc, args: &RipArgs, context: &RipContext) -> Result<CtdbLooku
             saved.display()
         )));
     }
-    eprintln!(
+    (context.events)(&Event::Note(
         "Asking CTDB about this disc: one request to db.cue.tools; only the table of contents \
          is sent."
-    );
+            .to_string(),
+    ));
     let text = match (context.ctdb_fetch)(&url) {
         Ok(text) => text,
         Err(why) => {
@@ -1307,6 +1317,7 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
         generated_utc: format_utc(now),
         ctdb_fetch: real_ctdb_fetcher(),
         cd_text,
+        events: text_sink(),
     };
     let outcome = rip_track(&transport, &cancel, args, context)?;
     print!("{}", render_outcome(&outcome));
@@ -1337,6 +1348,7 @@ pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
         generated_utc: format_utc(now),
         ctdb_fetch: real_ctdb_fetcher(),
         cd_text,
+        events: text_sink(),
     };
     let all = rip_all(&transport, &cancel, args, context)?;
     print!("{}", render_all(&all));
@@ -1495,6 +1507,7 @@ mod tests {
                 Err(format!("unexpected request to {url} in a test"))
             }),
             cd_text: None,
+            events: crate::events::discard_sink(),
         }
     }
 
@@ -3659,6 +3672,80 @@ mod tests {
             _ => panic!("expected a usage error"),
         }
         assert!(disc.reads().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- events ----
+
+    #[test]
+    fn a_rip_reports_its_progress_as_events_in_order() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let (sink, events) = crate::events::collecting_sink();
+        let context = RipContext {
+            events: sink,
+            ..context()
+        };
+        let a = RipArgs {
+            flac: flac_args(),
+            ..args(&dir, 2)
+        };
+        let out = rip_track(&disc, &CancelToken::new(), &a, context).unwrap();
+        assert_eq!(out.exit_code, 0);
+
+        let got = events.lock().unwrap().clone();
+        assert_eq!(
+            got.first(),
+            Some(&Event::TrackStart {
+                track: 2,
+                first_lba: 3000,
+                last_lba: 3999,
+                sectors: 1000
+            }),
+            "{got:?}"
+        );
+        assert_eq!(got.last(), Some(&Event::Encoding { track: 2 }), "{got:?}");
+        for pass in [1u8, 2] {
+            let done: Vec<u32> = got
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Pass {
+                        track: 2,
+                        pass: p,
+                        done,
+                        total: 1000,
+                    } if *p == pass => Some(*done),
+                    _ => None,
+                })
+                .collect();
+            assert!(!done.is_empty(), "pass {pass} reported nothing");
+            assert!(done.windows(2).all(|w| w[0] <= w[1]), "{done:?}");
+            assert_eq!(
+                done.last(),
+                Some(&1000),
+                "pass {pass} did not reach the end"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_sector_is_reported_as_a_retry_event() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.bad.insert(3500);
+        let (sink, events) = crate::events::collecting_sink();
+        let context = RipContext {
+            events: sink,
+            ..context()
+        };
+        let _ = rip_track(&disc, &CancelToken::new(), &args(&dir, 2), context).unwrap();
+        let got = events.lock().unwrap().clone();
+        assert!(
+            got.iter()
+                .any(|e| matches!(e, Event::Retry { track: 2, .. })),
+            "{got:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
