@@ -34,3 +34,16 @@ The Vorbis comments of that file, read back with a separate hand-written FLAC me
 - **The `.partial` file after a failed FLAC check** now sits in the album folder, not in the output folder.
 - The ignored hardware test suite was not re-run.
 - Not in this module (see `SPEC-metadata.md`): MusicBrainz lookup, artwork, CUE sheet.
+
+## Closing the open items (2026-11-05)
+| Item | Result |
+|---|---|
+| `rip --all --flac --metadata` on the drive (Beethoven/Mutter, 3 tracks, DUD1N) | Pass: exit 0, tracks 1-3 `secure`, FLAC decode-back passed for all. Files named `<artist>/1985 - Violin Concerto/NN - <title>.flac` with `:` shown as `_` |
+| Tags checked with a separate Python parser (not the tool's reader) | Pass: every file has TITLE, ARTIST, ALBUM, ALBUMARTIST, TRACKNUMBER/TRACKTOTAL 3, DISCNUMBER/DISCTOTAL 1, DATE and the three MusicBrainz IDs, with the right per-track recording ID; the COMMENT says no database was consulted and no offset was applied |
+| Audio in the FLAC files | Pass: the MD5 in each file's STREAMINFO equals the MD5 of the PCM file read from the disc, for all four files |
+| `Disc N` folder through a real rip | Pass for the layout and tags: track 3 with an album file edited to "disc 2 of 2" went to `.../1985 - Violin Concerto/Disc 2/03 - ....flac` with DISCNUMBER 2, DISCTOTAL 2. **This is the same physical disc with the file's disc number changed, not a real multi-disc album** |
+| 240-character limit on a real file system | Pass: `crates/app-core/tests/long_path.rs`: folders, encode, check and rename at exactly 240 characters (the `.partial` sibling is 8 longer); 241 refused before anything is created |
+| `.partial` after a failed FLAC check | Already covered, no new test: `<name>.flac.partial` stays beside the target, the final file is never created, and the rip log records the check as failed (flac-output `roundtrip.rs`; `rip_cmd` tests) |
+| Ignored hardware suite re-run (`--features hardware -- --ignored`) | 14 of 15 pass. **`the_overlap_test_completes_and_reports_every_comparison` fails**: it hard-codes the old reference disc's size (267,415 sectors) and reads past the end of the 217,340-sector Beethoven disc (ILLEGAL REQUEST, ASC/ASCQ 21/00). A test written for another disc, not a module #9 fault; not changed |
+
+**Still not demonstrated:** CD-Text on a disc that carries it (the discs here have none); a real multi-disc album; the overlap hardware test on a disc of the size it expects.

@@ -241,7 +241,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **M6: hardware run, docs, acceptance** (S) — `docs/metadata-file.md`, `docs/acceptance-metadata.md`.
 
 ### Checkpoint 9: metadata-core complete (gate)
-- [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cue-sheet or metadata-musicbrainz)
+- [x] Criteria 1-6 of the spec met · [x] Owner decides the next module (cue-sheet or metadata-musicbrainz) - ticked 2026-11-05 at the owner's request; CD-Text on a real disc and a real multi-disc album remain not demonstrated
 
 ## Deliverable B: `cue-sheet` (spec: `SPEC-cue-sheet.md`, approved 2026-11-04)
 - [x] **U1: `cue` crate** (M) — sheet model, MSF, text rules, rendering, and a reader used by the tests.
