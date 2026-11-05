@@ -1,0 +1,116 @@
+//! FlacRipper, the desktop window. A thin host: it shows the page from `assets`, passes the
+//! page's requests to `app_core::ipc` and sends the replies back. It has no ripping, status or
+//! network logic of its own.
+//!
+//! `flacripper --smoke` opens the window, waits for the page to load and list the drives, prints
+//! what the page shows and exits; it is how the host is checked end to end without a person.
+
+mod assets;
+
+use std::borrow::Cow;
+use std::time::Duration;
+
+use app_core::ipc::{handle, DriveBackend};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::WindowBuilder;
+use wry::http::{header, Response, StatusCode};
+use wry::WebViewBuilder;
+
+enum UserEvent {
+    /// A reply for the page, as JSON text.
+    Reply(String),
+    /// Smoke mode: look at what the page shows now.
+    Probe,
+    /// Smoke mode: what the page showed.
+    Probed(String),
+}
+
+fn respond(path: &str) -> Response<Cow<'static, [u8]>> {
+    match assets::route(path) {
+        Some((content_type, bytes)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_SECURITY_POLICY, assets::CSP)
+            .header("X-Content-Type-Options", "nosniff")
+            .body(Cow::Borrowed(bytes))
+            .expect("a fixed response is valid"),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Cow::Borrowed(&b"not found"[..]))
+            .expect("a fixed response is valid"),
+    }
+}
+
+fn main() {
+    let smoke = std::env::args().any(|a| a == "--smoke");
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("FlacRipper")
+        .with_inner_size(LogicalSize::new(900.0, 720.0))
+        .build(&event_loop)
+        .expect("create the window");
+
+    let ipc_proxy = proxy.clone();
+    let webview = WebViewBuilder::new()
+        .with_custom_protocol("app".to_string(), |_id, request| {
+            respond(request.uri().path())
+        })
+        .with_url(assets::START_URL)
+        .with_navigation_handler(|url| assets::navigation_allowed(&url))
+        .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(move |request| {
+            let body = request.into_body();
+            let proxy = ipc_proxy.clone();
+            // Drive access can take seconds; never on the window's thread.
+            std::thread::spawn(move || {
+                let reply = handle(&DriveBackend, &body);
+                let _ = proxy.send_event(UserEvent::Reply(reply));
+            });
+        })
+        .build(&window)
+        .expect("create the web view");
+
+    if smoke {
+        let probe = proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(8));
+            let _ = probe.send_event(UserEvent::Probe);
+        });
+    }
+
+    event_loop.run(move |event, _target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(UserEvent::Reply(text)) => {
+                // The reply goes in as a JSON string literal, so nothing in it is ever code.
+                let literal = serde_json::to_string(&text).expect("a string is JSON");
+                let _ = webview.evaluate_script(&format!("window.__bridge_receive({literal})"));
+            }
+            Event::UserEvent(UserEvent::Probe) => {
+                let done = proxy.clone();
+                let _ = webview.evaluate_script_with_callback(
+                    "JSON.stringify({title: document.title, \
+                      drives: document.querySelectorAll('#drives button').length, \
+                      rows: document.querySelectorAll('#disc tbody tr').length, \
+                      status: document.getElementById('status').textContent})",
+                    move |result| {
+                        let _ = done.send_event(UserEvent::Probed(result));
+                    },
+                );
+            }
+            Event::UserEvent(UserEvent::Probed(result)) => {
+                println!("{result}");
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+}

@@ -1,0 +1,17 @@
+[package]
+name = "desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+app-core = { version = "0.1.0", path = "../crates/app-core" }
+serde_json = "1.0.154"
+tao = "0.37.2"
+wry = "0.57.1"
+
+[[bin]]
+name = "flacripper"
+path = "src/main.rs"
