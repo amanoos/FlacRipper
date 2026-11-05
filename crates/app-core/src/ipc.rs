@@ -18,8 +18,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::auto_cmd::{self, AutoArgs, AutoOutcome};
+use crate::estimate::{self, Basis, History};
 use crate::events::{Event, EventSink};
 use crate::jobs::{throttled, JobRunner};
+use crate::live_eta::{EtaTracker, LiveEta};
 use crate::names;
 use crate::settings::{Settings, SettingsStore, Update};
 
@@ -144,9 +146,45 @@ pub struct JobOptions {
     pub subchannel: bool,
 }
 
+/// How long a rip is expected to take, in whole seconds, and where the figure comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EstimateView {
+    pub sectors: u32,
+    pub read_seconds: u32,
+    pub encode_seconds: u32,
+    pub scan_seconds: u32,
+    pub total_seconds: u32,
+    /// `history` (this drive's earlier rips) or `typical`.
+    pub basis_kind: &'static str,
+    pub basis_samples: Option<usize>,
+    pub basis_words: String,
+}
+
+impl EstimateView {
+    pub fn from_estimate(e: &estimate::Estimate) -> Self {
+        let whole = |s: f64| s.round().max(0.0) as u32;
+        let (basis_kind, basis_samples) = match e.basis {
+            Basis::History { samples } => ("history", Some(samples)),
+            Basis::Typical => ("typical", None),
+        };
+        EstimateView {
+            sectors: e.sectors,
+            read_seconds: whole(e.read_seconds),
+            encode_seconds: whole(e.encode_seconds),
+            scan_seconds: whole(e.scan_seconds),
+            total_seconds: whole(e.total_seconds),
+            basis_kind,
+            basis_samples,
+            basis_words: e.basis.words(),
+        }
+    }
+}
+
 /// What a rip would do and send, shown before it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RipPlanView {
+    /// How long it is expected to take, for a clean disc.
+    pub estimate: Option<EstimateView>,
     /// Network requests the rip would send: host and purpose. Empty when it sends none.
     pub requests: Vec<(String, String)>,
     /// Names chosen earlier are used (tags, file names, CUE sheet).
@@ -159,7 +197,7 @@ pub trait Backend {
     /// The cover picture stored for the disc in this drive, as a `data:` URL, or none. Decoration
     /// only; a cover that belongs to another disc is never returned.
     fn cover(&self, letter: char) -> Result<Option<String>, String>;
-    fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String>;
+    fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String>;
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
     fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String>;
@@ -263,6 +301,20 @@ pub fn event_json(event: &Event) -> String {
         Event::TrackDone { track, status } => {
             json!({"event": "track_done", "track": track, "status": status})
         }
+        Event::Eta {
+            elapsed,
+            remaining,
+            estimating,
+            speed_tenths,
+            permille,
+        } => json!({
+            "event": "eta",
+            "elapsed": elapsed,
+            "remaining": remaining,
+            "estimating": estimating,
+            "speed_x": speed_tenths.map(|t| f64::from(t) / 10.0),
+            "fraction": f64::from(*permille) / 1000.0,
+        }),
         Event::Note(text) => json!({"event": "note", "text": text}),
     };
     value["v"] = json!(PROTOCOL_VERSION);
@@ -270,7 +322,7 @@ pub fn event_json(event: &Event) -> String {
 }
 
 /// The last event of a rip that ran: the disc state and what was written, or why it stopped.
-pub fn end_json(out: &AutoOutcome) -> String {
+pub fn end_json(out: &AutoOutcome, took_seconds: u32) -> String {
     match (&out.summary, &out.summary_path) {
         (Some(summary), path) => json!({
             "v": PROTOCOL_VERSION,
@@ -291,6 +343,7 @@ pub fn end_json(out: &AutoOutcome) -> String {
                 .map(|r| json!({"host": r.host, "purpose": r.purpose}))
                 .collect::<Vec<_>>(),
             "offset_validated": summary.offset_validated,
+            "took_seconds": took_seconds,
             "note": summary.note,
         })
         .to_string(),
@@ -485,7 +538,10 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             }
         }
         "plan_rip" => {
-            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "cover"]) {
+            if let Err(e) = only_keys(
+                &object,
+                &["v", "id", "type", "drive", "cover", "subchannel"],
+            ) {
                 return reply_err(Some(id), &e);
             }
             let letter = match object
@@ -499,10 +555,22 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             let Some(cover) = object.get("cover").and_then(Value::as_bool) else {
                 return reply_err(Some(id), "cover must be true or false");
             };
-            match backend.plan_rip(letter, cover) {
+            let Some(subchannel) = object.get("subchannel").and_then(Value::as_bool) else {
+                return reply_err(Some(id), "subchannel must be true or false");
+            };
+            match backend.plan_rip(letter, cover, subchannel) {
                 Ok(p) => reply_ok(
                     id,
                     json!({
+                        "estimate": p.estimate.as_ref().map(|e| json!({
+                            "sectors": e.sectors,
+                            "read_seconds": e.read_seconds,
+                            "encode_seconds": e.encode_seconds,
+                            "scan_seconds": e.scan_seconds,
+                            "total_seconds": e.total_seconds,
+                            "basis": {"kind": e.basis_kind, "samples": e.basis_samples},
+                            "basis_words": e.basis_words,
+                        })),
                         "requests": p.requests.iter()
                             .map(|(h, why)| json!({"host": h, "purpose": why}))
                             .collect::<Vec<_>>(),
@@ -617,15 +685,47 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
 pub struct DriveBackend {
     store: SettingsStore,
     runner: JobRunner,
+    /// What earlier rips on each drive measured, for the estimate.
+    history: History,
     /// The folder of the last finished rip, for the "open folder" button.
     last_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl DriveBackend {
+    /// The same, with the history of rips kept in this file.
+    pub fn with_history(mut self, history: History) -> Self {
+        self.history = history;
+        self
+    }
+
+    /// The drive's model and firmware as a history key, if it can be asked.
+    fn drive_key(&self, letter: char) -> Option<String> {
+        let transport = mmc_transport::SptiTransport::open(letter).ok()?;
+        let (vendor, product, revision) = identity_of(&transport)?;
+        Some(estimate::drive_key(&vendor, &product, &revision))
+    }
+
+    /// The speeds for this drive and where they came from. An unreadable history is not allowed to
+    /// stop a rip: the typical figures are used and the reason is returned as a note.
+    fn speeds_for(&self, key: Option<&str>) -> (estimate::Throughput, Basis, Option<String>) {
+        match key.map(|k| self.history.throughput(k)) {
+            Some(Ok((t, basis))) => (t, basis, None),
+            Some(Err(e)) => (
+                estimate::typical(),
+                Basis::Typical,
+                Some(format!(
+                    "The history of earlier rips could not be used ({e})."
+                )),
+            ),
+            None => (estimate::typical(), Basis::Typical, None),
+        }
+    }
+
     pub fn new(store: SettingsStore) -> Self {
         Self {
             store,
             runner: JobRunner::new(),
+            history: History::standard(),
             last_dir: Arc::new(Mutex::new(None)),
         }
     }
@@ -673,9 +773,17 @@ impl Backend for DriveBackend {
         ))
     }
 
-    fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String> {
+    fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String> {
         let settings = self.store.load()?;
-        let tag = self.tag_of(letter)?;
+        let disc = self.disc_of(letter)?;
+        let toc = disc
+            .toc
+            .as_ref()
+            .ok_or("the disc has no table of contents")?;
+        let tag = names::disc_tag(toc);
+        let key = self.drive_key(letter);
+        let (speeds, basis, history_note) = self.speeds_for(key.as_deref());
+        let est = estimate::estimate(&estimate::audio_ranges(toc), subchannel, &speeds, basis);
         let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
@@ -703,7 +811,9 @@ impl Backend for DriveBackend {
                     .to_string(),
             );
         }
+        notes.extend(history_note);
         Ok(RipPlanView {
+            estimate: Some(EstimateView::from_estimate(&est)),
             requests,
             uses_names,
             notes,
@@ -713,7 +823,18 @@ impl Backend for DriveBackend {
     fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String> {
         let settings = self.store.load()?;
         let out_dir = PathBuf::from(&settings.out_dir);
-        let tag = self.tag_of(options.drive)?;
+        let disc = self.disc_of(options.drive)?;
+        let toc = disc
+            .toc
+            .as_ref()
+            .ok_or("the disc has no table of contents")?;
+        let tag = names::disc_tag(toc);
+        let tracks = estimate::audio_tracks(toc);
+        let ranges = estimate::audio_ranges(toc);
+        let key = self.drive_key(options.drive);
+        let (speeds, basis, _) = self.speeds_for(key.as_deref());
+        let pre = estimate::estimate(&ranges, options.subchannel, &speeds, basis);
+        let live = LiveEta::new(&tracks, options.subchannel, pre, speeds);
         let album = names::album_path(&out_dir, &tag);
         let uses_names = album.is_file();
         let cover = options.cover && uses_names;
@@ -749,9 +870,14 @@ impl Backend for DriveBackend {
         };
         let drive = options.drive;
         let last_dir = self.last_dir.clone();
+        let history = History::new(self.history.path().to_path_buf());
         self.runner.start(move |cancel| {
+            let started = std::time::Instant::now();
+            let clock: crate::live_eta::Clock = Arc::new(move || started.elapsed().as_secs_f64());
+            let tracker = EtaTracker::new(live, clock);
             let to_page = emit.clone();
-            let sink: EventSink = throttled(Arc::new(move |e: &Event| to_page(event_json(e))));
+            let page: EventSink = Arc::new(move |e: &Event| to_page(event_json(e)));
+            let sink: EventSink = throttled(tracker.sink(page));
             let end = match auto_cmd::run_auto_with(drive, args, sink, &cancel, false) {
                 Ok(out) => {
                     if let Some(dir) = out.summary_path.as_ref().and_then(|p| p.parent()) {
@@ -759,7 +885,25 @@ impl Backend for DriveBackend {
                             *slot = Some(dir.to_path_buf());
                         }
                     }
-                    end_json(&out)
+                    // Only a rip in which every track was read clean, first time, adds to the
+                    // history: a cancelled, failed or retried rip says little about the drive.
+                    let clean = out.summary.as_ref().is_some_and(|s| {
+                        s.run_status == "completed"
+                            && !s.tracks.is_empty()
+                            && s.tracks.iter().all(|t| t.status == "secure")
+                    });
+                    if let (true, Some(key), Some(sample)) = (
+                        clean,
+                        key.as_deref(),
+                        tracker.measured().and_then(|m| m.to_sample()),
+                    ) {
+                        if let Err(e) = history.record(key, sample) {
+                            emit(event_json(&Event::Note(format!(
+                                "The timing of this rip could not be saved ({e})."
+                            ))));
+                        }
+                    }
+                    end_json(&out, tracker.elapsed().round() as u32)
                 }
                 Err(f) => stopped_json("failed", &f.to_string()),
             };
@@ -903,8 +1047,23 @@ mod tests {
                 None
             })
         }
-        fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
+        fn plan_rip(
+            &self,
+            _letter: char,
+            cover: bool,
+            subchannel: bool,
+        ) -> Result<RipPlanView, String> {
             Ok(RipPlanView {
+                estimate: Some(EstimateView {
+                    sectors: 217_307,
+                    read_seconds: 977,
+                    encode_seconds: 51,
+                    scan_seconds: if subchannel { 8 } else { 0 },
+                    total_seconds: if subchannel { 1036 } else { 1028 },
+                    basis_kind: "history",
+                    basis_samples: Some(3),
+                    basis_words: "based on this drive's last 3 rips".into(),
+                }),
                 requests: if cover {
                     vec![("coverartarchive.org".into(), "one cover lookup".into())]
                 } else {
@@ -1322,16 +1481,24 @@ mod tests {
         let fake = Fake::new();
         let r = reply_with(
             &fake,
-            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":true}"#,
+            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":true,"subchannel":true}"#,
         );
         assert_eq!(r["result"]["requests"][0]["host"], "coverartarchive.org");
         let r = reply_with(
             &fake,
-            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":false}"#,
+            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":false,"subchannel":false}"#,
         );
         assert_eq!(r["result"]["requests"].as_array().unwrap().len(), 0);
         assert_eq!(
             reply_with(&fake, r#"{"v":1,"id":1,"type":"plan_rip","drive":"G"}"#)["ok"],
+            false
+        );
+        // the scan flag is part of the plan (it changes the estimate), so it is required
+        assert_eq!(
+            reply_with(
+                &fake,
+                r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":true}"#
+            )["ok"],
             false
         );
     }
@@ -1417,7 +1584,7 @@ mod tests {
             summary_path: Some(PathBuf::from("D:\\Rips\\Band\\Album\\disc-summary.json")),
             end_message: None,
         };
-        let v: Value = serde_json::from_str(&end_json(&out)).unwrap();
+        let v: Value = serde_json::from_str(&end_json(&out, 702)).unwrap();
         assert_eq!(v["event"], "finished");
         assert_eq!(v["state"], "securely_extracted_not_database_verified");
         assert_eq!(v["state_text"], "Securely extracted, not database verified");
@@ -1431,7 +1598,7 @@ mod tests {
             summary_path: None,
             end_message: Some("output already exists".into()),
         };
-        let v: Value = serde_json::from_str(&end_json(&stopped)).unwrap();
+        let v: Value = serde_json::from_str(&end_json(&stopped, 0)).unwrap();
         assert_eq!(v["event"], "stopped");
         assert_eq!(v["kind"], "needs_choice");
         assert_eq!(v["message"], "output already exists");
@@ -1440,7 +1607,7 @@ mod tests {
             end_message: None,
             ..stopped
         };
-        let v: Value = serde_json::from_str(&end_json(&failed)).unwrap();
+        let v: Value = serde_json::from_str(&end_json(&failed, 0)).unwrap();
         assert_eq!(v["kind"], "failed");
     }
 
@@ -1461,5 +1628,79 @@ mod tests {
         ] {
             assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
         }
+    }
+
+    #[test]
+    fn the_plan_carries_the_estimate_with_its_basis_in_words() {
+        let fake = Fake::new();
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":false,"subchannel":true}"#,
+        );
+        let e = &r["result"]["estimate"];
+        assert_eq!(e["total_seconds"], 1036);
+        assert_eq!(e["scan_seconds"], 8);
+        assert_eq!(e["basis"]["kind"], "history");
+        assert_eq!(e["basis"]["samples"], 3);
+        assert_eq!(e["basis_words"], "based on this drive's last 3 rips");
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"plan_rip","drive":"G","cover":false,"subchannel":false}"#,
+        );
+        assert_eq!(r["result"]["estimate"]["scan_seconds"], 0);
+    }
+
+    #[test]
+    fn the_eta_event_is_id_less_json_with_plain_numbers() {
+        let v: Value = serde_json::from_str(&event_json(&Event::Eta {
+            elapsed: 65,
+            remaining: 912,
+            estimating: false,
+            speed_tenths: Some(82),
+            permille: 125,
+        }))
+        .unwrap();
+        assert_eq!(v["event"], "eta");
+        assert_eq!(v["elapsed"], 65);
+        assert_eq!(v["remaining"], 912);
+        assert_eq!(v["estimating"], false);
+        assert_eq!(v["speed_x"], 8.2);
+        assert_eq!(v["fraction"], 0.125);
+        assert!(v.get("id").is_none());
+        let v: Value = serde_json::from_str(&event_json(&Event::Eta {
+            elapsed: 1,
+            remaining: 1000,
+            estimating: true,
+            speed_tenths: None,
+            permille: 0,
+        }))
+        .unwrap();
+        assert_eq!(v["speed_x"], Value::Null);
+    }
+
+    #[test]
+    fn the_finished_event_says_how_long_the_rip_really_took() {
+        use workflow::{DiscSummary, SummaryInput};
+        let summary = DiscSummary::build(SummaryInput {
+            tool_name: "discovery".into(),
+            tool_version: "0.1.0".into(),
+            generated_utc: "2026-11-04T10:00:00Z".into(),
+            drive: "ACME".into(),
+            offset_validated: false,
+            audio_tracks_expected: 0,
+            run_status: "completed".into(),
+            tracks: vec![],
+            steps: vec![],
+            requests: vec![],
+        });
+        let out = AutoOutcome {
+            text: String::new(),
+            exit_code: 0,
+            summary: Some(summary),
+            summary_path: None,
+            end_message: None,
+        };
+        let v: Value = serde_json::from_str(&end_json(&out, 702)).unwrap();
+        assert_eq!(v["took_seconds"], 702);
     }
 }

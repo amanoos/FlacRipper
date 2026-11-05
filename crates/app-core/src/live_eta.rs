@@ -8,11 +8,13 @@
 //! observed, so a slow stretch (re-reads) raises the remaining time as it should.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use crate::estimate::{
-    radius_mm, speed_x, Estimate, Throughput, AREA_PER_SECTOR_MM2, SECTOR_BYTES,
+    radius_mm, rate_per_mm_from, speed_x, Estimate, Sample, Throughput, AREA_PER_SECTOR_MM2,
+    SECTOR_BYTES,
 };
-use crate::events::Event;
+use crate::events::{Event, EventSink};
 
 /// How much of the work must be done before the observed speed is trusted fully.
 const TRUST_AFTER: f64 = 0.10;
@@ -75,6 +77,7 @@ pub struct LiveEta {
     encode_time: f64,
     scan_started: Option<f64>,
     scan_done: bool,
+    scan_elapsed: Option<f64>,
     best_fraction: f64,
 }
 
@@ -104,6 +107,7 @@ impl LiveEta {
             encode_time: 0.0,
             scan_started: None,
             scan_done: !scan,
+            scan_elapsed: None,
             best_fraction: 0.0,
         }
     }
@@ -117,7 +121,11 @@ impl LiveEta {
         match event {
             Event::Step { name, state, .. } if name == "subchannel" => match state.as_str() {
                 "started" => self.scan_started = Some(now),
-                "done" | "skipped" | "failed" => self.scan_done = true,
+                "done" => {
+                    self.scan_done = true;
+                    self.scan_elapsed = self.scan_started.map(|t| (now - t).max(0.0));
+                }
+                "skipped" | "failed" => self.scan_done = true,
                 _ => {}
             },
             Event::TrackStart { .. } => {
@@ -231,6 +239,21 @@ impl LiveEta {
         (self.pre.scan_seconds - spent).max(0.0)
     }
 
+    /// What this rip measured, once every track has been read and encoded.
+    pub fn measured(&self) -> Option<Measured> {
+        let all_bytes = self.total_sectors * SECTOR_BYTES;
+        if self.ranges.is_empty() || (self.encoded_bytes - all_bytes).abs() > 1.0 {
+            return None;
+        }
+        Some(Measured {
+            ranges: self.ranges.iter().map(|r| (r.start, r.end)).collect(),
+            read_seconds: self.read_time_closed,
+            encoded_bytes: self.encoded_bytes,
+            encode_seconds: self.encode_time,
+            scan_seconds: self.scan_elapsed,
+        })
+    }
+
     pub fn snapshot(&mut self, now: f64) -> EtaSnapshot {
         let k = AREA_PER_SECTOR_MM2;
         let work = self.work_now();
@@ -270,6 +293,96 @@ impl LiveEta {
             speed_x: speed,
             fraction: self.best_fraction,
         }
+    }
+}
+
+/// The speeds one finished rip showed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    /// The audio sector ranges that were read (twice each).
+    pub ranges: Vec<(u32, u32)>,
+    pub read_seconds: f64,
+    pub encoded_bytes: f64,
+    pub encode_seconds: f64,
+    pub scan_seconds: Option<f64>,
+}
+
+impl Measured {
+    /// The history sample this rip gives, if its figures are believable.
+    pub fn to_sample(&self) -> Option<Sample> {
+        if self.read_seconds <= 0.0 || self.encode_seconds <= 0.0 {
+            return None;
+        }
+        let sample = Sample {
+            read_rate_per_mm: rate_per_mm_from(&self.ranges, 2, self.read_seconds),
+            encode_bytes_per_sec: self.encoded_bytes / self.encode_seconds,
+            scan_seconds_per_track: self
+                .scan_seconds
+                .map(|s| s / self.ranges.len().max(1) as f64),
+        };
+        sample.is_sane().then_some(sample)
+    }
+}
+
+/// A clock reading in seconds since the run began.
+pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+/// Feeds a `LiveEta` from the events of a running rip and adds an `Eta` event, at most once per
+/// whole second, to what goes on to the window.
+pub struct EtaTracker {
+    eta: Mutex<LiveEta>,
+    clock: Clock,
+    last_second: Mutex<i64>,
+}
+
+impl EtaTracker {
+    pub fn new(eta: LiveEta, clock: Clock) -> Arc<Self> {
+        Arc::new(Self {
+            eta: Mutex::new(eta),
+            clock,
+            last_second: Mutex::new(-1),
+        })
+    }
+
+    /// The sink to give the rip: it passes every event on to `inner` and follows each with a
+    /// fresh `Eta` when a new second has begun.
+    pub fn sink(self: &Arc<Self>, inner: EventSink) -> EventSink {
+        let me = self.clone();
+        Arc::new(move |event: &Event| {
+            inner(event);
+            let now = (me.clock)();
+            let Ok(mut eta) = me.eta.lock() else {
+                return;
+            };
+            eta.on_event(now, event);
+            let second = now.floor() as i64;
+            let Ok(mut last) = me.last_second.lock() else {
+                return;
+            };
+            if second <= *last {
+                return;
+            }
+            *last = second;
+            let snapshot = eta.snapshot(now);
+            drop(eta);
+            drop(last);
+            inner(&Event::Eta {
+                elapsed: snapshot.elapsed_seconds.round() as u32,
+                remaining: snapshot.remaining_seconds.round() as u32,
+                estimating: snapshot.estimating,
+                speed_tenths: snapshot.speed_x.map(|x| (x * 10.0).round() as u32),
+                permille: (snapshot.fraction * 1000.0).round() as u32,
+            });
+        })
+    }
+
+    /// Seconds since the run began.
+    pub fn elapsed(&self) -> f64 {
+        (self.clock)().max(0.0)
+    }
+
+    pub fn measured(&self) -> Option<Measured> {
+        self.eta.lock().ok().and_then(|e| e.measured())
     }
 }
 
@@ -602,5 +715,137 @@ mod tests {
             },
         );
         assert_eq!(other.snapshot(1.0).remaining_seconds, before);
+    }
+
+    // ---- the tracker and what a finished rip measured ----
+
+    fn clock_at(t: &Arc<Mutex<f64>>) -> Clock {
+        let t = t.clone();
+        Arc::new(move || *t.lock().unwrap())
+    }
+
+    #[test]
+    fn the_tracker_passes_every_event_on_and_adds_an_eta_once_a_second() {
+        let time = Arc::new(Mutex::new(0.0));
+        let tracker = EtaTracker::new(live(12.0, false), clock_at(&time));
+        let (sink, seen) = crate::events::collecting_sink();
+        let wrapped = tracker.sink(sink);
+        let pass = |done| Event::Pass {
+            track: 1,
+            pass: 1,
+            done,
+            total: 119_740,
+        };
+        *time.lock().unwrap() = 0.2;
+        wrapped(&Event::TrackStart {
+            track: 1,
+            first_lba: 33,
+            last_lba: 119_772,
+            sectors: 119_740,
+        });
+        for (i, t) in [0.4, 0.7, 1.1, 1.5, 1.9, 2.3].iter().enumerate() {
+            *time.lock().unwrap() = *t;
+            wrapped(&pass(100 * (i as u32 + 1)));
+        }
+        let got = seen.lock().unwrap();
+        let passes = got
+            .iter()
+            .filter(|e| matches!(e, Event::Pass { .. }))
+            .count();
+        let etas = got
+            .iter()
+            .filter(|e| matches!(e, Event::Eta { .. }))
+            .count();
+        assert_eq!(passes, 6, "every event is passed on");
+        assert_eq!(etas, 3, "one for each second that began: 0, 1 and 2");
+    }
+
+    #[test]
+    fn an_eta_event_carries_whole_numbers_that_make_sense() {
+        let time = Arc::new(Mutex::new(0.0));
+        let tracker = EtaTracker::new(live(12.0, false), clock_at(&time));
+        let (sink, seen) = crate::events::collecting_sink();
+        let wrapped = tracker.sink(sink);
+        *time.lock().unwrap() = 5.0;
+        wrapped(&Event::Note("hello".into()));
+        let got = seen.lock().unwrap();
+        let Some(Event::Eta {
+            elapsed,
+            remaining,
+            estimating,
+            permille,
+            ..
+        }) = got.iter().find(|e| matches!(e, Event::Eta { .. })).cloned()
+        else {
+            panic!("no eta event: {got:?}");
+        };
+        assert_eq!(elapsed, 5);
+        assert!(remaining > 900 && remaining < 1100, "{remaining}");
+        assert!(estimating);
+        assert!(permille <= 1000);
+        assert!((tracker.elapsed() - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_finished_rip_yields_a_sample_close_to_the_drive_it_ran_on() {
+        let (events, _) = script(12.0, true, None);
+        let time = Arc::new(Mutex::new(0.0));
+        let tracker = EtaTracker::new(live(10.0, true), clock_at(&time));
+        let (sink, _) = crate::events::collecting_sink();
+        let wrapped = tracker.sink(sink);
+        for (t, e) in &events {
+            *time.lock().unwrap() = *t;
+            wrapped(e);
+        }
+        let m = tracker
+            .measured()
+            .expect("every track was read and encoded");
+        let sample = m.to_sample().expect("believable figures");
+        assert!((sample.read_rate_per_mm - 12.0).abs() < 0.3, "{sample:?}");
+        assert!(
+            (sample.encode_bytes_per_sec - 10.0e6).abs() / 10.0e6 < 0.02,
+            "{sample:?}"
+        );
+        let per_track = sample.scan_seconds_per_track.unwrap();
+        assert!(
+            (per_track - 2.0).abs() < 0.01,
+            "6 s for three tracks: {per_track}"
+        );
+    }
+
+    #[test]
+    fn nothing_is_measured_until_every_track_is_done() {
+        let (events, _) = script(12.0, false, None);
+        let mut l = live(12.0, false);
+        assert!(l.measured().is_none());
+        // stop before the last track's encoding finishes
+        let cut = events
+            .iter()
+            .position(|(_, e)| matches!(e, Event::TrackDone { track: 3, .. }))
+            .unwrap();
+        for (t, e) in &events[..cut] {
+            l.on_event(*t, e);
+        }
+        assert!(l.measured().is_none(), "a cancelled rip must not count");
+        let (t, e) = &events[cut];
+        l.on_event(*t, e);
+        assert!(l.measured().is_some());
+    }
+
+    #[test]
+    fn absurd_measurements_make_no_sample() {
+        let zero = Measured {
+            ranges: vec![(0, 1000)],
+            read_seconds: 0.0,
+            encoded_bytes: 2.0e6,
+            encode_seconds: 1.0,
+            scan_seconds: None,
+        };
+        assert!(zero.to_sample().is_none());
+        let stalled = Measured {
+            read_seconds: 1.0e9,
+            ..zero.clone()
+        };
+        assert!(stalled.to_sample().is_none(), "a rate far below any drive");
     }
 }

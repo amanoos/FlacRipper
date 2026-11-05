@@ -33,6 +33,18 @@ pub enum Event {
     },
     /// A track finished with this status (the rip log's word for it).
     TrackDone { track: u8, status: String },
+    /// How long the rip has taken and is expected to take still, about once a second. Whole
+    /// seconds, tenths of a CD speed multiple and thousandths, so the event stays comparable.
+    Eta {
+        elapsed: u32,
+        remaining: u32,
+        /// Not enough has been read yet for the figure to rest on what was observed.
+        estimating: bool,
+        /// The current read speed in tenths of a CD multiple (82 means 8.2x), when known.
+        speed_tenths: Option<u32>,
+        /// How far through, in thousandths.
+        permille: u32,
+    },
     /// Anything else worth telling the person (a request about to be sent, a step skipped).
     Note(String),
 }
@@ -107,7 +119,7 @@ impl TextFormatter {
                 "Encoding track {track} to FLAC and decoding it again to check it..."
             )),
             // The command line reports steps and finished tracks in its own summary.
-            Event::Step { .. } | Event::TrackDone { .. } => None,
+            Event::Step { .. } | Event::TrackDone { .. } | Event::Eta { .. } => None,
             Event::Note(text) => Some(text.clone()),
         }
     }

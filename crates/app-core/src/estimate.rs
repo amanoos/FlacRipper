@@ -140,6 +140,18 @@ pub fn audio_ranges(toc: &drive_discovery::Toc) -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// The audio tracks as `(track number, start, end)` in disc order.
+pub fn audio_tracks(toc: &drive_discovery::Toc) -> Vec<(u8, u32, u32)> {
+    toc.tracks
+        .iter()
+        .filter(|t| t.is_audio)
+        .filter_map(|t| {
+            t.length_sectors
+                .map(|n| (t.number, t.lba_start, t.lba_start + n))
+        })
+        .collect()
+}
+
 /// A CD-speed multiple ("8.2x") for a read rate in sectors per second.
 pub fn speed_x(sectors_per_sec: f64) -> f64 {
     sectors_per_sec / SECTORS_PER_SECOND_1X
@@ -296,6 +308,11 @@ impl History {
 
     pub fn standard() -> Self {
         Self::new(default_history_path())
+    }
+
+    /// Where the history is kept.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     fn read_all(&self) -> Result<Drives, String> {
