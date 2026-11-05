@@ -15,6 +15,7 @@ import {
   type RipPlanView,
   type SettingsView,
 } from "./bridge";
+import { DiscArt, overallFraction } from "./screens/art";
 import { renderDisc, renderDrives } from "./screens/disc";
 import {
   ProgressView,
@@ -54,8 +55,12 @@ export async function start(bridge: Bridge): Promise<void> {
   const ripBox = byId("rip");
   const progressBox = byId("progress");
   const resultBox = byId("result");
+  const art = new DiscArt(byId("art"));
   let selected: string | null = null;
   let progress: ProgressView | null = null;
+  let coverUrl: string | null = null;
+  let audioTracks = 0;
+  let tracksDone = 0;
 
   const say = (text: string) => {
     status.textContent = text;
@@ -114,6 +119,21 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- the cover (decoration: the engine hands over the one stored for this disc) ----
+
+  async function refreshCover(letter: string): Promise<void> {
+    try {
+      const { data_url } = await bridge.request<{ data_url: string | null }>("get_cover", {
+        drive: letter,
+      });
+      coverUrl = data_url;
+      art.setCover(data_url);
+    } catch {
+      coverUrl = null;
+      art.setCover(null);
+    }
+  }
+
   // ---- rip ----
 
   const setRipEnabled = (enabled: boolean) => {
@@ -147,6 +167,9 @@ export async function start(bridge: Bridge): Promise<void> {
   async function startRip(letter: string, options: RipOptions, confirmed: boolean): Promise<void> {
     resultBox.replaceChildren();
     progress = new ProgressView(progressBox, () => void cancelRip());
+    tracksDone = 0;
+    art.setProgress(0);
+    art.setSpinning(true);
     setRipEnabled(false);
     try {
       await bridge.request("start", { drive: letter, ...options, ...(confirmed ? { confirmed: true } : {}) });
@@ -154,6 +177,8 @@ export async function start(bridge: Bridge): Promise<void> {
     } catch (e) {
       progress = null;
       progressBox.replaceChildren();
+      art.setSpinning(false);
+      art.setProgress(null);
       setRipEnabled(true);
       say(message(e));
     }
@@ -180,16 +205,32 @@ export async function start(bridge: Bridge): Promise<void> {
     if (event.event === "finished") {
       progress = null;
       setRipEnabled(true);
+      art.setSpinning(false);
+      art.setProgress(null);
       progressBox.replaceChildren();
-      renderResult(resultBox, event, () => void openFolder());
-      say("The rip ended.");
+      const letter = selected;
+      void (letter ? refreshCover(letter) : Promise.resolve()).then(() => {
+        renderResult(resultBox, event, () => void openFolder(), coverUrl);
+        say("The rip ended.");
+      });
     } else if (event.event === "stopped") {
       progress = null;
       setRipEnabled(true);
+      art.setSpinning(false);
+      art.setProgress(null);
       progressBox.replaceChildren();
       renderStopped(resultBox, event);
       say(event.kind === "needs_choice" ? "A choice is needed." : "The rip stopped.");
     } else {
+      if (event.event === "track_done") tracksDone += 1;
+      if (event.event === "progress") {
+        const fraction = overallFraction(audioTracks, tracksDone, event.pass, event.done, event.total);
+        art.setProgress(fraction);
+        progress?.setOverall(fraction);
+      }
+      if (event.event === "step" && event.name === "cover" && event.state === "done" && selected) {
+        void refreshCover(selected);
+      }
       progress?.handle(event);
     }
   });
@@ -202,8 +243,12 @@ export async function start(bridge: Bridge): Promise<void> {
     discBox.replaceChildren();
     namesBox.replaceChildren();
     ripBox.replaceChildren();
+    coverUrl = null;
+    art.setCover(null);
     try {
       const disc = await bridge.request<DiscView>("read_disc", { drive: letter });
+      audioTracks = disc.tracks.filter((t) => t.is_audio).length;
+      void refreshCover(letter);
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
       if (disc.state !== "data") offerLookup(letter);

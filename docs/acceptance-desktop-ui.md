@@ -96,3 +96,24 @@ I could not run this myself: there is no second PC reachable from here, and Wind
 ## Fix found while polishing the UI (2026-11-04): names, cover and scan are bound to the disc
 **Defect:** the window (and `discovery auto`) stored the chosen names, the cover and the sub-channel scan under fixed names (`album.json`, `cover.jpg`, `subchannel-scan.json`) in the one output folder. After ripping disc A, inserting disc B and pressing Rip without choosing names would have tagged B with A's names (if the track counts matched) and embedded A's cover; a leftover scan made the rip fail. None of the live runs recorded in this sheet hit it (each used one disc), but the design allowed it.
 **Fix:** the files carry a tag taken from a hash of the disc's own table of contents (`album-<tag>.json`, `cover-<tag>.jpg|png`, `subchannel-scan-<tag>.json`); the window asks the engine for the cover of the disc in the chosen drive only. Tests: another disc's names, cover and scan in the same folder are not used (`auto_cmd`), tags are stable per disc and differ between discs, a cover for another disc is never returned (`cover_view`), `get_cover` takes a drive. Files written by the earlier builds under the old names are simply not picked up.
+
+## UI redesign: "vinyl and light" (2026-11-04)
+Requested by the owner while waiting for AccurateRip's reply (look: vinyl-and-light; the album cover shown). Presentation only; no ripping, status or network logic changed (apart from the per-disc fix recorded above and one new read-only request, `get_cover`).
+
+| Check | Result |
+|---|---|
+| Disc graphic (`DiscArt`): label shows the cover or the accent colour; only an inline PNG or JPEG is ever accepted as a label picture (http, https, file, javascript, SVG and non-image data URLs are refused); spins only while a rip runs; the ring fills with the engine's real counts and stays within 0 to 100% | Pass: 8 tests in `frontend/tests/art.test.ts` |
+| Overall progress is worked out from the engine's own counts (tracks done plus the two passes of the current track) and shown as "Overall: N%" | Pass: `overallFraction` and page-flow tests |
+| The page asks for the cover of the disc in the chosen drive, puts it on the label and on the result, and refreshes it when the rip's cover step finishes; no cover for this disc means no picture | Pass: 5 new page-flow tests, 2 result tests |
+| `get_cover`: returns the stored cover as a `data:` URL only for this disc; refuses files that are not JPEG/PNG, empty, or over 2 MB; takes a drive and no path | Pass: 7 tests in `cover_view.rs` and `ipc.rs` |
+| The guard test still holds: no status words, no network calls, no markup building, no remote address (the SVG namespace name is the one allowed string) | Pass |
+| Looked at in the built-in browser against a mock engine, dark and light themes: header and logo, numbered step cards, the disc with the progress ring and "Overall" while a rip runs, the cover on the disc label and large on the result | Done. Read well in both themes. One change came out of it (the plain label is now the accent colour) |
+| Real window with the new page (`flacripper --smoke`): drive, disc rows, names button and settings fields present, `get_cover` answered by the real engine | Pass |
+| Whole workspace | Pass: 1062 Rust tests, 76 frontend tests, lint and format clean |
+
+## Not demonstrated, and known gaps (UI redesign)
+- **No screenshot of the real WebView2 window**, only of the same page in the browser pane. The smoke run reads the page's text. Rendering differences between the two are not ruled out (the page uses `color-mix()` and `:has()`, which the WebView2 runtime on this machine supports; an older runtime on another PC might not, in which case the colours and the result layout fall back to plainer ones).
+- **A real cover through the window:** the cover step on real hardware was not run for this redesign; the cover shown in the visual check was a generated picture from the mock. The real-cover path is the one `discovery auto` used earlier, plus the new `get_cover`.
+- **Reduced motion** is implemented in the stylesheet but was not observed (the browser pane cannot emulate it).
+- Keyboard focus rings and contrast were checked by eye only, not with an accessibility tool.
+- Nothing here changes any status wording: colour and motion carry no verdict, the state and statuses are shown exactly as the engine words them.

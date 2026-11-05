@@ -37,3 +37,6 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1    # the portable z
 
 ## When it cannot start
 The release build has no console. If the window or the WebView2 runtime cannot start, the reason is written to `%LOCALAPPDATA%\FlacRipper\error.txt` and opened in Notepad, with what to install.
+
+## The look
+"Vinyl and light": dark by default, light when the system asks, an amber-to-coral accent, numbered step cards, and a record graphic that shows the album cover on its label once there is one. The record turns only while a rip is running, and the ring around it fills with the engine's real progress. Motion is switched off for people who ask for reduced motion, and colour never carries a verdict about a rip. The cover is decoration: the engine hands the page the picture stored for the disc in the chosen drive (`get_cover`) and the page shows it only if it is an inline PNG or JPEG.

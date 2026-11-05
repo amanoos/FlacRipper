@@ -14,6 +14,7 @@ interface Setup {
   planRequests: Array<{ host: string; purpose: string }>;
   planNotes: string[];
   startError?: string;
+  cover?: string | null;
 }
 
 /** A fake engine that also pushes the events of a running rip. */
@@ -30,6 +31,7 @@ function engine(setup: Setup) {
         get_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
         plan_rip: { requests: setup.planRequests, uses_names: true, notes: setup.planNotes },
         start: { started: true },
+        get_cover: { data_url: setup.cover ?? null },
         cancel: { cancelled: true },
         open_folder: { opened: "D:\\Rips\\Band\\Album" },
       };
@@ -81,7 +83,7 @@ beforeEach(() => {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
     <div id="names"></div><div id="settings"></div><p id="status"></p>
-    <div id="rip"></div><div id="progress"></div><div id="result"></div>`;
+    <div id="rip"></div><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 });
 
 describe("the rip flow", () => {
@@ -151,6 +153,7 @@ describe("the rip flow", () => {
     expect(document.getElementById("progress")!.textContent).toContain("pass 1: 25%");
     push(bridge, { event: "track_done", track: 1, status: "secure" });
     push(bridge, finished);
+    await flush();
     expect(document.getElementById("progress")!.children.length).toBe(0);
     const result = document.getElementById("result")!;
     expect(result.textContent).toContain("Securely extracted, not database verified");
@@ -190,6 +193,7 @@ describe("the rip flow", () => {
     submitRip();
     await flush();
     push(bridge, finished);
+    await flush();
     click("Open folder");
     await flush();
     const open = asked.find((r) => r["type"] === "open_folder")!;
@@ -216,5 +220,75 @@ describe("the rip flow", () => {
     await flush();
     expect(document.getElementById("status")!.textContent).toContain("already running");
     expect(document.getElementById("progress")!.children.length).toBe(0);
+  });
+
+  // ---- the look: the disc graphic and the cover ----
+
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+
+  it("asks for the cover of the disc in the chosen drive and puts it on the disc label", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    const ask = asked.find((r) => r["type"] === "get_cover")!;
+    expect(ask).toMatchObject({ drive: "G" });
+    expect(document.querySelector("#art image.label-image")!.getAttribute("href")).toBe(PNG);
+  });
+
+  it("shows no label picture when the engine has no cover for this disc", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], cover: null });
+    await start(bridge);
+    await flush();
+    expect(document.querySelector("#art image.label-image")!.getAttribute("href")).toBeNull();
+  });
+
+  it("spins the disc only while a rip runs and moves the ring with the engine's counts", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    const spin = () => document.querySelector("#art g.spin")!;
+    expect(spin().classList.contains("running")).toBe(false);
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    expect(spin().classList.contains("running")).toBe(true);
+    push(bridge, { event: "track_start", track: 1, first_lba: 0, last_lba: 999, sectors: 1000 });
+    push(bridge, { event: "progress", track: 1, pass: 1, done: 500, total: 1000 });
+    const ring = document.querySelector("#art circle.ring-progress")!;
+    const full = Number(ring.getAttribute("stroke-dasharray"));
+    // one audio track, pass 1 halfway: 25% overall
+    expect(Number(ring.getAttribute("stroke-dashoffset"))).toBeCloseTo(full * 0.75, 2);
+    expect(document.getElementById("progress")!.textContent).toContain("Overall: 25%");
+    push(bridge, finished);
+    await flush();
+    expect(spin().classList.contains("running")).toBe(false);
+  });
+
+  it("shows the cover large on the result, from the engine's picture only", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, finished);
+    await flush();
+    const img = document.querySelector("#result img.cover") as HTMLImageElement;
+    expect(img).toBeTruthy();
+    expect(img.getAttribute("src")).toBe(PNG);
+    expect(img.getAttribute("alt")).toBe("Album cover");
+  });
+
+  it("refreshes the cover when the rip's cover step finishes", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    const before = asked.filter((r) => r["type"] === "get_cover").length;
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
+    await flush();
+    expect(asked.filter((r) => r["type"] === "get_cover").length).toBe(before + 1);
   });
 });

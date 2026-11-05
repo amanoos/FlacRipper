@@ -14,8 +14,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function button(text: string, onClick: () => void): HTMLButtonElement {
-  const b = el("button", text, { type: "button" });
+function button(text: string, onClick: () => void, primary = false): HTMLButtonElement {
+  const b = el("button", text, { type: "button", class: primary ? "primary" : "secondary" });
   b.addEventListener("click", onClick);
   return b;
 }
@@ -43,7 +43,7 @@ export function renderPlan(
         "Your contact (from Settings) goes in the request header, because MusicBrainz asks every program to identify itself.",
         { class: "note" },
       ),
-      button("Send these requests", onConfirm),
+      button("Send these requests", onConfirm, true),
     );
   } else {
     parts.push(
@@ -96,7 +96,7 @@ export function renderCandidates(
         }),
       );
     }
-    item.append(button("Use this release", () => onChoose(c.index)));
+    item.append(button("Use this release", () => onChoose(c.index), true));
     list.append(item);
   }
   into.replaceChildren(

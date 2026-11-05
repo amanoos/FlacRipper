@@ -165,6 +165,36 @@ describe("ProgressView", () => {
   });
 });
 
+describe("ProgressView overall line", () => {
+  it("shows the overall percentage it is told", () => {
+    const el = document.createElement("div");
+    const view = new ProgressView(el, () => {});
+    view.setOverall(0.4267);
+    expect(el.textContent).toContain("Overall: 42%");
+    view.setOverall(1);
+    expect(el.textContent).toContain("Overall: 100%");
+  });
+});
+
+describe("renderResult with a cover", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+
+  it("shows the cover next to the result", () => {
+    const el = document.createElement("div");
+    renderResult(el, finished(), () => {}, PNG);
+    const img = el.querySelector("img.cover") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(PNG);
+  });
+
+  it("shows no picture when there is none or it is not an inline picture", () => {
+    for (const url of [null, "https://example.org/x.png", "javascript:alert(1)"]) {
+      const el = document.createElement("div");
+      renderResult(el, finished(), () => {}, url);
+      expect(el.querySelector("img"), String(url)).toBeNull();
+    }
+  });
+});
+
 describe("renderResult", () => {
   it("shows the engine's state words and every track's status", () => {
     const el = document.createElement("div");

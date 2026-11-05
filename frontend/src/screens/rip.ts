@@ -3,6 +3,7 @@
 // and the disc's state arrive from the engine already worded, and are shown as they came. All text
 // goes in as text, never as markup.
 
+import { isInlinePicture } from "./art";
 import type {
   FinishedEvent,
   JobEvent,
@@ -22,8 +23,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function button(text: string, onClick: () => void): HTMLButtonElement {
-  const b = el("button", text, { type: "button" });
+function button(text: string, onClick: () => void, primary = false): HTMLButtonElement {
+  const b = el("button", text, { type: "button", class: primary ? "primary" : "secondary" });
   b.addEventListener("click", onClick);
   return b;
 }
@@ -89,7 +90,7 @@ export function renderRipPlan(
   }
   for (const note of plan.notes) parts.push(el("p", note, { class: "note" }));
   parts.push(
-    button(plan.requests.length > 0 ? "Send these requests and start" : "Start", onConfirm),
+    button(plan.requests.length > 0 ? "Send these requests and start" : "Start", onConfirm, true),
     button("Cancel", onCancel),
   );
   into.replaceChildren(...parts);
@@ -105,14 +106,22 @@ export class ProgressView {
   private readonly rows = new Map<number, Row>();
   private readonly list = el("ul", undefined, { class: "tracks" });
   private readonly stepLine = el("p", "", { class: "note", role: "status" });
+  private readonly overall = el("p", "Overall: 0%", { class: "overall" });
 
   constructor(into: HTMLElement, onCancel: () => void) {
     into.replaceChildren(
       el("h3", "Ripping"),
+      this.overall,
       this.list,
       this.stepLine,
       button("Cancel the rip", onCancel),
     );
+  }
+
+  /** How far through the whole disc, from 0 to 1, as worked out from the engine's own counts. */
+  setOverall(fraction: number): void {
+    const f = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+    this.overall.textContent = `Overall: ${Math.floor(f * 100)}%`;
   }
 
   handle(event: JobEvent): void {
@@ -169,6 +178,7 @@ export function renderResult(
   into: HTMLElement,
   result: FinishedEvent,
   onOpenFolder: () => void,
+  coverUrl: string | null = null,
 ): void {
   const table = el("table");
   table.append(el("caption", "Tracks"));
@@ -210,11 +220,20 @@ export function renderResult(
     ),
   ];
   if (result.album_dir) {
-    parts.push(el("p", `Folder: ${result.album_dir}`), button("Open folder", onOpenFolder));
+    parts.push(el("p", `Folder: ${result.album_dir}`), button("Open folder", onOpenFolder, true));
   }
   if (result.summary_path) parts.push(el("p", `Disc summary: ${result.summary_path}`, { class: "note" }));
   parts.push(details);
-  into.replaceChildren(...parts);
+  const main = el("div", undefined, { class: "result-main" });
+  main.append(...parts);
+  const grid = el("div", undefined, { class: "result-grid" });
+  if (isInlinePicture(coverUrl)) {
+    const img = el("img", undefined, { class: "cover", alt: "Album cover" });
+    img.setAttribute("src", coverUrl);
+    grid.append(img);
+  }
+  grid.append(main);
+  into.replaceChildren(grid);
 }
 
 export function renderStopped(into: HTMLElement, stopped: StoppedEvent): void {

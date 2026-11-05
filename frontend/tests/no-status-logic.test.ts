@@ -38,7 +38,11 @@ describe("the page holds no ripping or status logic", () => {
       for (const call of ["fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "import(\"http"]) {
         expect(text.includes(call), `${file} uses ${call}`).toBe(false);
       }
-      expect(/https?:\/\//.test(text.replace(/placeholder:[^\n]*/g, "")), `${file} names a remote address`).toBe(false);
+      // The SVG namespace is a name, not an address anything is fetched from.
+      const withoutAllowed = text
+        .replace(/placeholder:[^\n]*/g, "")
+        .replace("http://www.w3.org/2000/svg", "");
+      expect(/https?:\/\//.test(withoutAllowed), `${file} names a remote address`).toBe(false);
     }
   });
 

@@ -4,35 +4,49 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark light">
   <title>FlacRipper</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header>
-    <h1>FlacRipper</h1>
-    <p class="tagline">Secure CD to FLAC. Read-only toward the drive.</p>
+  <div class="glow" aria-hidden="true"></div>
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <circle class="logo-disc" cx="24" cy="24" r="22"/>
+        <circle class="logo-groove" cx="24" cy="24" r="17"/>
+        <circle class="logo-groove" cx="24" cy="24" r="13"/>
+        <path class="logo-sheen" d="M24 24 L24 2 A22 22 0 0 1 43.5 13 Z"/>
+        <circle class="logo-label" cx="24" cy="24" r="8"/>
+        <circle class="logo-hole" cx="24" cy="24" r="1.8"/>
+      </svg>
+      <div>
+        <h1>FlacRipper</h1>
+        <p class="tagline">Careful CD ripping. Every sector read twice.</p>
+      </div>
+    </div>
   </header>
   <main>
-    <section aria-labelledby="drives-title">
-      <h2 id="drives-title">Drive</h2>
-      <div id="drives"></div>
-      <button id="refresh" type="button">Look again</button>
+    <section class="card step stage" aria-labelledby="drives-title">
+      <div class="stage-art" id="art"></div>
+      <div class="stage-body">
+        <h2 id="drives-title">Your disc</h2>
+        <div id="drives"></div>
+        <button id="refresh" type="button" class="secondary">Look again</button>
+        <div id="disc"></div>
+      </div>
     </section>
-    <section aria-labelledby="disc-title">
-      <h2 id="disc-title">Disc</h2>
-      <div id="disc"></div>
-    </section>
-    <section aria-labelledby="names-title">
+    <section class="card step" aria-labelledby="names-title">
       <h2 id="names-title">Names</h2>
       <div id="names"></div>
     </section>
-    <section aria-labelledby="rip-title">
+    <section class="card step" aria-labelledby="rip-title">
       <h2 id="rip-title">Rip</h2>
       <div id="rip"></div>
       <div id="progress"></div>
       <div id="result"></div>
     </section>
-    <section aria-labelledby="settings-title">
+    <section class="card" aria-labelledby="settings-title">
       <h2 id="settings-title">Settings</h2>
       <div id="settings"></div>
     </section>
