@@ -7,7 +7,7 @@
 //! cannot.
 //!
 //! Protocol version 1: `list_drives`, `read_disc`, `get_settings`, `set_settings`, `plan_lookup`,
-//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel` and `open_folder`; and the events a
+//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder` and `get_cover`; and the events a
 //! running job pushes to the page. See `docs/ipc-protocol.md`.
 
 use drive_discovery::Toc;
@@ -156,6 +156,8 @@ pub struct RipPlanView {
 
 /// Where answers come from: the real drives, or a fake in a test.
 pub trait Backend {
+    /// The cover picture the rip stored, as a `data:` URL, or none. Decoration only.
+    fn cover(&self) -> Result<Option<String>, String>;
     fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String>;
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
@@ -578,6 +580,15 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             }
             reply_ok(id, json!({ "cancelled": backend.cancel_job() }))
         }
+        "get_cover" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            match backend.cover() {
+                Ok(url) => reply_ok(id, json!({ "data_url": url })),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
         "open_folder" => {
             if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
                 return reply_err(Some(id), &e);
@@ -634,6 +645,13 @@ fn identity_of(transport: &mmc_transport::SptiTransport) -> Option<(String, Stri
 }
 
 impl Backend for DriveBackend {
+    fn cover(&self) -> Result<Option<String>, String> {
+        let settings = self.store.load()?;
+        Ok(crate::cover_view::cover_data_url(std::path::Path::new(
+            &settings.out_dir,
+        )))
+    }
+
     fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
         let settings = self.store.load()?;
         let uses_names = std::path::Path::new(&settings.out_dir)
@@ -832,6 +850,7 @@ mod tests {
         settings: RefCell<Settings>,
         started: RefCell<Vec<JobOptions>>,
         cancels: Cell<u32>,
+        cover: RefCell<Option<String>>,
     }
 
     impl Fake {
@@ -841,6 +860,7 @@ mod tests {
                 chosen: Cell::new(None),
                 started: RefCell::new(Vec::new()),
                 cancels: Cell::new(0),
+                cover: RefCell::new(None),
                 settings: RefCell::new(Settings {
                     out_dir: "C:\\Music".into(),
                     contact: None,
@@ -850,6 +870,9 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn cover(&self) -> Result<Option<String>, String> {
+            Ok(self.cover.borrow().clone())
+        }
         fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
             Ok(RipPlanView {
                 requests: if cover {
@@ -1389,5 +1412,23 @@ mod tests {
         };
         let v: Value = serde_json::from_str(&end_json(&failed)).unwrap();
         assert_eq!(v["kind"], "failed");
+    }
+
+    #[test]
+    fn the_cover_is_handed_over_as_a_data_url_or_as_nothing() {
+        let fake = Fake::new();
+        let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"get_cover"}"#);
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["result"]["data_url"], Value::Null);
+        *fake.cover.borrow_mut() = Some("data:image/png;base64,AAAA".to_string());
+        let r = reply_with(&fake, r#"{"v":1,"id":2,"type":"get_cover"}"#);
+        assert_eq!(r["result"]["data_url"], "data:image/png;base64,AAAA");
+        // It takes no path: the page cannot ask for any other file.
+        for text in [
+            r#"{"v":1,"id":3,"type":"get_cover","path":"C:\\Windows\\win.ini"}"#,
+            r#"{"v":1,"id":3,"type":"get_cover","drive":"G"}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
     }
 }
