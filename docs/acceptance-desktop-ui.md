@@ -59,3 +59,23 @@ Spec: `SPEC-desktop-ui.md`. Filled in task by task; criteria not yet reachable s
 - When checked, a `flacripper.exe` from the smoke run was still alive after its result had been printed; it was stopped by hand. Whether the smoke driver's exit is reliable is not established (it is a test aid, not part of the app).
 - Progress lines come at most once per whole percent; how it feels on a very fast or very slow drive was not judged.
 - Still not started: CD-Text and a metadata file as sources of names, an explicit overwrite choice, packaging and the clean-machine test (U5).
+
+## U5: packaging, start-up errors, docs (2026-11-04)
+| Check | Result |
+|---|---|
+| Start-up error text says what failed and, for the web view, what to install; file location rule; plain Notepad text | Pass: 4 tests in `desktop/src/startup.rs` |
+| Release build has no console window | Pass: the PE subsystem of the packaged `flacripper.exe` is 2 (GUI); `discovery.exe` stays 3 (console) |
+| `scripts/package.ps1` builds the page (and runs its tests), both release executables, a README and SHA-256 sums, and zips them | Pass: `dist\FlacRipper-0.1.0.zip`, 4.1 MB (`flacripper.exe` 4.6 MB, `discovery.exe` 5.1 MB); the script refuses to overwrite an existing package |
+| The shipped checksums match the shipped files after extraction | Pass (all three files) |
+| First run of the extracted package from a fresh folder, with a profile that has no settings file and the output redirected to a file (`flacripper --smoke`, DUD1N with the Beethoven disc) | Pass: the window listed 1 drive, read the disc (3 rows), showed the names button and the two settings fields; it exited 0; no settings file was created by merely running it; no `error.txt` was written |
+| Whole workspace after U5 | Pass: 1050 Rust tests and 60 frontend tests; lint and format clean |
+| Docs: `docs/desktop-ui.md` (what it is, build and test commands, the rules it keeps, the smoke modes), `desktop/package/README.txt` (for whoever opens the package), `docs/ipc-protocol.md` | Written |
+
+## Not demonstrated, and known gaps (U5)
+- **No clean machine.** The check was a fresh folder and a fresh settings profile on the development machine, which has Node, Rust and the WebView2 runtime installed. Success criterion 2 (starts on a clean Windows 11 machine with nothing installed but the app) is **not demonstrated**, and a clean Windows 10 machine was not tried.
+- **The missing-runtime path was not exercised.** The start-up error text and file are tested, but no machine without WebView2 was available to show that the window really fails there and that Notepad opens the message.
+- The package is **not code-signed**; Windows may show a SmartScreen warning. No icon or version resource is embedded in the executables (that needs a resource tool, a further dependency).
+- Settings polish was limited to what U3 built (output folder and contact as text fields with validation messages). There is no folder-picker dialog (it needs native dialog code); the output folder is typed.
+- No installer; the package is a folder and a zip, as the spec's first version said.
+- The CD-Text and metadata-file sources of names and an explicit overwrite choice, listed as planned in the protocol doc, are not built.
+- Cancel from the window on hardware and the live cover lookup through the app (also listed under U4) are still not demonstrated.

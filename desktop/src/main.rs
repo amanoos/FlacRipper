@@ -5,7 +5,11 @@
 //! `flacripper --smoke` opens the window, waits for the page to load and list the drives, prints
 //! what the page shows and exits; it is how the host is checked end to end without a person.
 
+// A release build is a window, not a console program.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod assets;
+mod startup;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -50,6 +54,22 @@ fn respond(path: &str) -> Response<Cow<'static, [u8]>> {
     }
 }
 
+/// What a smoke run reports: on the console, and in the file named by `FLACRIPPER_SMOKE_OUT`
+/// (a release build has no console).
+fn say(text: &str) {
+    println!("{text}");
+    if let Some(path) = std::env::var_os("FLACRIPPER_SMOKE_OUT") {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{text}");
+        }
+    }
+}
+
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke");
     let smoke_rip = std::env::args().any(|a| a == "--smoke-rip");
@@ -57,10 +77,10 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
-        .with_title("FlacRipper")
+        .with_title(format!("FlacRipper {}", env!("CARGO_PKG_VERSION")))
         .with_inner_size(LogicalSize::new(900.0, 720.0))
         .build(&event_loop)
-        .expect("create the window");
+        .unwrap_or_else(|e| startup::fail("The window", &e.to_string(), false));
 
     let ipc_proxy = proxy.clone();
     let backend = Arc::new(DriveBackend::standard());
@@ -87,7 +107,7 @@ fn main() {
             });
         })
         .build(&window)
-        .expect("create the web view");
+        .unwrap_or_else(|e| startup::fail("The web view", &e.to_string(), true));
 
     if smoke {
         let probe = proxy.clone();
@@ -135,7 +155,7 @@ fn main() {
                 );
             }
             Event::UserEvent(UserEvent::Probed(result)) => {
-                println!("{result}");
+                say(&result);
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(UserEvent::PressStart) => {
@@ -162,7 +182,7 @@ fn main() {
                 );
             }
             Event::UserEvent(UserEvent::RipProbed(result)) => {
-                println!("{result}");
+                say(&result);
                 if result.contains("\"done\":true") {
                     *control_flow = ControlFlow::Exit;
                 }
