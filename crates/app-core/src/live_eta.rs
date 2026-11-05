@@ -24,6 +24,9 @@ const ESTIMATING_SECONDS: f64 = 10.0;
 /// The recent stretch the observed speed is taken from, in seconds.
 const WINDOW_SECONDS: f64 = 30.0;
 const MIN_WINDOW_SPAN: f64 = 5.0;
+/// After a pass or a track starts, the drive's speed is not used for this long: it has just
+/// seeked and reads slowly for a while, and that is not what the rest of the rip will be like.
+const SETTLE_SECONDS: f64 = 20.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EtaSnapshot {
@@ -80,6 +83,8 @@ pub struct LiveEta {
     scan_elapsed: Option<f64>,
     /// The pass the last progress event was in; the window restarts when it changes.
     last_pass: Option<u8>,
+    /// Progress seen before this clock reading is left out of the recent window.
+    window_opens_at: f64,
     best_fraction: f64,
 }
 
@@ -111,6 +116,7 @@ impl LiveEta {
             scan_done: !scan,
             scan_elapsed: None,
             last_pass: None,
+            window_opens_at: 0.0,
             best_fraction: 0.0,
         }
     }
@@ -136,6 +142,7 @@ impl LiveEta {
                 self.partial_work = 0.0;
                 self.last_pass = None;
                 self.window.clear();
+                self.window_opens_at = now + SETTLE_SECONDS;
             }
             Event::Pass {
                 track,
@@ -154,6 +161,7 @@ impl LiveEta {
                 // includes it is not the drive's speed, so the recent window starts again.
                 if self.last_pass.is_some_and(|p| p != *pass) {
                     self.window.clear();
+                    self.window_opens_at = now + SETTLE_SECONDS;
                 }
                 self.last_pass = Some(*pass);
                 let n = r.sectors();
@@ -164,7 +172,9 @@ impl LiveEta {
                 self.partial_work = second_pass * r.travel() + this_pass;
                 let sectors = second_pass * n + in_pass;
                 let work = self.finished_work + self.partial_work;
-                self.window.push_back((now, work, sectors));
+                if now >= self.window_opens_at {
+                    self.window.push_back((now, work, sectors));
+                }
                 while self
                     .window
                     .front()
@@ -474,10 +484,15 @@ mod tests {
                 if pass == 2 {
                     t += seek;
                 }
+                // After a seek the drive reads slowly for a while (measured: about 30 s at
+                // 70 to 85% of its speed). A scripted seek brings that with it.
+                let pass_started = t;
                 let mut lba = f64::from(s);
                 while lba < f64::from(e) {
+                    let settling = seek > 0.0 && pass == 2 && t - pass_started < 20.0;
                     let factor = match slow {
                         Some((from, to, f)) if t >= from && t < to => f,
+                        _ if settling => 0.75,
                         _ => 1.0,
                     };
                     // One second of reading advances this many sectors; the last chunk of a pass
@@ -570,8 +585,10 @@ mod tests {
 
     #[test]
     fn the_seek_back_to_the_start_for_the_second_pass_does_not_throw_the_figure_off() {
-        // A real drive loses a few seconds going back to the inner edge for pass 2. The speed
-        // measured over the stretch that includes that seek is not the drive's speed.
+        // A real drive loses a few seconds going back to the inner edge for pass 2 and then
+        // reads slowly for about twenty seconds. (Measured on the DUD1N: the figure was 17 to 20%
+        // too high for about 40 s after the pass change until the settling was ignored.) The
+        // speed over that stretch is not the drive's speed.
         let (events, end) = script_with_seek(12.0, false, None, 6.0);
         let mut l = live(12.0, false);
         let mut worst: f64 = 0.0;
@@ -582,15 +599,22 @@ mod tests {
                 let s = l.snapshot(*t);
                 let real = end - *t;
                 if real > 60.0 {
-                    let err = (s.remaining_seconds - real).abs() / real;
-                    if err > worst {
-                        worst = err;
+                    // The last pass's own seek (6 s here) and slow settling (about 5 s lost) are
+                    // not knowable beforehand, so the tolerance is 10% of what is left or 12 s,
+                    // whichever is larger.
+                    let allowed = (0.10 * real).max(12.0);
+                    let off = (s.remaining_seconds - real).abs() / allowed;
+                    if off > worst {
+                        worst = off;
                         at = *t;
                     }
                 }
             }
         }
-        assert!(worst < 0.10, "worst error {:.1}% at {at} s", worst * 100.0);
+        assert!(
+            worst < 1.0,
+            "outside the tolerance at {at} s ({worst:.2} times it)"
+        );
     }
 
     #[test]
