@@ -1,0 +1,18 @@
+{
+  "name": "flacripper-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Presentation layer of the FlacRipper desktop app. No ripping, status or network logic lives here.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "30.1.3",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

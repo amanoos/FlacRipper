@@ -9,6 +9,7 @@ pub mod ctdb_cmd;
 pub mod cue_cmd;
 pub mod encode_cmd;
 pub mod events;
+pub mod ipc;
 pub mod metadata_cmd;
 pub mod musicbrainz_cmd;
 pub mod probe;

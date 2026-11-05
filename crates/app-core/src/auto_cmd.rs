@@ -137,7 +137,10 @@ fn done(detail: String, files: Vec<String>) -> StepOutcome {
 type Identity = (String, String, String);
 
 /// The offset to use, whether a recorded measurement validates it, and a sentence about it.
-fn resolve_offset(given: Option<i32>, identity: Option<&Identity>) -> (Option<i32>, bool, String) {
+pub fn resolve_offset(
+    given: Option<i32>,
+    identity: Option<&Identity>,
+) -> (Option<i32>, bool, String) {
     let set = ValidationSet::bundled();
     let validated_for = |o: i32| identity.is_some_and(|(v, p, r)| set.lookup(v, p, r, o).is_some());
     if let Some(o) = given {
