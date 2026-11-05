@@ -310,6 +310,6 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **E1: `estimate.rs`: estimate and history, tests first** (M)
 - [x] **E2: `LiveEta` with an injected clock** (M)
 - [x] **E3: protocol and engine wiring: `plan_rip` estimate, `eta` event, recording clean rips** (M)
-- [ ] **E4: the progress panel and the Rip card sentence** (M)
+- [x] **E4: the progress panel and the Rip card sentence** (M)
 - [ ] **E5: `discovery eta`, docs, hardware timing run, acceptance** (S)
 - [ ] **Checkpoint 18:** owner review of the eta module.

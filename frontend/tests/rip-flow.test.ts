@@ -15,6 +15,7 @@ interface Setup {
   planNotes: string[];
   startError?: string;
   cover?: string | null;
+  estimate?: Record<string, unknown> | null;
 }
 
 /** A fake engine that also pushes the events of a running rip. */
@@ -29,7 +30,12 @@ function engine(setup: Setup) {
         list_drives: { drives: [{ letter: "G", vendor: "ACME", product: "CD", revision: "1" }] },
         read_disc: disc,
         get_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
-        plan_rip: { requests: setup.planRequests, uses_names: true, notes: setup.planNotes },
+        plan_rip: {
+          estimate: setup.estimate ?? null,
+          requests: setup.planRequests,
+          uses_names: true,
+          notes: setup.planNotes,
+        },
         start: { started: true },
         get_cover: { data_url: setup.cover ?? null },
         cancel: { cancelled: true },
@@ -67,6 +73,7 @@ const push = (bridge: Bridge, event: Record<string, unknown>) =>
 
 const finished = {
   event: "finished",
+  took_seconds: 702,
   state: "securely_extracted_not_database_verified",
   state_text: "Securely extracted, not database verified",
   exit_code: 0,
@@ -83,7 +90,7 @@ beforeEach(() => {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
     <div id="names"></div><div id="settings"></div><p id="status"></p>
-    <div id="rip"></div><div id="progress"></div><div id="result"></div><div id="art"></div>`;
+    <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 });
 
 describe("the rip flow", () => {
@@ -93,7 +100,6 @@ describe("the rip flow", () => {
     await flush();
     expect(document.querySelector("#rip form")).toBeTruthy();
     expect(asked.map((r) => r["type"])).not.toContain("start");
-    expect(asked.map((r) => r["type"])).not.toContain("plan_rip");
   });
 
   it("with a cover it shows what would be sent and starts only after Send, with confirmed:true", async () => {
@@ -290,5 +296,83 @@ describe("the rip flow", () => {
     push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
     await flush();
     expect(asked.filter((r) => r["type"] === "get_cover").length).toBe(before + 1);
+  });
+
+  // ---- how long it will take ----
+
+  const ESTIMATE = {
+    sectors: 217307,
+    read_seconds: 977,
+    encode_seconds: 51,
+    scan_seconds: 6,
+    total_seconds: 1034,
+    basis: { kind: "history", samples: 3 },
+    basis_words: "based on this drive's last 3 rips",
+  };
+
+  it("shows the estimate sentence once the disc is read, asking with the scan option as it stands", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], estimate: ESTIMATE });
+    await start(bridge);
+    await flush();
+    const plan = asked.find((r) => r["type"] === "plan_rip")!;
+    expect(plan).toMatchObject({ drive: "G", cover: false, subchannel: true });
+    const sentence = document.getElementById("estimate")!.textContent!;
+    expect(sentence).toContain("about 17 min");
+    expect(sentence).toContain("based on this drive's last 3 rips");
+    expect(sentence).toContain("clean disc");
+  });
+
+  it("asks again when the scan option changes, because the scan changes the time", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], estimate: ESTIMATE });
+    await start(bridge);
+    await flush();
+    const before = asked.filter((r) => r["type"] === "plan_rip").length;
+    const scan = document.getElementById("opt-scan") as HTMLInputElement;
+    scan.checked = false;
+    scan.dispatchEvent(new Event("change"));
+    await flush();
+    const plans = asked.filter((r) => r["type"] === "plan_rip");
+    expect(plans.length).toBe(before + 1);
+    expect(plans[plans.length - 1]).toMatchObject({ subchannel: false });
+  });
+
+  it("shows no sentence when the engine has no estimate", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], estimate: null });
+    await start(bridge);
+    await flush();
+    expect(document.getElementById("estimate")!.textContent).toBe("");
+  });
+
+  it("shows the engine's eta numbers in the progress panel while the rip runs", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, {
+      event: "eta",
+      elapsed: 125,
+      remaining: 900,
+      estimating: false,
+      speed_x: 8.2,
+      fraction: 0.12,
+    });
+    const text = document.getElementById("progress")!.textContent!;
+    expect(text).toContain("Elapsed 2 min 5 s");
+    expect(text).toContain("about 15 min left");
+    expect(text).toContain("8.2×");
+  });
+
+  it("says how long the rip took on the result", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { ...finished, took_seconds: 702 });
+    await flush();
+    expect(document.getElementById("result")!.textContent).toContain("Took 11 min 42 s");
   });
 });

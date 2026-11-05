@@ -4,6 +4,7 @@
 // goes in as text, never as markup.
 
 import { isInlinePicture } from "./art";
+import { TimingPanel, formatDuration } from "./timing";
 import type {
   FinishedEvent,
   JobEvent,
@@ -39,6 +40,7 @@ export function renderRipOptions(
   into: HTMLElement,
   canStart: boolean,
   onStart: (options: RipOptions) => void,
+  onScanChange: (scan: boolean) => void = () => {},
 ): void {
   const form = el("form");
   const level = el("select", undefined, { id: "opt-level" });
@@ -61,6 +63,10 @@ export function renderRipOptions(
     row(...checkbox("opt-cue", "CUE sheet", true)),
     row(...checkbox("opt-scan", "Read the sub-channel for pre-gaps and ISRCs", true)),
     submit,
+  );
+  // The scan changes how long the rip takes, so the page asks the engine for a new estimate.
+  (form.querySelector("#opt-scan") as HTMLInputElement).addEventListener("change", (event) =>
+    onScanChange((event.target as HTMLInputElement).checked),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -107,11 +113,15 @@ export class ProgressView {
   private readonly list = el("ul", undefined, { class: "tracks" });
   private readonly stepLine = el("p", "", { class: "note", role: "status" });
   private readonly overall = el("p", "Overall: 0%", { class: "overall" });
+  private readonly timing: TimingPanel;
 
   constructor(into: HTMLElement, onCancel: () => void) {
+    const timingBox = el("div", undefined, { class: "timing-box" });
+    this.timing = new TimingPanel(timingBox);
     into.replaceChildren(
       el("h3", "Ripping"),
       this.overall,
+      timingBox,
       this.list,
       this.stepLine,
       button("Cancel the rip", onCancel),
@@ -168,6 +178,9 @@ export class ProgressView {
       case "note":
         this.stepLine.textContent = event.text;
         break;
+      case "eta":
+        this.timing.update(event);
+        break;
       default:
         break;
     }
@@ -209,6 +222,7 @@ export function renderResult(
 
   const parts: HTMLElement[] = [
     el("h3", result.state_text),
+    el("p", `Took ${formatDuration(result.took_seconds)}.`, { class: "took" }),
     el("p", result.note, { class: "note" }),
     table,
     el(

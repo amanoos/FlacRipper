@@ -30,6 +30,7 @@ function engine(contactSet: boolean) {
         list_drives: { drives: [{ letter: "G", vendor: "ACME", product: "CD", revision: "1" }] },
         read_disc: disc,
         get_cover: { data_url: null },
+        plan_rip: { estimate: null, requests: [], uses_names: false, notes: [] },
         get_settings: { out_dir: "D:\\Rips", contact: contactSet ? "Me, https://example.org" : null },
         set_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
         plan_lookup: {
@@ -55,7 +56,7 @@ function page() {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
     <div id="names"></div><div id="settings"></div><p id="status"></p>
-    <div id="rip"></div><div id="progress"></div><div id="result"></div><div id="art"></div>`;
+    <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 }
 
 const flush = async () => {
@@ -77,7 +78,7 @@ describe("the page flow", () => {
     await start(bridge);
     await flush();
     const types = asked.map((r) => r["type"]);
-    expect(types).toEqual(["list_drives", "read_disc", "get_cover", "get_settings"]);
+    expect(types).toEqual(["list_drives", "read_disc", "get_cover", "plan_rip", "get_settings"]);
     expect(types).not.toContain("lookup");
     expect(document.getElementById("names")!.textContent).toContain("online");
   });

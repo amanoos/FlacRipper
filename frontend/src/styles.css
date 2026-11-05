@@ -223,6 +223,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); 
 
 /* ---- the rip ---- */
 .overall { font-size: 1.6rem; font-weight: 700; margin: 0 0 8px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.timing { margin: 0 0 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.took { font-weight: 600; margin: 0 0 6px; }
 .tracks { list-style: none; padding: 0; margin: 0 0 10px; }
 .tracks li { display: grid; grid-template-columns: 5.5rem 1fr 15rem; gap: 10px; align-items: center; margin: 8px 0; }
 .phase { color: var(--muted); font-variant-numeric: tabular-nums; }

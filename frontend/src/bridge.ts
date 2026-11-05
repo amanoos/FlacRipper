@@ -66,7 +66,28 @@ export interface ChosenView {
   note: string;
 }
 
+/** How long a rip is expected to take, for a clean disc, worked out by the engine. */
+export interface EstimateView {
+  sectors: number;
+  read_seconds: number;
+  encode_seconds: number;
+  scan_seconds: number;
+  total_seconds: number;
+  basis: { kind: "history" | "typical"; samples: number | null };
+  basis_words: string;
+}
+
+export interface EtaEvent {
+  event: "eta";
+  elapsed: number;
+  remaining: number;
+  estimating: boolean;
+  speed_x: number | null;
+  fraction: number;
+}
+
 export interface RipPlanView {
+  estimate: EstimateView | null;
   requests: PlannedRequest[];
   uses_names: boolean;
   notes: string[];
@@ -99,6 +120,7 @@ export interface FinishedEvent {
   steps: Array<{ name: string; outcome: string; detail: string }>;
   requests: PlannedRequest[];
   offset_validated: boolean;
+  took_seconds: number;
   note: string;
 }
 
@@ -116,6 +138,7 @@ export type JobEvent =
   | { event: "step"; name: string; state: string; detail: string }
   | { event: "track_done"; track: number; status: string }
   | { event: "note"; text: string }
+  | EtaEvent
   | FinishedEvent
   | StoppedEvent;
 

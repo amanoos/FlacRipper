@@ -23,6 +23,11 @@ describe("the page holds no ripping or status logic", () => {
       "recovered_unverified",
       "matches_database_entry",
       "securely_extracted",
+      // the estimate's model belongs to the engine; the page only words what it is sent
+      "read_rate_per_mm",
+      "radius_mm",
+      "AREA_PER_SECTOR",
+      "rate_per_mm",
     ];
     for (const file of files) {
       const text = readFileSync(file, "utf8");

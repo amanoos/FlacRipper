@@ -16,6 +16,7 @@ import {
   type SettingsView,
 } from "./bridge";
 import { DiscArt, overallFraction } from "./screens/art";
+import { estimateSentence } from "./screens/timing";
 import { renderDisc, renderDrives } from "./screens/disc";
 import {
   ProgressView,
@@ -55,6 +56,7 @@ export async function start(bridge: Bridge): Promise<void> {
   const ripBox = byId("rip");
   const progressBox = byId("progress");
   const resultBox = byId("result");
+  const estimateBox = byId("estimate");
   const art = new DiscArt(byId("art"));
   let selected: string | null = null;
   let progress: ProgressView | null = null;
@@ -134,6 +136,21 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- how long it will take (the engine works it out; the page only words it) ----
+
+  async function refreshEstimate(letter: string, scan: boolean): Promise<void> {
+    try {
+      const plan = await bridge.request<RipPlanView>("plan_rip", {
+        drive: letter,
+        cover: false,
+        subchannel: scan,
+      });
+      estimateBox.textContent = plan.estimate ? estimateSentence(plan.estimate) : "";
+    } catch {
+      estimateBox.textContent = "";
+    }
+  }
+
   // ---- rip ----
 
   const setRipEnabled = (enabled: boolean) => {
@@ -148,6 +165,7 @@ export async function start(bridge: Bridge): Promise<void> {
       const plan = await bridge.request<RipPlanView>("plan_rip", {
         drive: letter,
         cover: options.cover,
+        subchannel: options.subchannel,
       });
       if (plan.requests.length === 0 && plan.notes.length === 0 && !options.cover) {
         await startRip(letter, options, false);
@@ -243,6 +261,7 @@ export async function start(bridge: Bridge): Promise<void> {
     discBox.replaceChildren();
     namesBox.replaceChildren();
     ripBox.replaceChildren();
+    estimateBox.textContent = "";
     coverUrl = null;
     art.setCover(null);
     try {
@@ -252,7 +271,13 @@ export async function start(bridge: Bridge): Promise<void> {
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
       if (disc.state !== "data") offerLookup(letter);
-      renderRipOptions(ripBox, disc.state !== "data", (options) => void beginRip(letter, options));
+      renderRipOptions(
+        ripBox,
+        disc.state !== "data",
+        (options) => void beginRip(letter, options),
+        (scan) => void refreshEstimate(letter, scan),
+      );
+      if (disc.state !== "data") void refreshEstimate(letter, true);
     } catch (e) {
       say(`${letter}: ${message(e)}`);
     }

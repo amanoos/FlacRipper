@@ -17,6 +17,7 @@ const finished = (over: Partial<FinishedEvent> = {}): FinishedEvent => ({
   exit_code: 0,
   summary_path: "D:\\Rips\\Band\\Album\\disc-summary.json",
   album_dir: "D:\\Rips\\Band\\Album",
+  took_seconds: 702,
   tracks: [
     { number: 1, status: "secure", flac_ok: true, database_match: false, file: "01 - One.flac" },
     {
@@ -95,6 +96,7 @@ describe("renderRipOptions", () => {
 
 describe("renderRipPlan", () => {
   const plan: RipPlanView = {
+    estimate: null,
     requests: [{ host: "coverartarchive.org", purpose: "one front-cover lookup" }],
     uses_names: true,
     notes: ["No names were chosen."],
@@ -173,6 +175,41 @@ describe("ProgressView overall line", () => {
     expect(el.textContent).toContain("Overall: 42%");
     view.setOverall(1);
     expect(el.textContent).toContain("Overall: 100%");
+  });
+});
+
+describe("timing in the Rip screen", () => {
+  it("tells the caller when the scan option changes", () => {
+    const el = document.createElement("div");
+    const seen: boolean[] = [];
+    renderRipOptions(el, true, () => {}, (scan) => seen.push(scan));
+    const box = el.querySelector("#opt-scan") as HTMLInputElement;
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    expect(seen).toEqual([false, true]);
+  });
+
+  it("shows the engine's eta in the progress view", () => {
+    const el = document.createElement("div");
+    const view = new ProgressView(el, () => {});
+    view.handle({
+      event: "eta",
+      elapsed: 61,
+      remaining: 600,
+      estimating: true,
+      speed_x: null,
+      fraction: 0.1,
+    });
+    expect(el.textContent).toContain("Elapsed 1 min 1 s");
+    expect(el.textContent).toContain("estimating");
+  });
+
+  it("says how long the rip took on the result", () => {
+    const el = document.createElement("div");
+    renderResult(el, finished(), () => {});
+    expect(el.textContent).toContain("Took 11 min 42 s");
   });
 });
 
