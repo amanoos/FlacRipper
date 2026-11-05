@@ -86,3 +86,6 @@ Checkpoint after E3 and at the end.
 2. **History file.** Proposed: `%APPDATA%\FlacRipper\history.json`, numbers only, last 5 clean rips per drive model and firmware. Alternative: keep nothing between runs and use the typical speed every time.
 3. **Scratched discs.** Proposed: the estimate is for a clean disc and the panel says so; the live figure corrects it. No attempt to predict damage from the table of contents.
 4. **Command line.** Proposed: add `discovery eta` and show the same live line in the CLI's progress output. Alternative: the window only.
+
+## As-built notes
+- **E0/E1 (2026-11-04):** the measurement (see `docs/acceptance-eta.md`) showed the drive's read rate rising strongly with position on the disc (390, 509 and 567 sectors per second over three tracks), so the model is not "sectors divided by a flat speed". It integrates over each audio track's own sector range with a drive constant, the rate per millimetre of radius (about 12.0 on the DUD1N, within 1% on all three tracks), and the history stores that constant. The sub-channel scan is modelled per track (about 2 s each). `estimate(ranges, scan, speeds, basis)` takes the disc's audio sector ranges instead of a sector count. Typical figures for a drive with no history are set below the measured ones (10.0 per mm, 9 MB/s, 2.5 s per track).

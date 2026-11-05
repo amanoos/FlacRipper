@@ -304,3 +304,12 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **U4: rip screen, cancel, result** (L)
 - [x] **U5 (clean-machine test not demonstrated): settings, packaging, clean-machine test, docs, acceptance** (M)
 - [ ] **Checkpoints 15 (after U1), 16 (after U2), 17 (after U4)**
+
+## Deliverable E: `eta` (spec: `SPEC-eta.md`, approved 2026-11-04 as drafted: estimate from this drive's history with a measured typical fallback, history file `%APPDATA%\FlacRipper\history.json` with numbers only, no damage prediction, `discovery eta` command)
+- [x] **E0: measure** (S) — time clean rips on the DUD1N: read speed per pass, encode time, shape across the disc.
+- [x] **E1: `estimate.rs`: estimate and history, tests first** (M)
+- [ ] **E2: `LiveEta` with an injected clock** (M)
+- [ ] **E3: protocol and engine wiring: `plan_rip` estimate, `eta` event, recording clean rips** (M)
+- [ ] **E4: the progress panel and the Rip card sentence** (M)
+- [ ] **E5: `discovery eta`, docs, hardware timing run, acceptance** (S)
+- [ ] **Checkpoint 18:** owner review of the eta module.
