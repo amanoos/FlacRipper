@@ -53,7 +53,8 @@ function engine(contactSet: boolean) {
 function page() {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
-    <div id="names"></div><div id="settings"></div><p id="status"></p>`;
+    <div id="names"></div><div id="settings"></div><p id="status"></p>
+    <div id="rip"></div><div id="progress"></div><div id="result"></div>`;
 }
 
 const flush = async () => {

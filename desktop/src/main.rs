@@ -26,6 +26,12 @@ enum UserEvent {
     Probe,
     /// Smoke mode: what the page showed.
     Probed(String),
+    /// Rip smoke mode: press Start in the page (cover off, so nothing goes to the network).
+    PressStart,
+    /// Rip smoke mode: look at the progress and the result.
+    RipProbe,
+    /// Rip smoke mode: what the page showed.
+    RipProbed(String),
 }
 
 fn respond(path: &str) -> Response<Cow<'static, [u8]>> {
@@ -46,6 +52,7 @@ fn respond(path: &str) -> Response<Cow<'static, [u8]>> {
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke");
+    let smoke_rip = std::env::args().any(|a| a == "--smoke-rip");
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -89,6 +96,21 @@ fn main() {
             let _ = probe.send_event(UserEvent::Probe);
         });
     }
+    if smoke_rip {
+        // Wait for the page to read the disc, press Start, then look every 20 s until the result
+        // is on screen. Used for the hardware check of the whole path through the window.
+        let driver = proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(8));
+            let _ = driver.send_event(UserEvent::PressStart);
+            loop {
+                std::thread::sleep(Duration::from_secs(20));
+                if driver.send_event(UserEvent::RipProbe).is_err() {
+                    break;
+                }
+            }
+        });
+    }
 
     event_loop.run(move |event, _target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -115,6 +137,35 @@ fn main() {
             Event::UserEvent(UserEvent::Probed(result)) => {
                 println!("{result}");
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::PressStart) => {
+                let _ = webview.evaluate_script(
+                    "document.getElementById('opt-cover').checked = false; \
+                     document.querySelector('#rip form').requestSubmit(); \
+                     setTimeout(() => { \
+                       const go = [...document.querySelectorAll('#progress button')] \
+                         .find(b => b.textContent.startsWith('Start')); \
+                       if (go) go.click(); \
+                     }, 1500);",
+                );
+            }
+            Event::UserEvent(UserEvent::RipProbe) => {
+                let done = proxy.clone();
+                let _ = webview.evaluate_script_with_callback(
+                    "JSON.stringify({done: document.getElementById('result').children.length > 0, \
+                      progress: document.getElementById('progress').innerText, \
+                      result: document.getElementById('result').innerText, \
+                      status: document.getElementById('status').textContent})",
+                    move |result| {
+                        let _ = done.send_event(UserEvent::RipProbed(result));
+                    },
+                );
+            }
+            Event::UserEvent(UserEvent::RipProbed(result)) => {
+                println!("{result}");
+                if result.contains("\"done\":true") {
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

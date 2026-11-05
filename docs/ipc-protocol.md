@@ -2,7 +2,7 @@
 
 Implemented by `crates/app-core/src/ipc.rs` (the engine side, with the tests) and `frontend/src/bridge.ts` (the page side). Spec: `SPEC-desktop-ui.md`.
 
-The page sends one JSON text per request through `window.ipc.postMessage`. The host answers each with exactly one JSON text, delivered to `window.__bridge_receive(text)`. The page can ask what the drives and disc are; it cannot do anything the command line cannot, and in this version it cannot start a rip, and the only network request it can cause is one MusicBrainz lookup, after the confirmation described below.
+The page sends one JSON text per request through `window.ipc.postMessage`. The host answers each with exactly one JSON text, delivered to `window.__bridge_receive(text)`. The page can ask what the drives and disc are; it cannot do anything the command line cannot, and in this version the network requests it can cause are one MusicBrainz lookup and one Cover Art Archive lookup, each only after the confirmation described below. It can start one rip at a time and cancel it.
 
 ## Request
 ```json
@@ -21,6 +21,28 @@ The page sends one JSON text per request through `window.ipc.postMessage`. The h
 | `plan_lookup` | `drive` | `{ "requests": [ { "host", "purpose" } ], "contact_set": bool }`. Sends nothing; it is what the page shows the person before asking to send |
 | `lookup` | `drive`, `confirmed` | `{ "candidates": [ { "index", "approximate", "release_id", "title", "artist", "date", "country", "barcode", "labels", "format", "disc", "disc_total", "track_count" } ] }`. **Refused unless `confirmed` is exactly `true`.** Sends one MusicBrainz request, or none if the answer for this disc is already saved in the output folder; refused when no contact is set |
 | `choose_names` | `drive`, `index` (1 to 1000) | `{ "album_path", "title", "artist", "date", "tracks": [ { "number", "title" } ], "note" }`. Writes `album.json` in the output folder from the saved answer; an `album.json` that was changed by hand is never replaced |
+| `plan_rip` | `drive`, `cover` (bool) | `{ "requests": [ { "host", "purpose" } ], "uses_names": bool, "notes": [ text ] }`. Sends nothing. `requests` holds the cover lookup when a cover is wanted and names were chosen |
+| `start` | `drive`, `flac_level` (0 to 8), `cover`, `cue`, `subchannel` (bools), `confirmed` (optional bool) | `{ "started": true }` at once; the rip runs in the background and pushes events. **A start with `cover:true` is refused unless `confirmed` is exactly `true`.** Refused while another rip runs, and when a cover is wanted but no contact is saved. Never replaces existing output |
+| `cancel` | none | `{ "cancelled": bool }`; true when a rip was running and was asked to stop. The rip stops at the next safe point and reports how far it got |
+| `open_folder` | none | `{ "opened": path }`: shows the folder of the last finished rip in Windows Explorer. The page cannot name a path |
+
+## Events
+
+A running rip pushes messages with an `event` field and no `id`, as `{ "v": 1, "event": ..., ... }`:
+
+| event | fields |
+|---|---|
+| `step` | `name`, `state` (`started`, `done`, `skipped`, `needs_choice`, `failed`), `detail` |
+| `track_start` | `track`, `first_lba`, `last_lba`, `sectors` |
+| `progress` | `track`, `pass` (1 or 2), `done`, `total` (sectors); sent at most once per whole percent |
+| `retry` | `track`, `lba` |
+| `encoding` | `track` |
+| `track_done` | `track`, `status` (the rip log's word) |
+| `note` | `text` |
+| `finished` | the end of a rip that produced a disc summary: `state`, `state_text` (fixed words from the workflow rules), `exit_code`, `summary_path`, `album_dir`, `tracks` (`number`, `status`, `flac_ok`, `database_match`, `file`), `steps`, `requests`, `offset_validated`, `note` |
+| `stopped` | the end of a rip that wrote no summary: `kind` (`needs_choice` for existing output, else `failed`), `message` |
+
+Every rip ends with exactly one `finished` or `stopped`. The page shows statuses and the state exactly as received and decides nothing from them.
 
 ## Reply
 ```json
@@ -33,5 +55,5 @@ The page sends one JSON text per request through `window.ipc.postMessage`. The h
 - Every request gets exactly one reply, in any order; the page matches by `id` and times out after 30 s.
 - Text from drives and discs is shown by the page as text, never as markup.
 - The page is served from files inside the executable at `app://localhost/` with a Content-Security-Policy that allows no remote source; the window refuses to navigate anywhere else and refuses new windows.
-- A network request is accepted only with `confirmed:true`, which the page sends only after showing the `plan_lookup` answer and the person pressing the button that says so (the page test checks that order).
-- Planned for later versions (`SPEC-desktop-ui.md`): `start`, `cancel`, `open_folder`, the cover request, and the event messages.
+- A network request is accepted only with `confirmed:true`, which the page sends only after showing the `plan_lookup` or `plan_rip` answer and the person pressing the button that says so (the page tests check that order).
+- Planned for later versions (`SPEC-desktop-ui.md`): CD-Text and a metadata file as sources of names, overwrite as an explicit choice.

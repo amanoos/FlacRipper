@@ -301,6 +301,6 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **U1: `app-core` extraction** (L) — U1a: move the command modules into a library crate, tests unchanged; U1b: progress events and cancel, the CLI prints the events.
 - [x] **U2: host skeleton and IPC (asks first: `wry`, `tao`, asset embedding, frontend toolchain)** (M)
 - [x] **U3: names screen** (M)
-- [ ] **U4: rip screen, cancel, result** (L)
+- [x] **U4: rip screen, cancel, result** (L)
 - [ ] **U5: settings, packaging, clean-machine test, docs, acceptance** (M)
 - [ ] **Checkpoints 15 (after U1), 16 (after U2), 17 (after U4)**

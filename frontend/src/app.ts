@@ -11,9 +11,18 @@ import {
   type DiscView,
   type DriveView,
   type PlanView,
+  type RipOptions,
+  type RipPlanView,
   type SettingsView,
 } from "./bridge";
 import { renderDisc, renderDrives } from "./screens/disc";
+import {
+  ProgressView,
+  renderResult,
+  renderRipOptions,
+  renderRipPlan,
+  renderStopped,
+} from "./screens/rip";
 import {
   renderCandidates,
   renderChosen,
@@ -42,7 +51,11 @@ export async function start(bridge: Bridge): Promise<void> {
   const discBox = byId("disc");
   const namesBox = byId("names");
   const settingsBox = byId("settings");
+  const ripBox = byId("rip");
+  const progressBox = byId("progress");
+  const resultBox = byId("result");
   let selected: string | null = null;
+  let progress: ProgressView | null = null;
 
   const say = (text: string) => {
     status.textContent = text;
@@ -101,6 +114,86 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- rip ----
+
+  const setRipEnabled = (enabled: boolean) => {
+    const submit = ripBox.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (submit) submit.disabled = !enabled;
+  };
+
+  async function beginRip(letter: string, options: RipOptions): Promise<void> {
+    try {
+      // What the rip would do and send is shown first; a rip that sends nothing and has nothing
+      // to tell goes straight ahead.
+      const plan = await bridge.request<RipPlanView>("plan_rip", {
+        drive: letter,
+        cover: options.cover,
+      });
+      if (plan.requests.length === 0 && plan.notes.length === 0 && !options.cover) {
+        await startRip(letter, options, false);
+        return;
+      }
+      renderRipPlan(
+        progressBox,
+        plan,
+        () => void startRip(letter, options, true),
+        () => progressBox.replaceChildren(),
+      );
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function startRip(letter: string, options: RipOptions, confirmed: boolean): Promise<void> {
+    resultBox.replaceChildren();
+    progress = new ProgressView(progressBox, () => void cancelRip());
+    setRipEnabled(false);
+    try {
+      await bridge.request("start", { drive: letter, ...options, ...(confirmed ? { confirmed: true } : {}) });
+      say("The rip started.");
+    } catch (e) {
+      progress = null;
+      progressBox.replaceChildren();
+      setRipEnabled(true);
+      say(message(e));
+    }
+  }
+
+  async function cancelRip(): Promise<void> {
+    try {
+      const { cancelled } = await bridge.request<{ cancelled: boolean }>("cancel");
+      say(cancelled ? "Cancelling: the rip stops at the next safe point." : "No rip is running.");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function openFolder(): Promise<void> {
+    try {
+      await bridge.request("open_folder");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  bridge.onEvent((event) => {
+    if (event.event === "finished") {
+      progress = null;
+      setRipEnabled(true);
+      progressBox.replaceChildren();
+      renderResult(resultBox, event, () => void openFolder());
+      say("The rip ended.");
+    } else if (event.event === "stopped") {
+      progress = null;
+      setRipEnabled(true);
+      progressBox.replaceChildren();
+      renderStopped(resultBox, event);
+      say(event.kind === "needs_choice" ? "A choice is needed." : "The rip stopped.");
+    } else {
+      progress?.handle(event);
+    }
+  });
+
   // ---- disc ----
 
   async function showDisc(letter: string): Promise<void> {
@@ -108,11 +201,13 @@ export async function start(bridge: Bridge): Promise<void> {
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
     namesBox.replaceChildren();
+    ripBox.replaceChildren();
     try {
       const disc = await bridge.request<DiscView>("read_disc", { drive: letter });
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
       if (disc.state !== "data") offerLookup(letter);
+      renderRipOptions(ripBox, disc.state !== "data", (options) => void beginRip(letter, options));
     } catch (e) {
       say(`${letter}: ${message(e)}`);
     }

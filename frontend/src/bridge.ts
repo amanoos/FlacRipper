@@ -66,6 +66,59 @@ export interface ChosenView {
   note: string;
 }
 
+export interface RipPlanView {
+  requests: PlannedRequest[];
+  uses_names: boolean;
+  notes: string[];
+}
+
+export interface RipOptions {
+  flac_level: number;
+  cover: boolean;
+  cue: boolean;
+  subchannel: boolean;
+}
+
+export interface FinishedTrack {
+  number: number;
+  status: string;
+  flac_ok: boolean;
+  database_match: boolean;
+  file: string;
+}
+
+/** The end of a rip that produced a disc summary. Every word of the state comes from the engine. */
+export interface FinishedEvent {
+  event: "finished";
+  state: string;
+  state_text: string;
+  exit_code: number;
+  summary_path: string | null;
+  album_dir: string | null;
+  tracks: FinishedTrack[];
+  steps: Array<{ name: string; outcome: string; detail: string }>;
+  requests: PlannedRequest[];
+  offset_validated: boolean;
+  note: string;
+}
+
+export interface StoppedEvent {
+  event: "stopped";
+  kind: "needs_choice" | "failed";
+  message: string;
+}
+
+export type JobEvent =
+  | { event: "track_start"; track: number; first_lba: number; last_lba: number; sectors: number }
+  | { event: "progress"; track: number; pass: number; done: number; total: number }
+  | { event: "retry"; track: number; lba: number }
+  | { event: "encoding"; track: number }
+  | { event: "step"; name: string; state: string; detail: string }
+  | { event: "track_done"; track: number; status: string }
+  | { event: "note"; text: string }
+  | FinishedEvent
+  | StoppedEvent;
+
 export interface Transport {
   post(message: string): void;
 }
@@ -97,7 +150,14 @@ export class Bridge {
     });
   }
 
-  /** Called with each reply text from the engine. Anything it does not recognise is ignored. */
+  private readonly listeners: Array<(event: JobEvent) => void> = [];
+
+  /** Be told of each event a running rip pushes (events carry no id). */
+  onEvent(listener: (event: JobEvent) => void): void {
+    this.listeners.push(listener);
+  }
+
+  /** Called with each reply or event text from the engine. Anything it does not recognise is ignored. */
   receive(text: string): void {
     let message: unknown;
     try {
@@ -107,7 +167,12 @@ export class Bridge {
     }
     if (typeof message !== "object" || message === null) return;
     const m = message as Record<string, unknown>;
-    if (m["v"] !== PROTOCOL_VERSION || typeof m["id"] !== "number") return;
+    if (m["v"] !== PROTOCOL_VERSION) return;
+    if (typeof m["event"] === "string" && m["id"] === undefined) {
+      for (const listener of this.listeners) listener(m as unknown as JobEvent);
+      return;
+    }
+    if (typeof m["id"] !== "number") return;
     if (typeof m["ok"] !== "boolean") return;
     const entry = this.pending.get(m["id"]);
     if (!entry) return;

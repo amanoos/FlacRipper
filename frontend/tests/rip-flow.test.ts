@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
+import { start } from "../src/app";
+import { Bridge } from "../src/bridge";
+
+const disc = {
+  state: "audio",
+  tracks: [{ number: 1, is_audio: true, start_lba: 0, length_sectors: 1000 }],
+  leadout_lba: 1000,
+  offset_note: "no offset applied",
+};
+
+interface Setup {
+  planRequests: Array<{ host: string; purpose: string }>;
+  planNotes: string[];
+  startError?: string;
+}
+
+/** A fake engine that also pushes the events of a running rip. */
+function engine(setup: Setup) {
+  const asked: Array<Record<string, unknown>> = [];
+  const bridge: Bridge = new Bridge({
+    post: (text) => {
+      const req = JSON.parse(text) as Record<string, unknown>;
+      asked.push(req);
+      const ok = (r: unknown) => ({ v: 1, id: req["id"], ok: true, result: r });
+      const table: Record<string, unknown> = {
+        list_drives: { drives: [{ letter: "G", vendor: "ACME", product: "CD", revision: "1" }] },
+        read_disc: disc,
+        get_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
+        plan_rip: { requests: setup.planRequests, uses_names: true, notes: setup.planNotes },
+        start: { started: true },
+        cancel: { cancelled: true },
+        open_folder: { opened: "D:\\Rips\\Band\\Album" },
+      };
+      const type = req["type"] as string;
+      const reply =
+        type === "start" && setup.startError
+          ? { v: 1, id: req["id"], ok: false, error: setup.startError }
+          : ok(table[type]);
+      queueMicrotask(() => bridge.receive(JSON.stringify(reply)));
+    },
+  });
+  return { bridge, asked };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+};
+
+const click = (text: string) => {
+  const b = [...document.querySelectorAll("button")].find((x) => x.textContent?.includes(text));
+  if (!b) throw new Error(`no button "${text}"; page: ${document.body.textContent}`);
+  b.click();
+};
+
+const submitRip = () =>
+  (document.querySelector("#rip form") as HTMLFormElement).dispatchEvent(
+    new Event("submit", { cancelable: true }),
+  );
+
+const push = (bridge: Bridge, event: Record<string, unknown>) =>
+  bridge.receive(JSON.stringify({ v: 1, ...event }));
+
+const finished = {
+  event: "finished",
+  state: "securely_extracted_not_database_verified",
+  state_text: "Securely extracted, not database verified",
+  exit_code: 0,
+  summary_path: "D:\\Rips\\Band\\Album\\disc-summary.json",
+  album_dir: "D:\\Rips\\Band\\Album",
+  tracks: [{ number: 1, status: "secure", flac_ok: true, database_match: false, file: "01.flac" }],
+  steps: [],
+  requests: [],
+  offset_validated: false,
+  note: "A missing database match does not mean the rip is defective.",
+};
+
+beforeEach(() => {
+  document.body.innerHTML = `
+    <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
+    <div id="names"></div><div id="settings"></div><p id="status"></p>
+    <div id="rip"></div><div id="progress"></div><div id="result"></div>`;
+});
+
+describe("the rip flow", () => {
+  it("shows the rip options once a disc is read, and starts nothing by itself", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    expect(document.querySelector("#rip form")).toBeTruthy();
+    expect(asked.map((r) => r["type"])).not.toContain("start");
+    expect(asked.map((r) => r["type"])).not.toContain("plan_rip");
+  });
+
+  it("with a cover it shows what would be sent and starts only after Send, with confirmed:true", async () => {
+    const { bridge, asked } = engine({
+      planRequests: [{ host: "coverartarchive.org", purpose: "one front-cover lookup" }],
+      planNotes: [],
+    });
+    await start(bridge);
+    await flush();
+    submitRip(); // the cover box is checked by default
+    await flush();
+    expect(asked.map((r) => r["type"])).toContain("plan_rip");
+    expect(asked.map((r) => r["type"])).not.toContain("start");
+    expect(document.getElementById("progress")!.textContent).toContain("coverartarchive.org");
+
+    click("Send these requests and start");
+    await flush();
+    const started = asked.find((r) => r["type"] === "start")!;
+    expect(started).toMatchObject({ drive: "G", flac_level: 8, cover: true, cue: true, subchannel: true, confirmed: true });
+  });
+
+  it("cancelling the plan starts nothing", async () => {
+    const { bridge, asked } = engine({
+      planRequests: [{ host: "coverartarchive.org", purpose: "x" }],
+      planNotes: [],
+    });
+    await start(bridge);
+    await flush();
+    submitRip();
+    await flush();
+    click("Cancel");
+    await flush();
+    expect(asked.map((r) => r["type"])).not.toContain("start");
+  });
+
+  it("without a cover and with nothing to tell, it starts straight away and sends no confirmation", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    const started = asked.find((r) => r["type"] === "start")!;
+    expect(started["cover"]).toBe(false);
+    expect("confirmed" in started).toBe(false);
+  });
+
+  it("shows live progress from the engine's events and then the result in the engine's words", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { event: "track_start", track: 1, first_lba: 0, last_lba: 999, sectors: 1000 });
+    push(bridge, { event: "progress", track: 1, pass: 1, done: 250, total: 1000 });
+    expect(document.getElementById("progress")!.textContent).toContain("pass 1: 25%");
+    push(bridge, { event: "track_done", track: 1, status: "secure" });
+    push(bridge, finished);
+    expect(document.getElementById("progress")!.children.length).toBe(0);
+    const result = document.getElementById("result")!;
+    expect(result.textContent).toContain("Securely extracted, not database verified");
+    expect(result.textContent).toContain("does not mean the rip is defective");
+  });
+
+  it("cannot start a second rip while one runs, and can again when it ends", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    const rip = () => document.querySelector("#rip button[type=submit]") as HTMLButtonElement;
+    expect(rip().disabled).toBe(true);
+    push(bridge, finished);
+    expect(rip().disabled).toBe(false);
+  });
+
+  it("the Cancel button sends a cancel request", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    click("Cancel the rip");
+    await flush();
+    expect(asked.map((r) => r["type"])).toContain("cancel");
+  });
+
+  it("Open folder asks the engine to open it; the page names no path of its own", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, finished);
+    click("Open folder");
+    await flush();
+    const open = asked.find((r) => r["type"] === "open_folder")!;
+    expect(Object.keys(open).sort()).toEqual(["id", "type", "v"]);
+  });
+
+  it("a stopped rip (output exists) says nothing was replaced", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { event: "stopped", kind: "needs_choice", message: "x/01.flac already exists" });
+    expect(document.getElementById("result")!.textContent).toContain("Nothing was replaced");
+  });
+
+  it("a refused start removes the progress view and says why", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], startError: "a rip is already running" });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    expect(document.getElementById("status")!.textContent).toContain("already running");
+    expect(document.getElementById("progress")!.children.length).toBe(0);
+  });
+});

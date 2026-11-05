@@ -38,3 +38,24 @@ Spec: `SPEC-desktop-ui.md`. Filled in task by task; criteria not yet reachable s
 - CD-Text and "use a metadata file" as sources of names are not in this screen; they come with the Rip options in U4.
 - The cover request is not part of the confirmation yet (it belongs to the rip step, U4); the confirmation today lists only the MusicBrainz request.
 - The settings file was exercised with fake paths; the real `%APPDATA%\FlacRipper\settings.json` was only read (it does not exist yet), never written, in the smoke run.
+
+## U4: rip screen, cancel, result (2026-11-04)
+| Check | Result |
+|---|---|
+| Engine: step events in order (started, outcome, runner skips), a track-done event per track, rip and auto accept a caller-owned cancel token, the lookup step can be left out even online, the disc summary and the reason a run stopped are handed back | Pass: tests in `crates/workflow/tests/run.rs`, `rip_cmd.rs`, `auto_cmd.rs`, `events.rs` (5 new) |
+| Job runner: one rip at a time, a second is refused, cancel reaches the running job, a panicking job does not leave it stuck; progress passed on once per whole percent | Pass: 6 tests in `crates/app-core/src/jobs.rs` |
+| Protocol: `start` needs every field; a rip with a cover is refused unless `confirmed` is exactly `true` (five wrong spellings tried); a refused start starts nothing; `cancel` and `open_folder` take no path; events are id-less JSON; every rip ends with `finished` or `stopped` | Pass: 8 new tests in `crates/app-core/src/ipc.rs` |
+| Page: options and labels; the plan is shown before any cover request; Send starts with `confirmed:true`; Cancel starts nothing; no cover and nothing to tell starts straight away; live progress and the result in the engine's words; Cancel button; Open folder sends no path; a stopped rip says nothing was replaced; the Rip button is disabled while a rip runs | Pass: 30 new frontend tests (`rip.test.ts`, `rip-flow.test.ts`); 60 frontend tests in all |
+| The page holds no status logic, no network calls and no markup building | Pass: `no-status-logic.test.ts` scans every source file |
+| Looked at: confirmation, live progress, result with a "Recovered, unverified" state, in the built-in browser against a mock engine | Done; read correctly. One defect found there (the Rip button stayed enabled during a rip) was fixed test-first |
+| **Hardware: the whole path through the real window on the DUD1N with the Beethoven disc** (`flacripper --smoke-rip`, separate settings file pointing at `reports/ui-a`, cover off so no network) | **Pass**: the page pressed Start in the real WebView2 window; 45 distinct progress readings (`pass 1: 2%` ... ) appeared; all three tracks `secure`, FLAC checks passed; the result screen showed "Securely extracted, not database verified" and the note that a missing match is not a defect; summary valid, offset not validated (native alignment), no request listed, no contact in any file |
+| The window rip's audio against the earlier `discovery auto` rip of the same disc | **Pass**: all three PCM files have the same SHA-256 |
+
+## Not demonstrated, and known gaps (U4)
+- **Cancel through the window on hardware was not run.** It is covered by the job-runner test, the protocol test and the page test, and `rip_all`'s own cancel tests, but not exercised on the drive from the window.
+- **The cover request through the app was not run live**, and no names were chosen in the window rip, so no CUE sheet, cover or names path ran in the window. Those paths are the same engine code as `discovery auto`, which was run live earlier.
+- **"Open folder" was not exercised** (it starts Windows Explorer; only the page's request and the engine's refusal are tested).
+- The first window attempt did not start the rip: with no names chosen the page asks for a confirmation ("plain track numbers, no CUE sheet") that my test driver did not press. That is the intended behaviour; the driver was fixed.
+- When checked, a `flacripper.exe` from the smoke run was still alive after its result had been printed; it was stopped by hand. Whether the smoke driver's exit is reliable is not established (it is a test aid, not part of the app).
+- Progress lines come at most once per whole percent; how it feels on a very fast or very slow drive was not judged.
+- Still not started: CD-Text and a metadata file as sources of names, an explicit overwrite choice, packaging and the clean-machine test (U5).
