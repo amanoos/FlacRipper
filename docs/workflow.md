@@ -25,7 +25,7 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 All the files above except the album folder go directly in `--out`; the album folder is where `rip` puts the tracks.
 
 ## What it never guesses
-- **Offset.** `--offset` if given; otherwise the one offset a recorded measurement validates for this exact drive model and firmware (the DUD1N MDM2's +6); otherwise none, said so in the output. A disc ripped with no validated offset can never reach the database-match state.
+- **Offset.** Only `--offset N` applies one. By default none is applied (the drive's native alignment) and the output says so: the DUD1N MDM2's validated +6 cannot be applied to a disc's last track (the drive cannot read into the lead-out; `rip` refuses rather than lose the end of the disc), so `auto` does not use it by itself (owner's decision, 2026-11-04). A disc ripped without a validated offset can never reach the database-match state.
 - **Several MusicBrainz candidates.** The run stops after the lookup, lists them and exits with code 2. Nothing is ripped. Run again with `--pick N`: the saved raw answer is read again, so no second request is sent.
 - **Existing output.** An existing `album.json`, cover or scan is used as it is (a scan must be valid for this disc, else the run stops); existing rip output stops the run with code 2 and nothing is replaced. `--overwrite` allows replacing.
 - **A scan that cannot be had** (the drive cannot return Q) is recorded as skipped and the rip goes on without it.

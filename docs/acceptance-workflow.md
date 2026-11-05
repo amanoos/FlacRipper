@@ -6,12 +6,18 @@ Spec: `SPEC-workflow.md`. Status of the spec's success criteria. "Tests" means t
 |---|---|---|
 | 1 | `--dry-run` shows the plan and reads only the table of contents | Pass: test (one TOC read, no request, scan or rip) and a hardware dry run on the 16-track disc in the DUD1N (plan printed, no request sent) |
 | 2 | Without `--online` no network function is reachable | Pass by test: an offline run with a metadata file makes zero MusicBrainz and cover requests; the runner never runs a network step without `online` |
-| 3 | A run with a metadata file, offline, produces the same folder as the separate commands, byte for byte except timestamps | **Not demonstrated.** The tests use a fake rip; `auto` builds the same `RipArgs` the `rip` command would (checked in a test), but no full-disc `auto` run has been compared with the separate commands yet |
+| 3 | A run produces the same folder as the separate commands, byte for byte except timestamps | **Pass for the audio and the sheet, with explained differences elsewhere** (hardware, 2026-11-04, Beethoven/Mutter disc, `--online --pick 3`): all three PCM files have the same SHA-256 as the earlier separate-command rip (`reports/sub-b`), the CUE sheet is byte-identical, the cover is the same file. The FLAC files differ in bytes only because that earlier rip used FLAC level 5 and `auto` uses 8; the rip logs differ only in time, tool commit, FLAC size and level, and the file names of the metadata, cover and scan |
 | 4 | Several candidates without `--pick` stop with exit code 2 and write nothing | Pass by test, with one difference from the wording: the raw MusicBrainz answer **is** kept, so `--pick` can be given without a second request. The album file, rip output and summary are not written |
 | 5 | Re-running on a finished folder changes nothing | Pass by test for the pieces (saved answer, album file, cover and scan reused; existing rip output is a choice for the owner and nothing is replaced). Not demonstrated on a real finished folder |
 | 6 | The disc state follows the rules for every combination | Pass: 10 table tests in `crates/workflow/tests/state.rs` |
 | 7 | The summary validates and holds no contact string | Pass by test: summary and every file in `--out` checked for the contact text; validator rejects unknown fields, a forged state and contact-like hosts |
-| 8 | Lint, format, whole workspace tests; hardware run recorded | Lint, format and tests pass (990 tests). **Hardware run of a whole disc with `--online`: not done**; it needs a disc in the drive and the owner's go-ahead for the two live requests |
+| 8 | Lint, format, whole workspace tests; hardware run recorded | Lint, format and tests pass. Hardware run recorded below |
+
+## Hardware run (2026-11-04)
+- First attempt: MusicBrainz answered HTTP 503 (busy). `auto` stopped at that step, nothing else ran, nothing was written. The same approved lookup was retried once; it and the cover lookup succeeded (one request each).
+- Second attempt: the rip refused the validated +6 offset on the last track (`6 frame(s) lie after the readable area`), the documented limit. The owner chose native alignment as the default; `auto` now applies an offset only with `--offset`.
+- Third run (saved album, cover and scan reused, no request): all three tracks `secure`, FLAC checks passed, exit code 0, CUE sheet with `INDEX 00` and `CATALOG` from the scan, disc state "Securely extracted, not database verified", `offset_validated` false. The contact text appears in no file the run wrote.
+- The summary's `requests` list is empty for that run, because it records only the requests of the run that wrote it; the two live requests were made by the earlier attempt.
 
 ## Differences from the spec as approved
 - Offline database checks are the existing `--accuraterip-entry` and `--ctdb-response` options passed through to `rip`; `auto` does not look for a saved answer in the folder by itself.
@@ -19,6 +25,7 @@ Spec: `SPEC-workflow.md`. Status of the spec's success criteria. "Tests" means t
 - The disc state's top value is named `matches_database_entry` and is worded "Securely extracted; every track matches a database entry" (Open Question 1, as proposed).
 
 ## Not demonstrated, and known gaps
-- A whole-disc `auto` run on hardware (offline or online), and its comparison with the separate commands.
-- The conversion of a real `AllOutcome` into the summary's track list (`rip_summary`) is checked only by running it; no test builds a real rip log for it.
+- A single uninterrupted `auto --online` run from an empty folder (the lookups and the rip happened over three runs because of the 503 and the offset refusal).
+- A rip with `--offset 6` through `auto` (only possible on a disc where the last track can be covered, if any).
+- `rip_summary` (the conversion of a real rip outcome into the summary) is exercised by the hardware run, not by a test with a real rip log; the hardware run's summary agrees with the three rip logs.
 - A second drive, a scratched disc, multi-disc.

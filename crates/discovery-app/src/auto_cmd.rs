@@ -149,26 +149,33 @@ fn resolve_offset(given: Option<i32>, identity: Option<&Identity>) -> (Option<i3
         };
         return (Some(o), validated, how);
     }
-    if let Some((v, p, r)) = identity {
-        let mut own = set
+    // The drive's validated offset is not applied by itself: it cannot be applied to the last
+    // track (the drive cannot read into the lead-out), and the rip refuses rather than lose the
+    // end of the disc. The owner chose native alignment as the default (2026-11-04).
+    let own = identity.and_then(|(v, p, r)| {
+        let mut found = set
             .validations
             .iter()
             .filter(|x| set.lookup(v, p, r, x.correction_samples).is_some());
-        if let (Some(only), None) = (own.next(), own.next()) {
-            let o = only.correction_samples;
-            return (
-                Some(o),
-                true,
-                format!("offset {o:+} (validated for this drive model and firmware)"),
-            );
+        match (found.next(), found.next()) {
+            (Some(only), None) => Some(only.correction_samples),
+            _ => None,
         }
-    }
+    });
+    let why = match own {
+        Some(o) => format!(
+            "this drive has a validated {o:+} offset, but it cannot be applied to the last track \
+             (the drive cannot read into the lead-out); pass --offset {o} to use it anyway"
+        ),
+        None => "this drive has no validated offset".to_string(),
+    };
     (
         None,
         false,
-        "no validated offset for this drive: none applied, and the disc cannot reach the \
-         database-match state"
-            .to_string(),
+        format!(
+            "no offset applied (the drive's native alignment): {why}; the disc cannot reach the \
+             database-match state"
+        ),
     )
 }
 
@@ -497,7 +504,7 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     let mut t = format!(
         "Plan for a disc with {audio} audio tracks (nothing but the table of contents was read):\n"
     );
-    t.push_str("1. disc: check the table of contents and the drive's validated offset\n");
+    t.push_str("1. disc: check the table of contents (an offset is applied only with --offset)\n");
     if args.metadata.is_some() || args.cd_text {
         t.push_str("2. musicbrainz: not needed, the names come from the metadata given\n");
     } else if args.online {
@@ -952,14 +959,14 @@ mod tests {
         assert_eq!(rip.metadata.as_deref(), Some(meta.as_path()));
         assert!(rip.cue && rip.flac.is_some());
         assert_eq!(rip.subchannel.as_deref(), Some(scan_path(&dir).as_path()));
-        assert_eq!(rip.offset, Some(6), "the DUD1N's validated offset");
+        assert_eq!(rip.offset, None, "no offset unless --offset is given");
 
         let summary = dir
             .join("Band")
             .join("2020 - Album")
             .join("disc-summary.json");
         let parsed = parse_summary(&fs::read_to_string(&summary).unwrap()).unwrap();
-        assert!(parsed.offset_validated);
+        assert!(!parsed.offset_validated);
         assert!(parsed.requests.is_empty());
         assert!(dir
             .join("Band")
@@ -1124,8 +1131,13 @@ mod tests {
             "MDM2".to_string(),
         );
         let other = ("ACME".to_string(), "CD 9000".to_string(), "1.0".to_string());
-        assert_eq!(resolve_offset(None, Some(&dud)).0, Some(6));
-        assert!(resolve_offset(None, Some(&dud)).1);
+        // The validated +6 cannot cover a disc's last track, so it is never applied by itself.
+        let (o, validated, how) = resolve_offset(None, Some(&dud));
+        assert_eq!((o, validated), (None, false));
+        assert!(
+            how.contains("native alignment") && how.contains("+6"),
+            "{how}"
+        );
         assert_eq!(resolve_offset(None, Some(&other)).0, None);
         assert!(!resolve_offset(None, Some(&other)).1);
         assert!(resolve_offset(Some(6), Some(&dud)).1);
