@@ -40,11 +40,12 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The cover the rip stored in `out_dir` (`cover.jpg` or `cover.png`) as a `data:` URL, or `None`
-/// when there is none or it cannot be shown (not a JPEG or PNG, empty, too large).
-pub fn cover_data_url(out_dir: &Path) -> Option<String> {
-    for name in ["cover.jpg", "cover.png"] {
-        let Ok(bytes) = fs::read(out_dir.join(name)) else {
+/// The cover stored for the disc with this tag in `out_dir` (`cover-<tag>.jpg` or `.png`) as a
+/// `data:` URL, or `None` when there is none or it cannot be shown (not a JPEG or PNG, empty, too
+/// large). A cover that belongs to another disc is never found.
+pub fn cover_data_url(out_dir: &Path, tag: &str) -> Option<String> {
+    for png in [false, true] {
+        let Ok(bytes) = fs::read(crate::names::cover_path(out_dir, tag, png)) else {
             continue;
         };
         if bytes.len() > MAX_DISPLAY_BYTES {
@@ -72,6 +73,7 @@ mod tests {
     use super::*;
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
+    const TAG: &str = "tag000000001";
 
     fn scratch() -> std::path::PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -115,8 +117,8 @@ mod tests {
     #[test]
     fn a_stored_cover_becomes_a_data_url_of_its_real_type() {
         let dir = scratch();
-        fs::write(dir.join("cover.jpg"), png(500, 500)).unwrap(); // named .jpg but is a PNG
-        let url = cover_data_url(&dir).unwrap();
+        fs::write(crate::names::cover_path(&dir, TAG, false), png(500, 500)).unwrap(); // named .jpg but is a PNG
+        let url = cover_data_url(&dir, TAG).unwrap();
         assert!(url.starts_with("data:image/png;base64,"), "{url}");
         assert!(url.len() > 30);
         let _ = fs::remove_dir_all(&dir);
@@ -125,17 +127,21 @@ mod tests {
     #[test]
     fn nothing_stored_means_no_cover() {
         let dir = scratch();
-        assert_eq!(cover_data_url(&dir), None);
-        assert_eq!(cover_data_url(&dir.join("missing")), None);
+        assert_eq!(cover_data_url(&dir, TAG), None);
+        assert_eq!(cover_data_url(&dir.join("missing"), TAG), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn things_that_are_not_pictures_are_not_shown() {
         let dir = scratch();
-        fs::write(dir.join("cover.jpg"), b"<html>not a picture</html>").unwrap();
-        fs::write(dir.join("cover.png"), b"").unwrap();
-        assert_eq!(cover_data_url(&dir), None);
+        fs::write(
+            crate::names::cover_path(&dir, TAG, false),
+            b"<html>not a picture</html>",
+        )
+        .unwrap();
+        fs::write(crate::names::cover_path(&dir, TAG, true), b"").unwrap();
+        assert_eq!(cover_data_url(&dir, TAG), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -144,17 +150,32 @@ mod tests {
         let dir = scratch();
         let mut big = png(500, 500);
         big.extend(vec![0u8; MAX_DISPLAY_BYTES]);
-        fs::write(dir.join("cover.jpg"), big).unwrap();
-        assert_eq!(cover_data_url(&dir), None);
+        fs::write(crate::names::cover_path(&dir, TAG, false), big).unwrap();
+        assert_eq!(cover_data_url(&dir, TAG), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_first_usable_file_wins() {
         let dir = scratch();
-        fs::write(dir.join("cover.jpg"), b"junk").unwrap();
-        fs::write(dir.join("cover.png"), png(300, 300)).unwrap();
-        assert!(cover_data_url(&dir).unwrap().starts_with("data:image/png"));
+        fs::write(crate::names::cover_path(&dir, TAG, false), b"junk").unwrap();
+        fs::write(crate::names::cover_path(&dir, TAG, true), png(300, 300)).unwrap();
+        assert!(cover_data_url(&dir, TAG)
+            .unwrap()
+            .starts_with("data:image/png"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_discs_cover_is_never_shown() {
+        let dir = scratch();
+        fs::write(
+            crate::names::cover_path(&dir, "some-other-disc", false),
+            png(500, 500),
+        )
+        .unwrap();
+        assert_eq!(cover_data_url(&dir, TAG), None);
+        assert!(cover_data_url(&dir, "some-other-disc").is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 }

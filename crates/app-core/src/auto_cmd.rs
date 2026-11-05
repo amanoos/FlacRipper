@@ -94,6 +94,8 @@ struct Ctx<'a> {
     scan: Option<PathBuf>,
     offset: Option<i32>,
     offset_validated: bool,
+    /// The tag of the disc in the drive (set by the disc step).
+    tag: String,
     rip: Option<RipSummary>,
     /// Network requests sent so far (host and purpose only).
     requests: Vec<RequestEntry>,
@@ -101,17 +103,9 @@ struct Ctx<'a> {
 
 // ---- file names inside --out ----
 
-fn album_path(out: &Path) -> PathBuf {
-    out.join("album.json")
-}
-
-fn cover_path(out: &Path, png: bool) -> PathBuf {
-    out.join(if png { "cover.png" } else { "cover.jpg" })
-}
-
-fn scan_path(out: &Path) -> PathBuf {
-    out.join("subchannel-scan.json")
-}
+// The files that belong to one disc carry the disc's tag (`names::disc_tag`), so a folder can hold
+// many discs and a disc never picks up another's names, cover or scan.
+use crate::names::{album_path, cover_path, disc_tag, scan_path};
 
 fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -217,6 +211,7 @@ impl<'a> Step<Ctx<'a>> for DiscStep {
         let (offset, validated, how) = resolve_offset(ctx.args.offset, ctx.ports.identity.as_ref());
         ctx.offset = offset;
         ctx.offset_validated = validated;
+        ctx.tag = disc_tag(&toc);
         ctx.toc = Some(toc);
         done(format!("{audio} audio tracks; {how}"), vec![])
     }
@@ -241,7 +236,7 @@ impl<'a> Step<Ctx<'a>> for LookupStep {
         let Some(toc) = ctx.toc.clone() else {
             return StepOutcome::Skipped("no table of contents".to_string());
         };
-        let out = album_path(&ctx.args.out);
+        let out = album_path(&ctx.args.out, &ctx.tag);
         if out.exists() && !ctx.args.overwrite {
             ctx.metadata = Some(out.clone());
             return StepOutcome::Skipped(format!(
@@ -328,7 +323,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
             return StepOutcome::Skipped("no metadata, so no release to ask about".to_string());
         };
         for png in [false, true] {
-            let existing = cover_path(&ctx.args.out, png);
+            let existing = cover_path(&ctx.args.out, &ctx.tag, png);
             if existing.exists() && !ctx.args.overwrite {
                 ctx.cover = Some(existing.clone());
                 return StepOutcome::Skipped(format!(
@@ -337,7 +332,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
                 ));
             }
         }
-        let out = cover_path(&ctx.args.out, false);
+        let out = cover_path(&ctx.args.out, &ctx.tag, false);
         let args = FetchArgs {
             metadata,
             contact: ctx.args.contact.clone(),
@@ -373,7 +368,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
                 // The picture keeps the extension of what it is.
                 let mut final_path = out.clone();
                 if fs::read(&out).is_ok_and(|b| is_png(&b)) {
-                    let png = cover_path(&ctx.args.out, true);
+                    let png = cover_path(&ctx.args.out, &ctx.tag, true);
                     if fs::rename(&out, &png).is_ok() {
                         final_path = png;
                     }
@@ -406,7 +401,7 @@ impl<'a> Step<Ctx<'a>> for ScanStep {
         let Some(toc) = ctx.toc.clone() else {
             return StepOutcome::Skipped("no table of contents".to_string());
         };
-        let path = scan_path(&ctx.args.out);
+        let path = scan_path(&ctx.args.out, &ctx.tag);
         if path.exists() && !ctx.args.overwrite {
             return match crate::subchannel_cmd::load_scan(&path, &toc) {
                 Ok(_) => {
@@ -526,7 +521,7 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     } else if args.online {
         t.push_str(&format!(
             "2. musicbrainz: ONE request to musicbrainz.org (the disc ID); writes {} and a saved answer\n",
-            album_path(&args.out).display()
+            album_path(&args.out, &disc_tag(toc)).display()
         ));
     } else {
         t.push_str("2. musicbrainz: skipped, needs --online (the files get plain trackNN names, no CUE sheet)\n");
@@ -536,7 +531,7 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     } else if args.online {
         t.push_str(&format!(
             "3. cover: ONE lookup at coverartarchive.org (redirects to archive.org); writes {}\n",
-            cover_path(&args.out, false).display()
+            cover_path(&args.out, &disc_tag(toc), false).display()
         ));
     } else {
         t.push_str("3. cover: skipped, needs --online\n");
@@ -546,7 +541,7 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     } else {
         t.push_str(&format!(
             "4. subchannel: read the Q sub-channel (about 200 reads); writes {}\n",
-            scan_path(&args.out).display()
+            scan_path(&args.out, &disc_tag(toc)).display()
         ));
     }
     t.push_str(&format!(
@@ -606,6 +601,7 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         scan: None,
         offset: None,
         offset_validated: false,
+        tag: String::new(),
         rip: None,
         requests: Vec::new(),
     };
@@ -853,6 +849,10 @@ mod tests {
         parse_toc(&out).unwrap()
     }
 
+    fn tag() -> String {
+        disc_tag(&toc())
+    }
+
     /// The saved-answer fixture, made for the disc ID of the test table of contents.
     fn answer() -> String {
         let id = musicbrainz::musicbrainz_id(&toc()).unwrap();
@@ -1030,7 +1030,10 @@ mod tests {
         let rip = spy.rip_args.borrow().clone().unwrap();
         assert_eq!(rip.metadata.as_deref(), Some(meta.as_path()));
         assert!(rip.cue && rip.flac.is_some());
-        assert_eq!(rip.subchannel.as_deref(), Some(scan_path(&dir).as_path()));
+        assert_eq!(
+            rip.subchannel.as_deref(),
+            Some(scan_path(&dir, &tag()).as_path())
+        );
         assert_eq!(rip.offset, None, "no offset unless --offset is given");
 
         let summary = dir
@@ -1068,7 +1071,7 @@ mod tests {
         assert!(out.text.contains("--pick"));
         assert_eq!(spy.mb_requests.get(), 1);
         assert_eq!(spy.rips.get(), 0, "nothing is ripped before the choice");
-        assert!(!album_path(&dir).exists());
+        assert!(!album_path(&dir, &tag()).exists());
         assert!(out.text.contains("No track was ripped"));
 
         // The second run picks one; the saved answer is read again, no second request.
@@ -1080,7 +1083,7 @@ mod tests {
         let out = run_with(a, ports(&spy2, &dir, Fakes::default())).unwrap();
         assert_eq!(out.exit_code, 0, "{}", out.text);
         assert_eq!(spy2.mb_requests.get(), 0);
-        assert!(album_path(&dir).exists());
+        assert!(album_path(&dir, &tag()).exists());
         assert_eq!(spy2.rips.get(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1238,7 +1241,7 @@ mod tests {
         let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
         assert_eq!(spy.mb_requests.get(), 0, "{}", out.text);
         assert!(out.text.contains("handled by the caller"), "{}", out.text);
-        assert!(!album_path(&dir).exists());
+        assert!(!album_path(&dir, &tag()).exists());
         assert_eq!(spy.rips.get(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1278,6 +1281,26 @@ mod tests {
         let summary = out.summary.expect("tracks were ripped");
         assert_eq!(summary.state, "securely_extracted_not_database_verified");
         assert!(out.summary_path.unwrap().ends_with("disc-summary.json"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_discs_names_cover_and_scan_in_the_same_folder_are_not_used() {
+        let dir = scratch();
+        // Files left by a different disc in the same output folder.
+        fs::write(album_path(&dir, "some-other-disc"), "{}").unwrap();
+        fs::write(cover_path(&dir, "some-other-disc", false), b"x").unwrap();
+        fs::write(scan_path(&dir, "some-other-disc"), "{}").unwrap();
+        let spy = Spy::default();
+        let a = AutoArgs { ..args(&dir) };
+        let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        let rip = spy.rip_args.borrow().clone().unwrap();
+        assert_eq!(rip.metadata, None, "the other disc's names were used");
+        assert_eq!(rip.cover, None, "the other disc's cover was used");
+        // The scan step ran for this disc (the fake writes its own file) instead of reusing the other's.
+        assert_eq!(spy.scans.get(), 1);
+        assert!(scan_path(&dir, &tag()).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

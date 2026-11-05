@@ -9,21 +9,37 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use metadata::parse_metadata;
+use drive_discovery::Toc;
+use metadata::{parse_metadata, sha256_hex};
 use musicbrainz::{album_file, lookup_url, parse_answer, Candidate};
 use musicbrainz_fetch::Contact;
 
-use crate::musicbrainz_cmd::{answer_path, Disc};
+use crate::musicbrainz_cmd::Disc;
 
-/// The metadata file the chosen release is written to.
-pub const ALBUM_FILE: &str = "album.json";
+/// A short name for one particular disc, from its own table of contents (twelve hex digits). The
+/// files that belong to a disc (its chosen names, its cover, its sub-channel scan) carry it in
+/// their names, so one output folder can hold many discs and a disc never picks up another's.
+pub fn disc_tag(toc: &Toc) -> String {
+    sha256_hex(&toc.raw)[..12].to_string()
+}
 
-fn album_path(out_dir: &Path) -> PathBuf {
-    out_dir.join(ALBUM_FILE)
+/// The metadata file the chosen release is written to, for the disc with this tag.
+pub fn album_path(out_dir: &Path, tag: &str) -> PathBuf {
+    out_dir.join(format!("album-{tag}.json"))
+}
+
+/// The cover picture stored for the disc with this tag (`cover-<tag>.jpg` or `.png`).
+pub fn cover_path(out_dir: &Path, tag: &str, png: bool) -> PathBuf {
+    out_dir.join(format!("cover-{tag}.{}", if png { "png" } else { "jpg" }))
+}
+
+/// The sub-channel scan stored for the disc with this tag.
+pub fn scan_path(out_dir: &Path, tag: &str) -> PathBuf {
+    out_dir.join(format!("subchannel-scan-{tag}.json"))
 }
 
 fn saved_answer(out_dir: &Path, disc: &Disc) -> PathBuf {
-    answer_path(&album_path(out_dir), &disc.id)
+    out_dir.join(format!("musicbrainz-{}.json", disc.id))
 }
 
 /// What a lookup came to: the candidates, and whether a request was sent to get them.
@@ -63,9 +79,14 @@ pub fn lookup(
 }
 
 /// Write the chosen release (`index`, counting from 1, as in the candidate list) as the album
-/// file. It is a draft from MusicBrainz data, checked to be a file the rip accepts, not checked
+/// file of the disc with this tag. It is a draft from MusicBrainz data, checked to be a file the rip accepts, not checked
 /// against the disc. An album file that was changed by hand is never replaced.
-pub fn choose(disc: &Disc, out_dir: &Path, index: usize) -> Result<(PathBuf, Candidate), String> {
+pub fn choose(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    index: usize,
+) -> Result<(PathBuf, Candidate), String> {
     let saved = saved_answer(out_dir, disc);
     let answer = fs::read_to_string(&saved)
         .map_err(|_| "look the disc up first: there is no saved answer for it".to_string())?;
@@ -83,7 +104,7 @@ pub fn choose(disc: &Disc, out_dir: &Path, index: usize) -> Result<(PathBuf, Can
     let text = album_file(chosen);
     parse_metadata(&text, &disc.audio_tracks)
         .map_err(|e| format!("release {} cannot be used as it is: {e}", chosen.release_id))?;
-    let path = album_path(out_dir);
+    let path = album_path(out_dir, tag);
     if let Ok(existing) = fs::read_to_string(&path) {
         let is_a_draft_of_ours = candidates.iter().any(|c| album_file(c) == existing);
         if !is_a_draft_of_ours {
@@ -109,6 +130,7 @@ mod tests {
     const FIXTURE: &str = include_str!("../../musicbrainz/tests/fixtures/synthetic-answer.json");
     const ID: &str = "TpR_G7JiCujOrukJb2G0ZszWBbE-";
     const CONTACT: &str = "Test User, https://example.org/test";
+    const TAG: &str = "tag000000001";
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -195,7 +217,7 @@ mod tests {
             Ok(FIXTURE.to_string())
         })
         .unwrap();
-        let (path, chosen) = choose(&disc(), &dir, 2).unwrap();
+        let (path, chosen) = choose(&disc(), TAG, &dir, 2).unwrap();
         assert_eq!(chosen.title, "Test Disc Two (Deluxe)");
         let album = parse_metadata(&fs::read_to_string(&path).unwrap(), &[1, 2, 3]).unwrap();
         assert_eq!(album.title, "Test Disc Two (Deluxe)");
@@ -209,8 +231,8 @@ mod tests {
             Ok(FIXTURE.to_string())
         })
         .unwrap();
-        choose(&disc(), &dir, 1).unwrap();
-        let (path, chosen) = choose(&disc(), &dir, 2).unwrap();
+        choose(&disc(), TAG, &dir, 1).unwrap();
+        let (path, chosen) = choose(&disc(), TAG, &dir, 2).unwrap();
         assert_eq!(chosen.index, 2);
         assert!(fs::read_to_string(path).unwrap().contains("Deluxe"));
         let _ = fs::remove_dir_all(&dir);
@@ -223,11 +245,11 @@ mod tests {
             Ok(FIXTURE.to_string())
         })
         .unwrap();
-        fs::write(dir.join(ALBUM_FILE), "my own notes").unwrap();
-        let err = choose(&disc(), &dir, 1).err().unwrap();
+        fs::write(album_path(&dir, TAG), "my own notes").unwrap();
+        let err = choose(&disc(), TAG, &dir, 1).err().unwrap();
         assert!(err.contains("not replaced"), "{err}");
         assert_eq!(
-            fs::read_to_string(dir.join(ALBUM_FILE)).unwrap(),
+            fs::read_to_string(album_path(&dir, TAG)).unwrap(),
             "my own notes"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -236,16 +258,16 @@ mod tests {
     #[test]
     fn a_bad_index_or_a_missing_lookup_is_refused() {
         let dir = scratch();
-        let err = choose(&disc(), &dir, 1).err().unwrap();
+        let err = choose(&disc(), TAG, &dir, 1).err().unwrap();
         assert!(err.contains("look the disc up first"), "{err}");
         lookup(&disc(), &dir, &contact(), &mut |_, _| {
             Ok(FIXTURE.to_string())
         })
         .unwrap();
         for bad in [0usize, 3, 99] {
-            assert!(choose(&disc(), &dir, bad).is_err(), "{bad}");
+            assert!(choose(&disc(), TAG, &dir, bad).is_err(), "{bad}");
         }
-        assert!(!dir.join(ALBUM_FILE).exists());
+        assert!(!album_path(&dir, TAG).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -262,7 +284,7 @@ mod tests {
             seen.contains("example.org"),
             "the header carries the contact"
         );
-        choose(&disc(), &dir, 1).unwrap();
+        choose(&disc(), TAG, &dir, 1).unwrap();
         for entry in fs::read_dir(&dir).unwrap() {
             let body = fs::read_to_string(entry.unwrap().path()).unwrap();
             assert!(
@@ -274,6 +296,55 @@ mod tests {
                 "the contact leaked into a file"
             );
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn toc_with_leadout(leadout: u32) -> Toc {
+        let tracks = [(1u8, 0u8, 33u32), (2, 0, 119_773)];
+        let len = 2 + 8 * (tracks.len() + 1);
+        let mut out = vec![(len >> 8) as u8, len as u8, 1, 2];
+        for (number, control, lba) in tracks {
+            out.extend([0, 0x10 | control, number, 0]);
+            out.extend(lba.to_be_bytes());
+        }
+        out.extend([0, 0x10, 0xAA, 0]);
+        out.extend(leadout.to_be_bytes());
+        drive_discovery::parse_toc(&out).unwrap()
+    }
+
+    #[test]
+    fn a_disc_tag_is_stable_per_disc_and_differs_between_discs() {
+        let a = disc_tag(&toc_with_leadout(200_000));
+        assert_eq!(a, disc_tag(&toc_with_leadout(200_000)));
+        assert_ne!(a, disc_tag(&toc_with_leadout(200_001)));
+        assert_eq!(a.len(), 12);
+        assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn the_files_of_two_discs_never_share_a_name() {
+        let dir = std::path::Path::new("D:\\Rips");
+        for (x, y) in [
+            (album_path(dir, "aaa"), album_path(dir, "bbb")),
+            (cover_path(dir, "aaa", false), cover_path(dir, "bbb", false)),
+            (cover_path(dir, "aaa", true), cover_path(dir, "bbb", true)),
+            (scan_path(dir, "aaa"), scan_path(dir, "bbb")),
+        ] {
+            assert_ne!(x, y);
+        }
+        assert_ne!(cover_path(dir, "aaa", false), cover_path(dir, "aaa", true));
+    }
+
+    #[test]
+    fn names_chosen_for_one_disc_are_not_the_names_of_another() {
+        let dir = scratch();
+        lookup(&disc(), &dir, &contact(), &mut |_, _| {
+            Ok(FIXTURE.to_string())
+        })
+        .unwrap();
+        choose(&disc(), "disc-a", &dir, 1).unwrap();
+        assert!(album_path(&dir, "disc-a").exists());
+        assert!(!album_path(&dir, "disc-b").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

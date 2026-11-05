@@ -17,12 +17,12 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 | Step | What it does | Network |
 |---|---|---|
 | `disc` | reads the table of contents, refuses a disc with no audio track, picks the offset | no |
-| `musicbrainz` | disc-ID lookup, writes `album.json` and keeps the raw answer `musicbrainz-<id>.json` | yes |
-| `cover` | front cover of the chosen release, saved as `cover.jpg` or `cover.png` | yes |
-| `subchannel` | Q sub-channel scan, saved as `subchannel-scan.json` | no |
+| `musicbrainz` | disc-ID lookup, writes `album-<tag>.json` and keeps the raw answer `musicbrainz-<id>.json` | yes |
+| `cover` | front cover of the chosen release, saved as `cover-<tag>.jpg` or `.png` | yes |
+| `subchannel` | Q sub-channel scan, saved as `subchannel-scan-<tag>.json` | no |
 | `rip` | `rip --all --flac` with the metadata, cover, scan and CUE sheet that exist | no |
 
-All the files above except the album folder go directly in `--out`; the album folder is where `rip` puts the tracks.
+All the files above except the album folder go directly in `--out`; the album folder is where `rip` puts the tracks. `<tag>` is twelve hex digits taken from a hash of the disc's own table of contents, so one `--out` folder can hold many discs and a disc never picks up another's names, cover or scan (earlier builds used the fixed names `album.json`, `cover.jpg` and `subchannel-scan.json`, which could carry one disc's names onto the next).
 
 ## What it never guesses
 - **Offset.** Only `--offset N` applies one. By default none is applied (the drive's native alignment) and the output says so: the DUD1N MDM2's validated +6 cannot be applied to a disc's last track (the drive cannot read into the lead-out; `rip` refuses rather than lose the end of the disc), so `auto` does not use it by itself (owner's decision, 2026-11-04). A disc ripped without a validated offset can never reach the database-match state.

@@ -156,8 +156,9 @@ pub struct RipPlanView {
 
 /// Where answers come from: the real drives, or a fake in a test.
 pub trait Backend {
-    /// The cover picture the rip stored, as a `data:` URL, or none. Decoration only.
-    fn cover(&self) -> Result<Option<String>, String>;
+    /// The cover picture stored for the disc in this drive, as a `data:` URL, or none. Decoration
+    /// only; a cover that belongs to another disc is never returned.
+    fn cover(&self, letter: char) -> Result<Option<String>, String>;
     fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String>;
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
@@ -581,10 +582,18 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             reply_ok(id, json!({ "cancelled": backend.cancel_job() }))
         }
         "get_cover" => {
-            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
                 return reply_err(Some(id), &e);
             }
-            match backend.cover() {
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "get_cover needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            match backend.cover(letter) {
                 Ok(url) => reply_ok(id, json!({ "data_url": url })),
                 Err(e) => reply_err(Some(id), &e),
             }
@@ -626,6 +635,16 @@ impl DriveBackend {
         Self::new(SettingsStore::standard())
     }
 
+    /// The tag of the disc in this drive (see `names::disc_tag`).
+    fn tag_of(&self, letter: char) -> Result<String, String> {
+        let disc = self.disc_of(letter)?;
+        let toc = disc
+            .toc
+            .as_ref()
+            .ok_or("the disc has no table of contents")?;
+        Ok(names::disc_tag(toc))
+    }
+
     fn disc_of(&self, letter: char) -> Result<crate::musicbrainz_cmd::Disc, String> {
         let transport = mmc_transport::SptiTransport::open(letter)
             .map_err(|e| format!("cannot open drive {letter}: {e}"))?;
@@ -645,18 +664,19 @@ fn identity_of(transport: &mmc_transport::SptiTransport) -> Option<(String, Stri
 }
 
 impl Backend for DriveBackend {
-    fn cover(&self) -> Result<Option<String>, String> {
+    fn cover(&self, letter: char) -> Result<Option<String>, String> {
         let settings = self.store.load()?;
-        Ok(crate::cover_view::cover_data_url(std::path::Path::new(
-            &settings.out_dir,
-        )))
+        let tag = self.tag_of(letter)?;
+        Ok(crate::cover_view::cover_data_url(
+            std::path::Path::new(&settings.out_dir),
+            &tag,
+        ))
     }
 
-    fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
+    fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String> {
         let settings = self.store.load()?;
-        let uses_names = std::path::Path::new(&settings.out_dir)
-            .join(names::ALBUM_FILE)
-            .is_file();
+        let tag = self.tag_of(letter)?;
+        let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
         if cover && uses_names {
@@ -693,7 +713,8 @@ impl Backend for DriveBackend {
     fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String> {
         let settings = self.store.load()?;
         let out_dir = PathBuf::from(&settings.out_dir);
-        let album = out_dir.join(names::ALBUM_FILE);
+        let tag = self.tag_of(options.drive)?;
+        let album = names::album_path(&out_dir, &tag);
         let uses_names = album.is_file();
         let cover = options.cover && uses_names;
         let contact = if cover {
@@ -797,7 +818,12 @@ impl Backend for DriveBackend {
     fn choose_names(&self, letter: char, index: usize) -> Result<ChosenView, String> {
         let settings = self.store.load()?;
         let disc = self.disc_of(letter)?;
-        let (path, c) = names::choose(&disc, std::path::Path::new(&settings.out_dir), index)?;
+        let tag = names::disc_tag(
+            disc.toc
+                .as_ref()
+                .ok_or("the disc has no table of contents")?,
+        );
+        let (path, c) = names::choose(&disc, &tag, std::path::Path::new(&settings.out_dir), index)?;
         Ok(ChosenView {
             album_path: path.display().to_string(),
             title: c.title,
@@ -870,8 +896,12 @@ mod tests {
     }
 
     impl Backend for Fake {
-        fn cover(&self) -> Result<Option<String>, String> {
-            Ok(self.cover.borrow().clone())
+        fn cover(&self, letter: char) -> Result<Option<String>, String> {
+            Ok(if letter == 'G' {
+                self.cover.borrow().clone()
+            } else {
+                None
+            })
         }
         fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
             Ok(RipPlanView {
@@ -1417,16 +1447,17 @@ mod tests {
     #[test]
     fn the_cover_is_handed_over_as_a_data_url_or_as_nothing() {
         let fake = Fake::new();
-        let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"get_cover"}"#);
+        let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"get_cover","drive":"G"}"#);
         assert_eq!(r["ok"], true);
         assert_eq!(r["result"]["data_url"], Value::Null);
         *fake.cover.borrow_mut() = Some("data:image/png;base64,AAAA".to_string());
-        let r = reply_with(&fake, r#"{"v":1,"id":2,"type":"get_cover"}"#);
+        let r = reply_with(&fake, r#"{"v":1,"id":2,"type":"get_cover","drive":"G"}"#);
         assert_eq!(r["result"]["data_url"], "data:image/png;base64,AAAA");
         // It takes no path: the page cannot ask for any other file.
         for text in [
             r#"{"v":1,"id":3,"type":"get_cover","path":"C:\\Windows\\win.ini"}"#,
-            r#"{"v":1,"id":3,"type":"get_cover","drive":"G"}"#,
+            r#"{"v":1,"id":3,"type":"get_cover"}"#,
+            r#"{"v":1,"id":3,"type":"get_cover","drive":"G","x":1}"#,
         ] {
             assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
         }
