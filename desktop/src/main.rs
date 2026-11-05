@@ -8,6 +8,7 @@
 mod assets;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use app_core::ipc::{handle, DriveBackend};
@@ -55,6 +56,7 @@ fn main() {
         .expect("create the window");
 
     let ipc_proxy = proxy.clone();
+    let backend = Arc::new(DriveBackend::standard());
     let webview = WebViewBuilder::new()
         .with_custom_protocol("app".to_string(), |_id, request| {
             respond(request.uri().path())
@@ -65,9 +67,10 @@ fn main() {
         .with_ipc_handler(move |request| {
             let body = request.into_body();
             let proxy = ipc_proxy.clone();
+            let backend = backend.clone();
             // Drive access can take seconds; never on the window's thread.
             std::thread::spawn(move || {
-                let reply = handle(&DriveBackend, &body);
+                let reply = handle(backend.as_ref(), &body);
                 let _ = proxy.send_event(UserEvent::Reply(reply));
             });
         })
