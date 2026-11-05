@@ -294,5 +294,5 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **W2: step plan and runner with fake steps** (M) — fixed order, skip reasons, stop on choice or failure, idempotent skip, no network step without online.
 - [x] **W3: `auto` command, offline: `--dry-run`, metadata file or CD-Text, rip, summary** (M)
 - [x] **W4: `auto --online`: MusicBrainz candidate stop (exit 2), cover, scan, existing-output checks up front** (M)
-- [ ] **W5: docs (`docs/workflow.md`, `docs/disc-summary-schema.md`), acceptance sheet, hardware run (live requests need the owner's go-ahead)** (M)
+- [x] **W5 (docs; the whole-disc hardware run waits for the owner): docs (`docs/workflow.md`, `docs/disc-summary-schema.md`), acceptance sheet, hardware run (live requests need the owner's go-ahead)** (M)
 - [ ] **Checkpoint 14:** owner review of the workflow module.

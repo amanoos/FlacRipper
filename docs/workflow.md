@@ -1,0 +1,51 @@
+# `discovery auto`: one command for a whole disc
+
+Spec: `SPEC-workflow.md`. Nothing here is a new way of reading the disc or of using the network: `auto` runs the commands that already exist, in a fixed order, and stops at the first thing that needs you.
+
+## Command
+```
+discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album.json | --cd-text]
+               [--pick N] [--no-cover] [--no-subchannel] [--no-cue] [--dry-run] [--overwrite]
+               [--offset N] [--max-reads N] [--flac-level 0-8]
+               [--accuraterip-entry FILE] [--ctdb-response FILE]
+```
+- `--dry-run` reads only the table of contents and prints the plan: the steps, the files each would write, the requests each would send.
+- Without `--online` nothing touches the network. The MusicBrainz and cover steps are recorded as skipped ("run with --online"); the disc, scan and rip steps still run. Names then come from `--metadata` or `--cd-text`; with neither, the files get plain `trackNN` names and no CUE sheet.
+- With `--online` the two network steps run, each announced before it is sent. `--online` is consent for exactly those requests for that disc: one MusicBrainz lookup and one Cover Art Archive lookup (with its redirects to archive.org). It does not include AccurateRip or CTDB; use `rip --ctdb` or `ctdb-fetch` for those. The contact is `--contact` or `FLACRIPPER_CONTACT`; it is checked before the drive is touched and is never written to any file.
+
+## The steps, in order
+| Step | What it does | Network |
+|---|---|---|
+| `disc` | reads the table of contents, refuses a disc with no audio track, picks the offset | no |
+| `musicbrainz` | disc-ID lookup, writes `album.json` and keeps the raw answer `musicbrainz-<id>.json` | yes |
+| `cover` | front cover of the chosen release, saved as `cover.jpg` or `cover.png` | yes |
+| `subchannel` | Q sub-channel scan, saved as `subchannel-scan.json` | no |
+| `rip` | `rip --all --flac` with the metadata, cover, scan and CUE sheet that exist | no |
+
+All the files above except the album folder go directly in `--out`; the album folder is where `rip` puts the tracks.
+
+## What it never guesses
+- **Offset.** `--offset` if given; otherwise the one offset a recorded measurement validates for this exact drive model and firmware (the DUD1N MDM2's +6); otherwise none, said so in the output. A disc ripped with no validated offset can never reach the database-match state.
+- **Several MusicBrainz candidates.** The run stops after the lookup, lists them and exits with code 2. Nothing is ripped. Run again with `--pick N`: the saved raw answer is read again, so no second request is sent.
+- **Existing output.** An existing `album.json`, cover or scan is used as it is (a scan must be valid for this disc, else the run stops); existing rip output stops the run with code 2 and nothing is replaced. `--overwrite` allows replacing.
+- **A scan that cannot be had** (the drive cannot return Q) is recorded as skipped and the rip goes on without it.
+- **Any other failed step** stops the run, with what was finished left in place and listed.
+
+## Exit codes
+0 every step finished and every track `secure`; 1 a track `uncertain` or `incomplete`; 2 a choice is needed (candidates, existing output); 3 a step failed or an output could not be written; 130 cancelled (`rip`'s codes, passed through).
+
+## The disc summary
+`<album folder>/disc-summary.json` and `.md`, written only when tracks were ripped. See `docs/disc-summary-schema.md`. The state follows fixed rules from the per-track rip logs:
+
+| State | When |
+|---|---|
+| Needs attention | any track `uncertain` or `incomplete`, a FLAC file that failed its decode-back check, fewer tracks than the disc has, or a cancelled or failed run |
+| Recovered, unverified | some track `secure_after_retries`, none worse |
+| Securely extracted, not database verified | all tracks `secure`, no database match on every track |
+| Securely extracted; every track matches a database entry | all tracks `secure`, a saved AccurateRip or CTDB answer matched **every** track, and the offset is validated |
+| Failed | no track was produced |
+
+A missing database match does not mean the rip is defective. "Secure" means every sector was read at least twice with the cache flushed and the reads matched; it is not a statement that the audio is accurate, and the words "verified" and "accurate" are never used for it.
+
+## What it does not do
+No multi-disc runs, no AccurateRip lookup, no live CTDB fetch, no fuzzy MusicBrainz lookup, no eject, nothing that writes to the drive.
