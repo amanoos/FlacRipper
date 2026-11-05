@@ -13,6 +13,7 @@ pub mod estimate;
 pub mod events;
 pub mod ipc;
 pub mod jobs;
+pub mod live_eta;
 pub mod metadata_cmd;
 pub mod musicbrainz_cmd;
 pub mod names;
