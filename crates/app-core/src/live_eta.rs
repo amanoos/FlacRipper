@@ -85,6 +85,10 @@ pub struct LiveEta {
     last_pass: Option<u8>,
     /// Progress seen before this clock reading is left out of the recent window.
     window_opens_at: f64,
+    /// The last rate per mm the recent window gave. The rate per mm does not depend on where on
+    /// the disc the head is, so it carries over a pass or track change, while the window is
+    /// empty and the whole-run average would count the seek as reading.
+    settled_rate: Option<f64>,
     best_fraction: f64,
 }
 
@@ -117,6 +121,7 @@ impl LiveEta {
             scan_elapsed: None,
             last_pass: None,
             window_opens_at: 0.0,
+            settled_rate: None,
             best_fraction: 0.0,
         }
     }
@@ -175,6 +180,9 @@ impl LiveEta {
                 if now >= self.window_opens_at {
                     self.window.push_back((now, work, sectors));
                 }
+                if let Some(rate) = self.window_rate() {
+                    self.settled_rate = Some(rate);
+                }
                 while self
                     .window
                     .front()
@@ -222,13 +230,22 @@ impl LiveEta {
     }
 
     /// The rate per mm seen over the recent stretch, or over the whole read so far.
-    fn observed_rate(&self, now: f64) -> Option<f64> {
+    /// The rate per mm over the recent window, if it spans enough time.
+    fn window_rate(&self) -> Option<f64> {
         let k = AREA_PER_SECTOR_MM2;
         if let (Some(&(t0, w0, _)), Some(&(t1, w1, _))) = (self.window.front(), self.window.back())
         {
             if t1 - t0 >= MIN_WINDOW_SPAN && w1 > w0 {
                 return Some(2.0 * (w1 - w0) / (k * (t1 - t0)));
             }
+        }
+        None
+    }
+
+    fn observed_rate(&self, now: f64) -> Option<f64> {
+        let k = AREA_PER_SECTOR_MM2;
+        if let Some(r) = self.window_rate().or(self.settled_rate) {
+            return Some(r);
         }
         let read = self.read_time_now(now);
         let work = self.work_now();
@@ -614,6 +631,47 @@ mod tests {
         assert!(
             worst < 1.0,
             "outside the tolerance at {at} s ({worst:.2} times it)"
+        );
+    }
+
+    #[test]
+    fn a_long_seek_at_the_pass_change_does_not_inflate_the_figure_while_nothing_is_read() {
+        // The page asks for the figure every second, also while the drive is seeking and no
+        // progress comes in. Measured on the DUD1N (runs 2 and 3): 17 to 20% too high for about
+        // 40 s after the pass change, because the whole-run average counted the seek as reading.
+        let seek = 60.0;
+        let (events, _) = script_with_seek(12.0, false, None, seek);
+        let mut l = live(12.0, false);
+        let mut i = 0;
+        // Up to the end of pass 1 of the first track.
+        let mut t_change = 0.0;
+        while let Some((t, e)) = events.get(i) {
+            if matches!(e, Event::Pass { pass: 2, .. }) {
+                break;
+            }
+            l.on_event(*t, e);
+            t_change = *t;
+            i += 1;
+        }
+        let before = l.snapshot(t_change).remaining_seconds;
+        let mut worst: f64 = 0.0;
+        for dt in 1..=(seek as u32 + 40) {
+            let now = t_change + f64::from(dt);
+            while let Some((t, e)) = events.get(i) {
+                if *t > now {
+                    break;
+                }
+                l.on_event(*t, e);
+                i += 1;
+            }
+            let shown = l.snapshot(now).remaining_seconds;
+            // Counting down from `before`, plus the seek (which is lost time) and a little.
+            let jump = shown - (before - f64::from(dt));
+            worst = worst.max(jump - (seek + 10.0 + 0.03 * before));
+        }
+        assert!(
+            worst <= 0.0,
+            "the figure was {worst:.0} s above the allowance"
         );
     }
 
