@@ -4,6 +4,7 @@
 #
 # Needs Node (for the page) and Rust (for the executables) on the machine that builds it; the
 # package itself needs neither. Writes only under dist\.
+param([switch]$Force)   # -Force replaces an existing package of the same version
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
@@ -25,12 +26,18 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 
 $name = "FlacRipper-$version"
 $folder = Join-Path 'dist' $name
-if (Test-Path $folder) { throw "$folder already exists; remove it or change the version first" }
+$zip = Join-Path 'dist' "$name.zip"
+if ($Force) {
+    if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+}
+if (Test-Path $folder) { throw "$folder already exists; use -Force or change the version" }
 New-Item -ItemType Directory -Path $folder | Out-Null
 
 Copy-Item 'target\release\flacripper.exe' $folder
 Copy-Item 'target\release\discovery.exe' $folder
 Copy-Item 'desktop\package\README.txt' (Join-Path $folder 'README.txt')
+Copy-Item 'desktop\package\check-this-pc.ps1' (Join-Path $folder 'check-this-pc.ps1')
 
 $sums = Get-ChildItem $folder -File | Sort-Object Name | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
@@ -38,8 +45,7 @@ $sums = Get-ChildItem $folder -File | Sort-Object Name | ForEach-Object {
 }
 Set-Content -Path (Join-Path $folder 'SHA256SUMS.txt') -Value $sums -Encoding ascii
 
-$zip = Join-Path 'dist' "$name.zip"
-if (Test-Path $zip) { throw "$zip already exists; remove it first" }
+if (Test-Path $zip) { throw "$zip already exists; use -Force" }
 Compress-Archive -Path $folder -DestinationPath $zip
 
 Write-Host "Built $zip"

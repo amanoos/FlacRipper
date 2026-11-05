@@ -79,3 +79,16 @@ Spec: `SPEC-desktop-ui.md`. Filled in task by task; criteria not yet reachable s
 - No installer; the package is a folder and a zip, as the spec's first version said.
 - The CD-Text and metadata-file sources of names and an explicit overwrite choice, listed as planned in the protocol doc, are not built.
 - Cancel from the window on hardware and the live cover lookup through the app (also listed under U4) are still not demonstrated.
+
+## Clean-machine test: how to run it, and what is and is not done (2026-11-04)
+I could not run this myself: there is no second PC reachable from here, and Windows Sandbox is not installed on the development machine (enabling it needs administrator rights and a reboot, which I did not do). What exists instead is a check the owner (or anyone) can run on a clean PC.
+
+**To run it:** copy `dist\FlacRipper-0.1.0.zip` to the other PC (a Windows 10 or 11 PC with no developer tools is the test), extract it, open PowerShell in the extracted folder and run
+`powershell -ExecutionPolicy Bypass -File check-this-pc.ps1`. It changes nothing on that PC (settings and output go to a temporary folder it removes), takes about 10 seconds, and writes `check-this-pc-result.txt` next to itself with: the Windows version, whether the WebView2 runtime is installed, whether Node/Rust are present (a clean PC has neither), the optical drives found, whether the window started and loaded its page, and a one-line RESULT. Send that file back, plus a screenshot of the window if you can open `flacripper.exe` yourself with a CD in a drive.
+
+| Check | Result |
+|---|---|
+| The checker reports a pass on a package that works | Pass: run from a fresh extraction on the development machine ("the window started, loaded its page and talked to the engine") |
+| The checker reports a failure when the program does not start | Pass: run with a program that runs but shows no window ("did NOT start cleanly"); and with no program next to it ("flacripper.exe is not next to this script", exit 1). This test also caught and fixed a false failure in the checker's own title match |
+| `scripts\package.ps1 -Force` rebuilds the package including the checker | Pass: 4.1 MB zip with `check-this-pc.ps1`, README updated |
+| **A run on an actual clean PC** | **Not done. Waiting for the owner's result file.** Until it exists, success criterion 2 stays "not demonstrated" |

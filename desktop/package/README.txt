@@ -7,7 +7,10 @@ sure it is. It is read-only toward your drive and never writes to the disc.
 What is in this folder
   flacripper.exe   the window: look at the disc, find its names, rip it
   discovery.exe    the same engine as a command-line tool (run it with --help)
-  SHA256SUMS.txt   checksums of the two programs, to check the download
+  check-this-pc.ps1  a start-up check: run it to see whether this PC can run the program
+                     (powershell -ExecutionPolicy Bypass -File check-this-pc.ps1); it changes
+                     nothing and writes check-this-pc-result.txt next to itself
+  SHA256SUMS.txt   checksums of the files, to check the download
   README.txt       this file
 
 What it needs
