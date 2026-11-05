@@ -30,7 +30,7 @@ pub struct Disc {
     pub toc: Option<Toc>,
 }
 
-fn disc_from_toc(toc: Toc) -> Result<Disc, Failure> {
+pub fn disc_from_toc(toc: Toc) -> Result<Disc, Failure> {
     let id = musicbrainz_id(&toc).map_err(|e| Failure::Usage(e.to_string()))?;
     Ok(Disc {
         id,

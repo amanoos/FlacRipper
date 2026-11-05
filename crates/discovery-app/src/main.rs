@@ -1,4 +1,5 @@
 mod accuraterip_cmd;
+mod auto_cmd;
 mod cover_cmd;
 mod ctdb_cmd;
 mod cue_cmd;
@@ -255,6 +256,65 @@ enum Cmd {
         /// Drive letter of the optical drive, for example G:
         #[arg(long, value_parser = probe::parse_drive)]
         drive: char,
+    },
+    /// One command for a whole disc: look the disc up (with --online), fetch the cover, scan the
+    /// sub-channel, rip every audio track securely to FLAC with tags, cover and a CUE sheet, and
+    /// write a disc summary. It stops at the first thing that needs you (several MusicBrainz
+    /// candidates, output that already exists). Without --online nothing touches the network.
+    #[command(name = "auto")]
+    Auto {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// Directory for everything the run writes
+        #[arg(long, default_value = "rips")]
+        out: PathBuf,
+        /// Replace existing output instead of stopping
+        #[arg(long)]
+        overwrite: bool,
+        /// Allow the MusicBrainz and Cover Art Archive requests (each announced; needs --contact)
+        #[arg(long)]
+        online: bool,
+        /// Who the services may contact about this program: your name and a web address or
+        /// e-mail. Sent in the requests only; never written to a file. Default: FLACRIPPER_CONTACT
+        #[arg(long)]
+        contact: Option<String>,
+        /// Use this album metadata file instead of a MusicBrainz lookup
+        #[arg(long, conflicts_with = "cd_text")]
+        metadata: Option<PathBuf>,
+        /// Use the disc's own CD-Text instead of a lookup
+        #[arg(long)]
+        cd_text: bool,
+        /// Which MusicBrainz candidate to use when there are several
+        #[arg(long, value_parser = clap::value_parser!(usize))]
+        pick: Option<usize>,
+        /// Do not fetch or embed a cover
+        #[arg(long)]
+        no_cover: bool,
+        /// Do not scan the sub-channel
+        #[arg(long)]
+        no_subchannel: bool,
+        /// Do not write a CUE sheet
+        #[arg(long)]
+        no_cue: bool,
+        /// Print the plan and read only the table of contents
+        #[arg(long)]
+        dry_run: bool,
+        /// Sample offset (default: the drive's validated offset, if it has one)
+        #[arg(long, allow_hyphen_values = true)]
+        offset: Option<i32>,
+        /// Reads of one sector before giving up, counting the two regular passes
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u32).range(3..=64))]
+        max_reads: u32,
+        /// FLAC compression level 0 to 8
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(0..=8))]
+        flac_level: u8,
+        /// Compare each track with this saved AccurateRip database file (offline)
+        #[arg(long)]
+        accuraterip_entry: Option<PathBuf>,
+        /// Compare each track with this saved CTDB response (offline)
+        #[arg(long)]
+        ctdb_response: Option<PathBuf>,
     },
     /// Read the disc's Q sub-channel (read-only, READ CD): where each track's pre-gap starts, each
     /// track's ISRC and the catalogue number, all as the disc advertises them (CRC-checked, not
@@ -619,6 +679,57 @@ fn main() -> ExitCode {
                 ExitCode::from(read_test::exit_code(&failure))
             }
         },
+        Cmd::Auto {
+            drive,
+            out,
+            overwrite,
+            online,
+            contact,
+            metadata,
+            cd_text,
+            pick,
+            no_cover,
+            no_subchannel,
+            no_cue,
+            dry_run,
+            offset,
+            max_reads,
+            flac_level,
+            accuraterip_entry,
+            ctdb_response,
+        } => {
+            let contact = contact.or_else(|| std::env::var("FLACRIPPER_CONTACT").ok());
+            match auto_cmd::run_auto(
+                drive,
+                auto_cmd::AutoArgs {
+                    out,
+                    overwrite,
+                    online,
+                    contact,
+                    metadata,
+                    cd_text,
+                    pick,
+                    no_cover,
+                    no_subchannel,
+                    no_cue,
+                    dry_run,
+                    offset,
+                    max_reads,
+                    flac_level,
+                    accuraterip_entry,
+                    ctdb_response,
+                },
+            ) {
+                Ok(outcome) => {
+                    print!("{}", outcome.text);
+                    ExitCode::from(outcome.exit_code)
+                }
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
         Cmd::Subchannel {
             drive,
             out,

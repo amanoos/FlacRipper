@@ -323,10 +323,27 @@ pub fn run_scan(args: &ScanArgs) -> Result<String, Failure> {
             info.toc.source
         ))
     })?;
-    let layout = layout_from_toc(&toc)?;
-    let identity = read_inquiry(&transport, &cancel).ok();
+    scan_and_save(
+        &transport,
+        &cancel,
+        &toc,
+        args.out.as_deref(),
+        args.overwrite,
+    )
+}
+
+/// Scan the disc whose table of contents is `toc` and, with `out`, save the scan file.
+pub fn scan_and_save<T: mmc_transport::Transport + ?Sized>(
+    transport: &T,
+    cancel: &CancelToken,
+    toc: &Toc,
+    out: Option<&Path>,
+    overwrite: bool,
+) -> Result<String, Failure> {
+    let layout = layout_from_toc(toc)?;
+    let identity = read_inquiry(transport, cancel).ok();
     let (scan, used) = scan_with_fallback(&mut |way| {
-        let mut source = DriveQ::new(&transport, &cancel, way);
+        let mut source = DriveQ::new(transport, cancel, way);
         scan_disc(&mut source, &layout, &Limits::default())
     })?;
     let tool = tool_info();
@@ -355,8 +372,8 @@ pub fn run_scan(args: &ScanArgs) -> Result<String, Failure> {
     file.validate()
         .map_err(|e| Failure::Device(format!("the scan is not a valid scan file: {e}")))?;
     let mut text = render_table(&file);
-    if let Some(out) = &args.out {
-        write_new(out, &file.to_json(), args.overwrite)?;
+    if let Some(out) = out {
+        write_new(out, &file.to_json(), overwrite)?;
         text.push_str(&format!("Saved the scan as {}.\n", out.display()));
     }
     Ok(text)

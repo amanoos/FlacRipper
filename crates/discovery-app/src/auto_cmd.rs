@@ -1,0 +1,1137 @@
+//! `auto`: one command for a whole disc. It chains the steps that already exist as separate
+//! commands (disc check, MusicBrainz lookup, cover, sub-channel scan, whole-disc rip with FLAC,
+//! cover, scan and CUE) in a fixed order, stops at the first thing that needs a person, and ends
+//! with a disc summary. It adds no new way of reading the disc or of using the network.
+//!
+//! Network steps run only with `--online`, each announced before it is sent; the contact is
+//! given at run time and never written to any file. The disc and the network are reached through
+//! `Ports`, so the tests use neither.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use cover_art::Size;
+use cover_art_fetch::Outcome;
+use drive_characterization::ValidationSet;
+use drive_discovery::Toc;
+use musicbrainz_fetch::Contact;
+use workflow::{run_steps, DiscSummary, RequestEntry, Step, StepOutcome, SummaryInput, TrackEntry};
+
+use crate::cover_cmd::{self, FetchArgs};
+use crate::musicbrainz_cmd::{self, LookupArgs};
+use crate::read_test::Failure;
+use crate::rip_cmd::{FlacArgs, RipArgs};
+
+/// What the user asked for.
+#[derive(Debug, Clone)]
+pub struct AutoArgs {
+    pub out: PathBuf,
+    pub overwrite: bool,
+    pub online: bool,
+    pub contact: Option<String>,
+    pub metadata: Option<PathBuf>,
+    pub cd_text: bool,
+    pub pick: Option<usize>,
+    pub no_cover: bool,
+    pub no_subchannel: bool,
+    pub no_cue: bool,
+    pub dry_run: bool,
+    pub offset: Option<i32>,
+    pub max_reads: u32,
+    pub flac_level: u8,
+    pub accuraterip_entry: Option<PathBuf>,
+    pub ctdb_response: Option<PathBuf>,
+}
+
+/// What the whole-disc rip came to, reduced to what the summary needs.
+#[derive(Debug, Clone)]
+pub struct RipSummary {
+    pub exit_code: u8,
+    pub run_status: String,
+    pub tracks: Vec<TrackEntry>,
+    /// The rip logs and FLAC files, for the step record.
+    pub files: Vec<String>,
+    /// The folder the tracks were written to; the summary goes there.
+    pub album_dir: Option<PathBuf>,
+}
+
+type MbFetch<'a> = Box<dyn FnMut(&str, &Contact) -> Result<String, String> + 'a>;
+type CoverFetch<'a> = Box<dyn FnMut(&str, &Contact) -> Result<Outcome, String> + 'a>;
+type ScanPort<'a> = Box<dyn FnMut(&Toc, &Path, bool) -> Result<String, Failure> + 'a>;
+type RipPort<'a> = Box<dyn FnMut(&RipArgs) -> Result<RipSummary, Failure> + 'a>;
+
+/// Everything `auto` reaches outside itself: the drive and the network.
+pub struct Ports<'a> {
+    pub read_toc: Box<dyn FnMut() -> Result<Toc, Failure> + 'a>,
+    /// Vendor, product and firmware revision of the drive, when known.
+    pub identity: Option<(String, String, String)>,
+    pub mb_fetch: MbFetch<'a>,
+    pub cover_fetch: CoverFetch<'a>,
+    /// Scan the sub-channel of the disc and save the scan file at the path (overwrite flag).
+    pub scan: ScanPort<'a>,
+    pub rip: RipPort<'a>,
+    pub generated_utc: String,
+    pub tool_name: String,
+    pub tool_version: String,
+    pub drive_label: String,
+}
+
+struct Ctx<'a> {
+    args: AutoArgs,
+    ports: Ports<'a>,
+    toc: Option<Toc>,
+    metadata: Option<PathBuf>,
+    cover: Option<PathBuf>,
+    scan: Option<PathBuf>,
+    offset: Option<i32>,
+    offset_validated: bool,
+    rip: Option<RipSummary>,
+    /// Network requests sent so far (host and purpose only).
+    requests: Vec<RequestEntry>,
+}
+
+// ---- file names inside --out ----
+
+fn album_path(out: &Path) -> PathBuf {
+    out.join("album.json")
+}
+
+fn cover_path(out: &Path, png: bool) -> PathBuf {
+    out.join(if png { "cover.png" } else { "cover.jpg" })
+}
+
+fn scan_path(out: &Path) -> PathBuf {
+    out.join("subchannel-scan.json")
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+fn contact_for(args: &AutoArgs) -> Result<Contact, Failure> {
+    let given = args.contact.as_deref().ok_or_else(|| {
+        Failure::Usage(
+            "--online needs --contact \"<your name and a web address or e-mail>\" or \
+             FLACRIPPER_CONTACT. Nothing was read or sent."
+                .to_string(),
+        )
+    })?;
+    Contact::new(given)
+        .map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was read or sent.")))
+}
+
+fn done(detail: String, files: Vec<String>) -> StepOutcome {
+    StepOutcome::Done {
+        detail,
+        files,
+        requests: vec![],
+    }
+}
+
+// ---- the offset ----
+
+type Identity = (String, String, String);
+
+/// The offset to use, whether a recorded measurement validates it, and a sentence about it.
+fn resolve_offset(given: Option<i32>, identity: Option<&Identity>) -> (Option<i32>, bool, String) {
+    let set = ValidationSet::bundled();
+    let validated_for = |o: i32| identity.is_some_and(|(v, p, r)| set.lookup(v, p, r, o).is_some());
+    if let Some(o) = given {
+        let validated = validated_for(o);
+        let how = if validated {
+            format!("offset {o:+} (given; validated for this drive model and firmware)")
+        } else {
+            format!("offset {o:+} (given; not validated for this drive)")
+        };
+        return (Some(o), validated, how);
+    }
+    if let Some((v, p, r)) = identity {
+        let mut own = set
+            .validations
+            .iter()
+            .filter(|x| set.lookup(v, p, r, x.correction_samples).is_some());
+        if let (Some(only), None) = (own.next(), own.next()) {
+            let o = only.correction_samples;
+            return (
+                Some(o),
+                true,
+                format!("offset {o:+} (validated for this drive model and firmware)"),
+            );
+        }
+    }
+    (
+        None,
+        false,
+        "no validated offset for this drive: none applied, and the disc cannot reach the \
+         database-match state"
+            .to_string(),
+    )
+}
+
+// ---- steps ----
+
+struct DiscStep;
+struct LookupStep;
+struct CoverStep;
+struct ScanStep;
+struct RipStep;
+
+impl<'a> Step<Ctx<'a>> for DiscStep {
+    fn name(&self) -> &'static str {
+        "disc"
+    }
+    fn needs_network(&self) -> bool {
+        false
+    }
+    fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        let toc = match (ctx.ports.read_toc)() {
+            Ok(t) => t,
+            Err(e) => return StepOutcome::Failed(e.to_string()),
+        };
+        let audio = toc.audio_tracks().count();
+        if audio == 0 {
+            return StepOutcome::Failed("the disc has no audio track".to_string());
+        }
+        let (offset, validated, how) = resolve_offset(ctx.args.offset, ctx.ports.identity.as_ref());
+        ctx.offset = offset;
+        ctx.offset_validated = validated;
+        ctx.toc = Some(toc);
+        done(format!("{audio} audio tracks; {how}"), vec![])
+    }
+}
+
+impl<'a> Step<Ctx<'a>> for LookupStep {
+    fn name(&self) -> &'static str {
+        "musicbrainz"
+    }
+    fn needs_network(&self) -> bool {
+        true
+    }
+    fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        if ctx.metadata.is_some() || ctx.args.cd_text {
+            return StepOutcome::Skipped("the names come from the metadata given".to_string());
+        }
+        let Some(toc) = ctx.toc.clone() else {
+            return StepOutcome::Skipped("no table of contents".to_string());
+        };
+        let out = album_path(&ctx.args.out);
+        if out.exists() && !ctx.args.overwrite {
+            ctx.metadata = Some(out.clone());
+            return StepOutcome::Skipped(format!(
+                "{} already exists and is used as it is (--overwrite looks the disc up again)",
+                out.display()
+            ));
+        }
+        let disc = match musicbrainz_cmd::disc_from_toc(toc) {
+            Ok(d) => d,
+            Err(e) => return StepOutcome::Skipped(format!("no MusicBrainz lookup: {e}")),
+        };
+        // An answer saved by an earlier run is read again instead of asking a second time.
+        let saved = musicbrainz_cmd::answer_path(&out, &disc.id);
+        let reuse = saved.exists() && !ctx.args.overwrite;
+        let args = LookupArgs {
+            drive: None,
+            response: reuse.then(|| saved.clone()),
+            contact: ctx.args.contact.clone(),
+            fuzzy: false,
+            pick: ctx.args.pick,
+            out: out.clone(),
+            overwrite: ctx.args.overwrite,
+        };
+        let mut sent = false;
+        let result = {
+            let fetch = &mut ctx.ports.mb_fetch;
+            musicbrainz_cmd::lookup(&args, &disc, &mut |url, contact| {
+                sent = true;
+                fetch(url, contact)
+            })
+        };
+        if sent {
+            ctx.requests.push(RequestEntry {
+                host: "musicbrainz.org".to_string(),
+                purpose: "one disc-ID lookup".to_string(),
+            });
+        }
+        match result {
+            Err(e) => StepOutcome::Failed(e.to_string()),
+            Ok(_) if out.exists() => {
+                ctx.metadata = Some(out.clone());
+                let how = if reuse {
+                    "from the saved answer, no request"
+                } else {
+                    "from one MusicBrainz request"
+                };
+                done(
+                    format!(
+                        "wrote {} {how}; it is a draft built from MusicBrainz data, not checked \
+                         against the disc",
+                        out.display()
+                    ),
+                    vec![name_of(&out)],
+                )
+            }
+            Ok(text) if text.contains("--pick") => StepOutcome::NeedsChoice(format!(
+                "{}\nChoose with --pick N and run again; the saved answer is reused, so no \
+                 second request is sent.",
+                text.trim_end()
+            )),
+            Ok(_) => StepOutcome::Skipped(
+                "MusicBrainz lists no release for this disc; continuing without names".to_string(),
+            ),
+        }
+    }
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+impl<'a> Step<Ctx<'a>> for CoverStep {
+    fn name(&self) -> &'static str {
+        "cover"
+    }
+    fn needs_network(&self) -> bool {
+        true
+    }
+    fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        if ctx.args.no_cover {
+            return StepOutcome::Skipped("--no-cover".to_string());
+        }
+        let Some(metadata) = ctx.metadata.clone() else {
+            return StepOutcome::Skipped("no metadata, so no release to ask about".to_string());
+        };
+        for png in [false, true] {
+            let existing = cover_path(&ctx.args.out, png);
+            if existing.exists() && !ctx.args.overwrite {
+                ctx.cover = Some(existing.clone());
+                return StepOutcome::Skipped(format!(
+                    "{} already exists and is used as it is",
+                    existing.display()
+                ));
+            }
+        }
+        let out = cover_path(&ctx.args.out, false);
+        let args = FetchArgs {
+            metadata,
+            contact: ctx.args.contact.clone(),
+            size: Size::P500,
+            out: out.clone(),
+            overwrite: ctx.args.overwrite,
+        };
+        let mut sent = false;
+        let result = {
+            let ask = &mut ctx.ports.cover_fetch;
+            cover_cmd::fetch(&args, &mut |url, contact| {
+                sent = true;
+                ask(url, contact)
+            })
+        };
+        if sent {
+            ctx.requests.push(RequestEntry {
+                host: "coverartarchive.org".to_string(),
+                purpose: "one front-cover lookup (its redirects to archive.org are followed)"
+                    .to_string(),
+            });
+        }
+        match result {
+            // A release without a MusicBrainz ID in the file is not an error for the run.
+            Err(Failure::Usage(m)) if m.contains("musicbrainz_release_id") => {
+                StepOutcome::Skipped("the metadata has no MusicBrainz release ID".to_string())
+            }
+            Err(e) => StepOutcome::Failed(e.to_string()),
+            Ok(_) if !out.exists() => {
+                StepOutcome::Skipped("the Cover Art Archive has no front cover".to_string())
+            }
+            Ok(_) => {
+                // The picture keeps the extension of what it is.
+                let mut final_path = out.clone();
+                if fs::read(&out).is_ok_and(|b| is_png(&b)) {
+                    let png = cover_path(&ctx.args.out, true);
+                    if fs::rename(&out, &png).is_ok() {
+                        final_path = png;
+                    }
+                }
+                ctx.cover = Some(final_path.clone());
+                done(
+                    format!(
+                        "saved {}; it is someone's artwork for the release you chose, not a \
+                         check of your disc",
+                        final_path.display()
+                    ),
+                    vec![name_of(&final_path)],
+                )
+            }
+        }
+    }
+}
+
+impl<'a> Step<Ctx<'a>> for ScanStep {
+    fn name(&self) -> &'static str {
+        "subchannel"
+    }
+    fn needs_network(&self) -> bool {
+        false
+    }
+    fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        if ctx.args.no_subchannel {
+            return StepOutcome::Skipped("--no-subchannel".to_string());
+        }
+        let Some(toc) = ctx.toc.clone() else {
+            return StepOutcome::Skipped("no table of contents".to_string());
+        };
+        let path = scan_path(&ctx.args.out);
+        if path.exists() && !ctx.args.overwrite {
+            return match crate::subchannel_cmd::load_scan(&path, &toc) {
+                Ok(_) => {
+                    ctx.scan = Some(path.clone());
+                    StepOutcome::Skipped(format!(
+                        "{} already exists, is valid for this disc and is used as it is",
+                        path.display()
+                    ))
+                }
+                Err(e) => StepOutcome::Failed(format!(
+                    "{} exists but is not usable for this disc ({e}); use --overwrite to scan \
+                     again",
+                    path.display()
+                )),
+            };
+        }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return StepOutcome::Failed(format!("cannot create {}: {e}", parent.display()));
+            }
+        }
+        match (ctx.ports.scan)(&toc, &path, ctx.args.overwrite) {
+            Ok(_) if path.exists() => {
+                ctx.scan = Some(path.clone());
+                done(
+                    "scanned the Q sub-channel (what the disc advertises, not compared with any \
+                     database)"
+                        .to_string(),
+                    vec![name_of(&path)],
+                )
+            }
+            Ok(_) => StepOutcome::Skipped("the scan produced no file".to_string()),
+            // A scan that cannot be had is not a reason to stop: the rip is the point.
+            Err(e) => StepOutcome::Skipped(format!("no scan: {e}; continuing without it")),
+        }
+    }
+}
+
+impl<'a> Step<Ctx<'a>> for RipStep {
+    fn name(&self) -> &'static str {
+        "rip"
+    }
+    fn needs_network(&self) -> bool {
+        false
+    }
+    fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        let has_names = ctx.metadata.is_some() || ctx.args.cd_text;
+        let args = RipArgs {
+            track: 0,
+            out_dir: ctx.args.out.clone(),
+            overwrite: ctx.args.overwrite,
+            offset: ctx.offset,
+            max_reads: ctx.args.max_reads,
+            media: None,
+            flac: Some(FlacArgs {
+                level: ctx.args.flac_level,
+                delete_pcm: false,
+            }),
+            entry: ctx.args.accuraterip_entry.clone(),
+            ctdb_response: ctx.args.ctdb_response.clone(),
+            ctdb_lookup: false,
+            ctdb_downloaded: false,
+            ctdb_note: None,
+            metadata: ctx.metadata.clone(),
+            cd_text: ctx.args.cd_text && ctx.metadata.is_none(),
+            flat_layout: false,
+            cue: has_names && !ctx.args.no_cue,
+            cover: ctx.cover.clone(),
+            subchannel: ctx.scan.clone(),
+        };
+        match (ctx.ports.rip)(&args) {
+            Ok(r) if r.tracks.is_empty() => StepOutcome::Failed("no track was ripped".to_string()),
+            Ok(r) => {
+                let detail = format!(
+                    "{} tracks written (run {}, exit code {})",
+                    r.tracks.len(),
+                    r.run_status,
+                    r.exit_code
+                );
+                let files = r.files.clone();
+                ctx.rip = Some(r);
+                done(detail, files)
+            }
+            // Output that already exists is the owner's call, never replaced silently.
+            Err(Failure::Usage(m)) if m.contains("already exists") && !ctx.args.overwrite => {
+                StepOutcome::NeedsChoice(format!(
+                    "{m}. Nothing was ripped; use --overwrite to replace the existing output."
+                ))
+            }
+            Err(e) => StepOutcome::Failed(e.to_string()),
+        }
+    }
+}
+
+fn steps<'a>() -> Vec<Box<dyn Step<Ctx<'a>>>> {
+    vec![
+        Box::new(DiscStep),
+        Box::new(LookupStep),
+        Box::new(CoverStep),
+        Box::new(ScanStep),
+        Box::new(RipStep),
+    ]
+}
+
+// ---- the plan, and the run ----
+
+/// What `--dry-run` prints: the steps, the files they would write and the requests they would
+/// send. Only the table of contents has been read.
+pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
+    let audio = toc.audio_tracks().count();
+    let mut t = format!(
+        "Plan for a disc with {audio} audio tracks (nothing but the table of contents was read):\n"
+    );
+    t.push_str("1. disc: check the table of contents and the drive's validated offset\n");
+    if args.metadata.is_some() || args.cd_text {
+        t.push_str("2. musicbrainz: not needed, the names come from the metadata given\n");
+    } else if args.online {
+        t.push_str(&format!(
+            "2. musicbrainz: ONE request to musicbrainz.org (the disc ID); writes {} and a saved answer\n",
+            album_path(&args.out).display()
+        ));
+    } else {
+        t.push_str("2. musicbrainz: skipped, needs --online (the files get plain trackNN names, no CUE sheet)\n");
+    }
+    if args.no_cover {
+        t.push_str("3. cover: skipped (--no-cover)\n");
+    } else if args.online {
+        t.push_str(&format!(
+            "3. cover: ONE lookup at coverartarchive.org (redirects to archive.org); writes {}\n",
+            cover_path(&args.out, false).display()
+        ));
+    } else {
+        t.push_str("3. cover: skipped, needs --online\n");
+    }
+    if args.no_subchannel {
+        t.push_str("4. subchannel: skipped (--no-subchannel)\n");
+    } else {
+        t.push_str(&format!(
+            "4. subchannel: read the Q sub-channel (about 200 reads); writes {}\n",
+            scan_path(&args.out).display()
+        ));
+    }
+    t.push_str(&format!(
+        "5. rip: every audio track, secure, to FLAC level {} under {}{}\n",
+        args.flac_level,
+        args.out.display(),
+        if args.no_cue {
+            ""
+        } else {
+            ", with a CUE sheet when names are known"
+        }
+    ));
+    t.push_str("then: a disc summary (disc-summary.json and .md) in the album folder.\n");
+    t
+}
+
+/// The result of an `auto` run.
+pub struct AutoOutcome {
+    pub text: String,
+    pub exit_code: u8,
+}
+
+fn track_summary_exit(ctx: &Ctx<'_>) -> u8 {
+    ctx.rip.as_ref().map_or(0, |r| r.exit_code)
+}
+
+fn write_new_file(path: &Path, text: &str, overwrite: bool) -> Result<(), String> {
+    let result = if overwrite {
+        fs::write(path, text)
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+    };
+    result.map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Run the whole thing with the given ports.
+pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure> {
+    // Checked before the drive is touched.
+    if args.online {
+        contact_for(&args)?;
+    }
+    let mut ctx = Ctx {
+        args,
+        ports,
+        toc: None,
+        metadata: None,
+        cover: None,
+        scan: None,
+        offset: None,
+        offset_validated: false,
+        rip: None,
+        requests: Vec::new(),
+    };
+    ctx.metadata = ctx.args.metadata.clone();
+
+    if ctx.args.dry_run {
+        let toc = (ctx.ports.read_toc)()?;
+        return Ok(AutoOutcome {
+            text: plan_text(&ctx.args, &toc),
+            exit_code: 0,
+        });
+    }
+
+    let online = ctx.args.online;
+    let report = run_steps(steps(), &mut ctx, online);
+    let mut text = String::new();
+    for s in &report.steps {
+        text.push_str(&format!("[{}] {}: {}\n", s.outcome, s.name, s.detail));
+    }
+
+    let expected = ctx.toc.as_ref().map_or(0, |t| t.audio_tracks().count());
+    if let Some(rip) = ctx.rip.clone() {
+        let summary = DiscSummary::build(SummaryInput {
+            tool_name: ctx.ports.tool_name.clone(),
+            tool_version: ctx.ports.tool_version.clone(),
+            generated_utc: ctx.ports.generated_utc.clone(),
+            drive: ctx.ports.drive_label.clone(),
+            offset_validated: ctx.offset_validated,
+            audio_tracks_expected: expected,
+            run_status: rip.run_status.clone(),
+            tracks: rip.tracks.clone(),
+            steps: report.steps.clone(),
+            requests: ctx.requests.clone(),
+        });
+        text.push_str(&format!("\nDisc state: {}\n", summary.state_text));
+        let dir = rip
+            .album_dir
+            .clone()
+            .unwrap_or_else(|| ctx.args.out.clone());
+        let json = dir.join("disc-summary.json");
+        let md = dir.join("disc-summary.md");
+        let written = write_new_file(&json, &summary.to_json(), ctx.args.overwrite)
+            .and_then(|()| write_new_file(&md, &summary.to_markdown(), ctx.args.overwrite));
+        match written {
+            Ok(()) => text.push_str(&format!("Summary: {}\n", json.display())),
+            Err(e) => text.push_str(&format!("The summary was not written: {e}\n")),
+        }
+    } else {
+        text.push_str("\nNo track was ripped, so no disc summary was written.\n");
+    }
+
+    let exit_code = match report.exit_code() {
+        0 => track_summary_exit(&ctx),
+        code => code,
+    };
+    Ok(AutoOutcome { text, exit_code })
+}
+
+// ---- the real drive and network ----
+
+fn rip_summary(all: &crate::rip_cmd::AllOutcome) -> RipSummary {
+    let tracks = all
+        .ripped
+        .iter()
+        .map(|(number, o)| {
+            let log = &o.log;
+            TrackEntry {
+                number: *number,
+                status: log.result.status.clone(),
+                flac_ok: log.flac.as_ref().is_some_and(|f| f.decode_back == "passed"),
+                database_match: log
+                    .accuraterip
+                    .as_ref()
+                    .is_some_and(|a| a.result.starts_with("matched"))
+                    || log.ctdb.as_ref().is_some_and(|c| c.result == "matched"),
+                file: log
+                    .flac
+                    .as_ref()
+                    .map_or_else(|| name_of(&o.pcm), |f| name_of(Path::new(&f.file))),
+            }
+        })
+        .collect();
+    let statuses: Vec<&str> = all
+        .ripped
+        .iter()
+        .map(|(_, o)| o.log.run_status.as_str())
+        .collect();
+    let run_status = ["cancelled", "output_failed"]
+        .into_iter()
+        .find(|s| statuses.contains(s))
+        .unwrap_or("completed");
+    let mut files = Vec::new();
+    for (_, o) in &all.ripped {
+        files.push(name_of(&o.json));
+    }
+    RipSummary {
+        exit_code: all.exit_code,
+        run_status: run_status.to_string(),
+        tracks,
+        files,
+        album_dir: all
+            .ripped
+            .first()
+            .and_then(|(_, o)| o.json.parent().map(Path::to_path_buf)),
+    }
+}
+
+/// `discovery auto`: the real drive, the real network (only with `--online`).
+pub fn run_auto(drive: char, args: AutoArgs) -> Result<AutoOutcome, Failure> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use cover_art_fetch::{fetch_front, Limits};
+    use drive_characterization::format_utc;
+    use drive_discovery::{probe_toc, read_inquiry};
+    use mmc_transport::{CancelToken, SptiTransport};
+    use musicbrainz_fetch::{fetch_lookup, FetchLimits};
+
+    let transport = SptiTransport::open(drive).map_err(|e| Failure::Device(e.to_string()))?;
+    let cancel = CancelToken::new();
+    let identity = read_inquiry(&transport, &cancel)
+        .ok()
+        .map(|i| (i.vendor, i.product, i.revision));
+    let label = identity
+        .as_ref()
+        .map_or_else(|| format!("{drive}:"), |(v, p, r)| format!("{v} {p} {r}"));
+    let tool = crate::report_cmd::tool_info();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let ports = Ports {
+        read_toc: Box::new(|| {
+            let info = probe_toc(&transport, &cancel);
+            info.toc.value.ok_or_else(|| {
+                Failure::Device(format!(
+                    "cannot read the table of contents: {}",
+                    info.toc.source
+                ))
+            })
+        }),
+        identity,
+        mb_fetch: Box::new(|url, contact| {
+            fetch_lookup(url, contact, &FetchLimits::default()).map_err(|e| e.to_string())
+        }),
+        cover_fetch: Box::new(|url, contact| {
+            fetch_front(url, contact, &Limits::default()).map_err(|e| e.to_string())
+        }),
+        scan: Box::new(|toc, path, overwrite| {
+            crate::subchannel_cmd::scan_and_save(&transport, &cancel, toc, Some(path), overwrite)
+        }),
+        rip: Box::new(|a| {
+            let all = crate::rip_cmd::run_all(drive, a)?;
+            Ok(rip_summary(&all))
+        }),
+        generated_utc: format_utc(now),
+        tool_name: tool.name,
+        tool_version: tool.version,
+        drive_label: label,
+    };
+    run_with(args, ports)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use drive_discovery::parse_toc;
+    use workflow::parse_summary;
+
+    use super::*;
+
+    const FIXTURE: &str = include_str!("../../musicbrainz/tests/fixtures/synthetic-answer.json");
+    const FIXTURE_ID: &str = "TpR_G7JiCujOrukJb2G0ZszWBbE-";
+    const CONTACT: &str = "Test User, https://example.org/test";
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    fn scratch() -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("flacripper-auto-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn toc() -> Toc {
+        let tracks = [(1u8, 0u8, 33u32), (2, 0, 119_773), (3, 0, 171_105)];
+        let len = 2 + 8 * (tracks.len() + 1);
+        let mut out = vec![(len >> 8) as u8, len as u8, 1, 3];
+        for (number, control, lba) in tracks {
+            out.extend([0, 0x10 | control, number, 0]);
+            out.extend(lba.to_be_bytes());
+        }
+        out.extend([0, 0x10, 0xAA, 0]);
+        out.extend(200_000u32.to_be_bytes());
+        parse_toc(&out).unwrap()
+    }
+
+    /// The saved-answer fixture, made for the disc ID of the test table of contents.
+    fn answer() -> String {
+        let id = musicbrainz::musicbrainz_id(&toc()).unwrap();
+        FIXTURE.replace(FIXTURE_ID, &id)
+    }
+
+    fn args(out: &Path) -> AutoArgs {
+        AutoArgs {
+            out: out.to_path_buf(),
+            overwrite: false,
+            online: false,
+            contact: None,
+            metadata: None,
+            cd_text: false,
+            pick: None,
+            no_cover: false,
+            no_subchannel: false,
+            no_cue: false,
+            dry_run: false,
+            offset: None,
+            max_reads: 8,
+            flac_level: 8,
+            accuraterip_entry: None,
+            ctdb_response: None,
+        }
+    }
+
+    #[derive(Default)]
+    struct Spy {
+        toc_reads: Cell<u32>,
+        mb_requests: Cell<u32>,
+        cover_requests: Cell<u32>,
+        scans: Cell<u32>,
+        rips: Cell<u32>,
+        rip_args: RefCell<Option<RipArgs>>,
+    }
+
+    #[derive(Default)]
+    struct Fakes {
+        rip_result: Option<Result<RipSummary, Failure>>,
+        scan_fails: bool,
+        mb_answer: Option<String>,
+        cover: Option<Outcome>,
+    }
+
+    fn good_rip(out: &Path) -> RipSummary {
+        let dir = out.join("Band").join("2020 - Album");
+        fs::create_dir_all(&dir).unwrap();
+        RipSummary {
+            exit_code: 0,
+            run_status: "completed".to_string(),
+            tracks: (1..=3)
+                .map(|n| TrackEntry {
+                    number: n,
+                    status: "secure".to_string(),
+                    flac_ok: true,
+                    database_match: false,
+                    file: format!("0{n} - T.flac"),
+                })
+                .collect(),
+            files: vec!["track01.rip.json".to_string()],
+            album_dir: Some(dir),
+        }
+    }
+
+    fn ports<'a>(spy: &'a Spy, out: &'a Path, fakes: Fakes) -> Ports<'a> {
+        let Fakes {
+            rip_result,
+            scan_fails,
+            mb_answer,
+            cover,
+        } = fakes;
+        let mut rip_result = rip_result;
+        let mut cover = cover;
+        Ports {
+            read_toc: Box::new(move || {
+                spy.toc_reads.set(spy.toc_reads.get() + 1);
+                Ok(toc())
+            }),
+            identity: Some((
+                "hp HLDS".to_string(),
+                "DVDROM DUD1N".to_string(),
+                "MDM2".to_string(),
+            )),
+            mb_fetch: Box::new(move |_, _| {
+                spy.mb_requests.set(spy.mb_requests.get() + 1);
+                mb_answer
+                    .clone()
+                    .ok_or_else(|| "no network in this test".to_string())
+            }),
+            cover_fetch: Box::new(move |_, _| {
+                spy.cover_requests.set(spy.cover_requests.get() + 1);
+                cover
+                    .take()
+                    .ok_or_else(|| "no network in this test".to_string())
+            }),
+            scan: Box::new(move |_, path, _| {
+                spy.scans.set(spy.scans.get() + 1);
+                if scan_fails {
+                    return Err(Failure::Device("the drive cannot return Q".to_string()));
+                }
+                fs::write(path, "{}").unwrap();
+                Ok(String::new())
+            }),
+            rip: Box::new(move |a| {
+                spy.rips.set(spy.rips.get() + 1);
+                *spy.rip_args.borrow_mut() = Some(a.clone());
+                rip_result.take().unwrap_or_else(|| Ok(good_rip(out)))
+            }),
+            generated_utc: "2026-11-04T10:00:00Z".to_string(),
+            tool_name: "discovery".to_string(),
+            tool_version: "0.1.0".to_string(),
+            drive_label: "hp HLDS DVDROM DUD1N MDM2".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_dry_run_reads_only_the_table_of_contents() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            dry_run: true,
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            ..args(&dir)
+        };
+        let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert!(out.text.contains("Plan for a disc with 3 audio tracks"));
+        assert!(out.text.contains("ONE request to musicbrainz.org"));
+        assert_eq!(spy.toc_reads.get(), 1);
+        assert_eq!(
+            spy.mb_requests.get() + spy.cover_requests.get() + spy.scans.get() + spy.rips.get(),
+            0
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn online_without_a_contact_fails_before_the_drive_is_touched() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            online: true,
+            ..args(&dir)
+        };
+        match run_with(a, ports(&spy, &dir, Fakes::default())) {
+            Err(Failure::Usage(m)) => assert!(m.contains("--contact"), "{m}"),
+            _ => panic!("expected a usage error"),
+        }
+        assert_eq!(spy.toc_reads.get(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_with_metadata_makes_no_request_and_writes_a_valid_summary() {
+        let dir = scratch();
+        let meta = dir.join("mine.json");
+        fs::write(&meta, "{}").unwrap();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            metadata: Some(meta.clone()),
+            ..args(&dir)
+        };
+        let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(spy.mb_requests.get() + spy.cover_requests.get(), 0);
+        assert!(out.text.contains("run with --online"), "{}", out.text);
+        assert!(out
+            .text
+            .contains("Securely extracted, not database verified"));
+
+        let rip = spy.rip_args.borrow().clone().unwrap();
+        assert_eq!(rip.metadata.as_deref(), Some(meta.as_path()));
+        assert!(rip.cue && rip.flac.is_some());
+        assert_eq!(rip.subchannel.as_deref(), Some(scan_path(&dir).as_path()));
+        assert_eq!(rip.offset, Some(6), "the DUD1N's validated offset");
+
+        let summary = dir
+            .join("Band")
+            .join("2020 - Album")
+            .join("disc-summary.json");
+        let parsed = parse_summary(&fs::read_to_string(&summary).unwrap()).unwrap();
+        assert!(parsed.offset_validated);
+        assert!(parsed.requests.is_empty());
+        assert!(dir
+            .join("Band")
+            .join("2020 - Album")
+            .join("disc-summary.md")
+            .exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_candidates_stop_the_run_and_a_pick_reuses_the_saved_answer() {
+        let dir = scratch();
+        let base = AutoArgs {
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            no_cover: true,
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let spy = Spy::default();
+        let fakes = Fakes {
+            mb_answer: Some(answer()),
+            ..Fakes::default()
+        };
+        let out = run_with(base.clone(), ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        assert!(out.text.contains("--pick"));
+        assert_eq!(spy.mb_requests.get(), 1);
+        assert_eq!(spy.rips.get(), 0, "nothing is ripped before the choice");
+        assert!(!album_path(&dir).exists());
+        assert!(out.text.contains("No track was ripped"));
+
+        // The second run picks one; the saved answer is read again, no second request.
+        let spy2 = Spy::default();
+        let a = AutoArgs {
+            pick: Some(1),
+            ..base
+        };
+        let out = run_with(a, ports(&spy2, &dir, Fakes::default())).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(spy2.mb_requests.get(), 0);
+        assert!(album_path(&dir).exists());
+        assert_eq!(spy2.rips.get(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_summary_lists_the_requests_and_never_the_contact() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            pick: Some(1),
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            mb_answer: Some(answer()),
+            cover: Some(Outcome::NoCover),
+            ..Fakes::default()
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(spy.mb_requests.get(), 1);
+        assert_eq!(spy.cover_requests.get(), 1);
+        let dirp = dir.join("Band").join("2020 - Album");
+        let json = fs::read_to_string(dirp.join("disc-summary.json")).unwrap();
+        let md = fs::read_to_string(dirp.join("disc-summary.md")).unwrap();
+        for text in [&json, &md] {
+            assert!(text.contains("musicbrainz.org"));
+            assert!(text.contains("coverartarchive.org"));
+            assert!(!text.contains("example.org"), "the contact leaked");
+            assert!(!text.contains("Test User"), "the contact leaked");
+        }
+        // Nothing the run wrote in --out holds the contact either.
+        for entry in fs::read_dir(&dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_file() {
+                let body = fs::read_to_string(&p).unwrap_or_default();
+                assert!(!body.contains("Test User"), "{}", p.display());
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn existing_output_is_a_choice_for_the_owner_and_no_summary_is_written() {
+        let dir = scratch();
+        let meta = dir.join("m.json");
+        fs::write(&meta, "{}").unwrap();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            metadata: Some(meta),
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            rip_result: Some(Err(Failure::Usage(
+                "x/01.flac already exists; use --overwrite to replace it".to_string(),
+            ))),
+            ..Fakes::default()
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        assert!(out.text.contains("No track was ripped"));
+        assert!(!dir.join("Band").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scan_that_cannot_be_had_does_not_stop_the_rip() {
+        let dir = scratch();
+        let meta = dir.join("m.json");
+        fs::write(&meta, "{}").unwrap();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            metadata: Some(meta),
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            scan_fails: true,
+            ..Fakes::default()
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert!(out.text.contains("no scan"), "{}", out.text);
+        assert_eq!(spy.rips.get(), 1);
+        assert!(spy.rip_args.borrow().as_ref().unwrap().subchannel.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_exit_code_follows_the_rip_when_the_steps_all_finished() {
+        let dir = scratch();
+        let meta = dir.join("m.json");
+        fs::write(&meta, "{}").unwrap();
+        let spy = Spy::default();
+        let mut bad = good_rip(&dir);
+        bad.tracks[1].status = "uncertain".to_string();
+        bad.exit_code = 1;
+        let a = AutoArgs {
+            metadata: Some(meta),
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            rip_result: Some(Ok(bad)),
+            ..Fakes::default()
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 1);
+        assert!(out.text.contains("Needs attention"), "{}", out.text);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_offset_is_the_validated_one_only_for_a_drive_with_a_record() {
+        let dud = (
+            "hp HLDS".to_string(),
+            "DVDROM DUD1N".to_string(),
+            "MDM2".to_string(),
+        );
+        let other = ("ACME".to_string(), "CD 9000".to_string(), "1.0".to_string());
+        assert_eq!(resolve_offset(None, Some(&dud)).0, Some(6));
+        assert!(resolve_offset(None, Some(&dud)).1);
+        assert_eq!(resolve_offset(None, Some(&other)).0, None);
+        assert!(!resolve_offset(None, Some(&other)).1);
+        assert!(resolve_offset(Some(6), Some(&dud)).1);
+        let (o, validated, _) = resolve_offset(Some(7), Some(&dud));
+        assert_eq!(o, Some(7));
+        assert!(!validated, "an offset nobody validated stays unvalidated");
+        assert!(!resolve_offset(None, None).1);
+    }
+}

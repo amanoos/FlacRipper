@@ -292,7 +292,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 ## Deliverable W: `workflow` (spec: `SPEC-workflow.md`, approved 2026-11-04 as drafted: Q1 top state "matches a database entry" only with a validated offset, Q2 summary in the album folder, Q3 CTDB live fetch stays a separate command, Q4 multi-disc out)
 - [x] **W1: `workflow` crate: disc state rules and the disc-summary model with its validator** (M) — table test of every status combination; summary round trip; validator rejects unknown fields, a state that disagrees with the tracks, a contact-like host.
 - [x] **W2: step plan and runner with fake steps** (M) — fixed order, skip reasons, stop on choice or failure, idempotent skip, no network step without online.
-- [ ] **W3: `auto` command, offline: `--dry-run`, metadata file or CD-Text, rip, summary** (M)
-- [ ] **W4: `auto --online`: MusicBrainz candidate stop (exit 2), cover, scan, existing-output checks up front** (M)
+- [x] **W3: `auto` command, offline: `--dry-run`, metadata file or CD-Text, rip, summary** (M)
+- [x] **W4: `auto --online`: MusicBrainz candidate stop (exit 2), cover, scan, existing-output checks up front** (M)
 - [ ] **W5: docs (`docs/workflow.md`, `docs/disc-summary-schema.md`), acceptance sheet, hardware run (live requests need the owner's go-ahead)** (M)
 - [ ] **Checkpoint 14:** owner review of the workflow module.
