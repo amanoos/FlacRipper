@@ -173,6 +173,7 @@ fn main() {
                 let done = proxy.clone();
                 let _ = webview.evaluate_script_with_callback(
                     "JSON.stringify({done: document.getElementById('result').children.length > 0, \
+                      estimate: document.getElementById('estimate').textContent, \
                       progress: document.getElementById('progress').innerText, \
                       result: document.getElementById('result').innerText, \
                       status: document.getElementById('status').textContent})",

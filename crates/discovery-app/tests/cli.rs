@@ -1053,3 +1053,30 @@ fn subchannel_options_need_a_drive_or_flac_and_check_reads_a_file_only() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot read"));
 }
+
+#[test]
+fn eta_help_says_it_is_an_estimate_and_reads_only_the_table_of_contents() {
+    let out = discovery()
+        .args(["eta", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success(), "status: {:?}", out.status);
+    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    assert!(text.contains("estimate"), "help output was: {text}");
+    assert!(
+        text.contains("table of contents"),
+        "help output was: {text}"
+    );
+    assert!(text.contains("--no-scan"), "help output was: {text}");
+}
+
+#[test]
+fn eta_with_an_invalid_drive_is_a_usage_error() {
+    let out = discovery()
+        .args(["eta", "--drive", "12"])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not a drive letter"), "stderr was: {err}");
+}

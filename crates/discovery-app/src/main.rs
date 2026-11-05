@@ -1,5 +1,5 @@
 use app_core::{
-    accuraterip_cmd, auto_cmd, cover_cmd, ctdb_cmd, cue_cmd, encode_cmd, metadata_cmd,
+    accuraterip_cmd, auto_cmd, cover_cmd, ctdb_cmd, cue_cmd, encode_cmd, eta_cmd, metadata_cmd,
     musicbrainz_cmd, probe, read_test, report_cmd, rip_cmd, subchannel_cmd,
 };
 
@@ -322,6 +322,19 @@ enum Cmd {
         /// Replace an existing scan file instead of refusing
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Estimate how long ripping the disc in the drive would take: reading it twice, encoding and
+    /// checking the FLAC files, and (unless --no-scan) the sub-channel scan. Reads only the table
+    /// of contents; starts nothing and writes nothing. It is an estimate for a clean disc, not a
+    /// promise: a scratched disc takes longer. It uses the drive's earlier rips when there are some.
+    #[command(name = "eta")]
+    Eta {
+        /// Drive letter of the optical drive, for example G:
+        #[arg(long, value_parser = probe::parse_drive)]
+        drive: char,
+        /// Leave the sub-channel scan out of the estimate
+        #[arg(long)]
+        no_scan: bool,
     },
     /// Validate a saved sub-channel scan file and show it. Reads the file only; needs no drive.
     #[command(name = "subchannel-check")]
@@ -731,6 +744,16 @@ fn main() -> ExitCode {
             out,
             overwrite,
         }) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(failure) => {
+                eprintln!("error: {failure}");
+                ExitCode::from(read_test::exit_code(&failure))
+            }
+        },
+        Cmd::Eta { drive, no_scan } => match eta_cmd::run_eta(drive, !no_scan) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS

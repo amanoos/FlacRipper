@@ -78,6 +78,8 @@ pub struct LiveEta {
     scan_started: Option<f64>,
     scan_done: bool,
     scan_elapsed: Option<f64>,
+    /// The pass the last progress event was in; the window restarts when it changes.
+    last_pass: Option<u8>,
     best_fraction: f64,
 }
 
@@ -108,6 +110,7 @@ impl LiveEta {
             scan_started: None,
             scan_done: !scan,
             scan_elapsed: None,
+            last_pass: None,
             best_fraction: 0.0,
         }
     }
@@ -131,6 +134,7 @@ impl LiveEta {
             Event::TrackStart { .. } => {
                 self.phase = Phase::Reading { since: now };
                 self.partial_work = 0.0;
+                self.last_pass = None;
                 self.window.clear();
             }
             Event::Pass {
@@ -145,6 +149,13 @@ impl LiveEta {
                 if *total == 0 {
                     return;
                 }
+                // Going back to the start of the track for the second pass costs a seek, and the
+                // drive reads slowly for a moment after it. A speed taken over a stretch that
+                // includes it is not the drive's speed, so the recent window starts again.
+                if self.last_pass.is_some_and(|p| p != *pass) {
+                    self.window.clear();
+                }
+                self.last_pass = Some(*pass);
                 let n = r.sectors();
                 let in_pass = f64::from((*done).min(*total)) / f64::from(*total) * n;
                 let second_pass = f64::from(pass.saturating_sub(1).min(1));
@@ -430,6 +441,17 @@ mod tests {
     /// A scripted rip: events with their clock readings, for a drive whose real rate per mm
     /// is `c`, slowed by a factor between two clock readings if `slow` is given.
     fn script(c: f64, scan: bool, slow: Option<(f64, f64, f64)>) -> (Vec<(f64, Event)>, f64) {
+        script_with_seek(c, scan, slow, 0.0)
+    }
+
+    /// Like `script`, with `seek` seconds lost when the drive goes back to the start of the
+    /// track for its second pass (a real drive does, and reads slowly for a moment after).
+    fn script_with_seek(
+        c: f64,
+        scan: bool,
+        slow: Option<(f64, f64, f64)>,
+        seek: f64,
+    ) -> (Vec<(f64, Event)>, f64) {
         let mut ev = Vec::new();
         let mut t = 0.0;
         if scan {
@@ -449,6 +471,9 @@ mod tests {
                 },
             ));
             for pass in 1..=2u8 {
+                if pass == 2 {
+                    t += seek;
+                }
                 let mut lba = f64::from(s);
                 while lba < f64::from(e) {
                     let factor = match slow {
@@ -541,6 +566,31 @@ mod tests {
             }
         }
         assert!(checked);
+    }
+
+    #[test]
+    fn the_seek_back_to_the_start_for_the_second_pass_does_not_throw_the_figure_off() {
+        // A real drive loses a few seconds going back to the inner edge for pass 2. The speed
+        // measured over the stretch that includes that seek is not the drive's speed.
+        let (events, end) = script_with_seek(12.0, false, None, 6.0);
+        let mut l = live(12.0, false);
+        let mut worst: f64 = 0.0;
+        let mut at = 0.0;
+        for (t, e) in &events {
+            l.on_event(*t, e);
+            if *t > 100.0 {
+                let s = l.snapshot(*t);
+                let real = end - *t;
+                if real > 60.0 {
+                    let err = (s.remaining_seconds - real).abs() / real;
+                    if err > worst {
+                        worst = err;
+                        at = *t;
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.10, "worst error {:.1}% at {at} s", worst * 100.0);
     }
 
     #[test]
