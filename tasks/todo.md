@@ -296,3 +296,11 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **W4: `auto --online`: MusicBrainz candidate stop (exit 2), cover, scan, existing-output checks up front** (M)
 - [x] **W5 (docs; the whole-disc hardware run waits for the owner): docs (`docs/workflow.md`, `docs/disc-summary-schema.md`), acceptance sheet, hardware run (live requests need the owner's go-ahead)** (M)
 - [ ] **Checkpoint 14:** owner review of the workflow module.
+
+## Deliverable U: `desktop-ui` (spec: `SPEC-desktop-ui.md`, approved 2026-11-04 as drafted: wry + tao, TypeScript/Web Components/plain CSS, contact in a per-user settings file, no Tokio, `auto` workflow only, keyboard-operable, portable package first)
+- [ ] **U1: `app-core` extraction** (L) — U1a: move the command modules into a library crate, tests unchanged; U1b: progress events and cancel, the CLI prints the events.
+- [ ] **U2: host skeleton and IPC (asks first: `wry`, `tao`, asset embedding, frontend toolchain)** (M)
+- [ ] **U3: names screen** (M)
+- [ ] **U4: rip screen, cancel, result** (L)
+- [ ] **U5: settings, packaging, clean-machine test, docs, acceptance** (M)
+- [ ] **Checkpoints 15 (after U1), 16 (after U2), 17 (after U4)**

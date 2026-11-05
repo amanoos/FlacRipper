@@ -1,16 +1,7 @@
-mod accuraterip_cmd;
-mod auto_cmd;
-mod cover_cmd;
-mod ctdb_cmd;
-mod cue_cmd;
-mod encode_cmd;
-mod metadata_cmd;
-mod musicbrainz_cmd;
-mod probe;
-mod read_test;
-mod report_cmd;
-mod rip_cmd;
-mod subchannel_cmd;
+use app_core::{
+    accuraterip_cmd, auto_cmd, cover_cmd, ctdb_cmd, cue_cmd, encode_cmd, metadata_cmd,
+    musicbrainz_cmd, probe, read_test, report_cmd, rip_cmd, subchannel_cmd,
+};
 
 use std::path::PathBuf;
 use std::process::ExitCode;

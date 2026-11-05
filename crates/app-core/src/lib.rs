@@ -1,0 +1,17 @@
+//! The engine behind the `discovery` command line: reading the disc, ripping, looking things up
+//! and the whole-disc workflow. It has no command-line parsing and no window; the CLI and the
+//! desktop application are both front ends over it.
+
+pub mod accuraterip_cmd;
+pub mod auto_cmd;
+pub mod cover_cmd;
+pub mod ctdb_cmd;
+pub mod cue_cmd;
+pub mod encode_cmd;
+pub mod metadata_cmd;
+pub mod musicbrainz_cmd;
+pub mod probe;
+pub mod read_test;
+pub mod report_cmd;
+pub mod rip_cmd;
+pub mod subchannel_cmd;

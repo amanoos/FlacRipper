@@ -67,6 +67,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-core"
+version = "0.1.0"
+dependencies = [
+ "accuraterip",
+ "cd-extraction",
+ "cover-art",
+ "cover-art-fetch",
+ "ctdb",
+ "ctdb-fetch",
+ "cue",
+ "drive-characterization",
+ "drive-discovery",
+ "flac-output",
+ "metadata",
+ "mmc-transport",
+ "musicbrainz",
+ "musicbrainz-fetch",
+ "offset-fetch",
+ "secure-rip",
+ "serde_json",
+ "subchannel",
+ "workflow",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -270,26 +295,11 @@ dependencies = [
 name = "discovery-app"
 version = "0.1.0"
 dependencies = [
- "accuraterip",
- "cd-extraction",
+ "app-core",
  "clap",
  "cover-art",
- "cover-art-fetch",
- "ctdb",
- "ctdb-fetch",
- "cue",
  "drive-characterization",
- "drive-discovery",
- "flac-output",
- "metadata",
- "mmc-transport",
- "musicbrainz",
- "musicbrainz-fetch",
- "offset-fetch",
- "secure-rip",
  "serde_json",
- "subchannel",
- "workflow",
 ]
 
 [[package]]
