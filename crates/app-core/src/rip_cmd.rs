@@ -846,6 +846,10 @@ pub fn rip_all<T: Transport + ?Sized>(
             outcome.log.run_status.as_str(),
             "cancelled" | "output_failed"
         );
+        (context.events)(&Event::TrackDone {
+            track,
+            status: outcome.log.result.status.clone(),
+        });
         ripped.push((track, outcome));
         if stop || cancel.is_cancelled() {
             not_started = audio[i + 1..].to_vec();
@@ -1325,18 +1329,31 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
 }
 
 pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
-    let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
-    let windows = windows_device_info(drive).map_err(|e| e.to_string());
-    let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
     let cancel = CancelToken::new();
     if let Err(e) = cancel_on_ctrl_c(&cancel) {
         eprintln!("warning: Ctrl-C will not stop the rip cleanly: {e}");
     }
-    let inquiry = read_inquiry(&transport, &cancel).map_err(|e| e.to_string());
+    let all = run_all_with(drive, args, text_sink(), &cancel)?;
+    print!("{}", render_all(&all));
+    Ok(all)
+}
+
+/// `rip --all` with the events and the cancel token supplied by the caller (a window, a test),
+/// and nothing printed.
+pub fn run_all_with(
+    drive: char,
+    args: &RipArgs,
+    events: EventSink,
+    cancel: &CancelToken,
+) -> Result<AllOutcome, Failure> {
+    let device = |e: &dyn std::fmt::Display| Failure::Device(e.to_string());
+    let windows = windows_device_info(drive).map_err(|e| e.to_string());
+    let transport = SptiTransport::open(drive).map_err(|e| device(&e))?;
+    let inquiry = read_inquiry(&transport, cancel).map_err(|e| e.to_string());
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let cd_text = read_cd_text(&transport, &cancel, args.cd_text);
+    let cd_text = read_cd_text(&transport, cancel, args.cd_text);
     let context = RipContext {
         drive: DriveInfo::from_parts(drive, inquiry, windows),
         tool: tool_info(),
@@ -1348,11 +1365,9 @@ pub fn run_all(drive: char, args: &RipArgs) -> Result<AllOutcome, Failure> {
         generated_utc: format_utc(now),
         ctdb_fetch: real_ctdb_fetcher(),
         cd_text,
-        events: text_sink(),
+        events,
     };
-    let all = rip_all(&transport, &cancel, args, context)?;
-    print!("{}", render_all(&all));
-    Ok(all)
+    rip_all(&transport, cancel, args, context)
 }
 
 #[cfg(test)]
@@ -3745,6 +3760,37 @@ mod tests {
             got.iter()
                 .any(|e| matches!(e, Event::Retry { track: 2, .. })),
             "{got:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rip_all_reports_each_track_when_it_is_done() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let (sink, events) = crate::events::collecting_sink();
+        let context = RipContext {
+            events: sink,
+            ..context()
+        };
+        let all = rip_all(&disc, &CancelToken::new(), &args(&dir, 0), context).unwrap();
+        assert_eq!(all.exit_code, 0);
+        let done: Vec<(u8, String)> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::TrackDone { track, status } => Some((*track, status.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            done,
+            vec![
+                (1, "secure".to_string()),
+                (2, "secure".to_string()),
+                (3, "secure".to_string())
+            ]
         );
         let _ = fs::remove_dir_all(&dir);
     }

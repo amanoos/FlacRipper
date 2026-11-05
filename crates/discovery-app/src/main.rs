@@ -709,6 +709,7 @@ fn main() -> ExitCode {
                     flac_level,
                     accuraterip_entry,
                     ctdb_response,
+                    no_lookup: false,
                 },
             ) {
                 Ok(outcome) => {

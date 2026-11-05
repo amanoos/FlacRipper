@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use workflow::{run_steps, End, RequestEntry, Step, StepOutcome};
+use workflow::{run_steps, run_steps_observed, End, RequestEntry, Step, StepOutcome};
 
 type Log = Rc<RefCell<Vec<String>>>;
 
@@ -148,4 +148,37 @@ fn requests_a_step_made_are_collected() {
     let report = run_steps(vec![step(&log, "lookup", true, out)], &mut (), true);
     assert_eq!(report.requests.len(), 1);
     assert_eq!(report.requests[0].host, "musicbrainz.org");
+}
+
+#[test]
+fn an_observer_sees_each_step_start_and_finish_in_order() {
+    let log: Log = Rc::default();
+    let steps = vec![
+        step(&log, "a", false, done("x")),
+        step(&log, "net", true, done("never")),
+        step(&log, "b", false, StepOutcome::Failed("boom".into())),
+        step(&log, "c", false, done("y")),
+    ];
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    run_steps_observed(steps, &mut (), false, &mut |n, st, d| {
+        seen.push((n.to_string(), st.to_string(), d.to_string()))
+    });
+    let states: Vec<(&str, &str)> = seen
+        .iter()
+        .map(|(n, s, _)| (n.as_str(), s.as_str()))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("a", "started"),
+            ("a", "done"),
+            ("net", "skipped"),
+            ("b", "started"),
+            ("b", "failed"),
+            ("c", "skipped"),
+        ]
+    );
+    assert_eq!(seen[1].2, "x");
+    assert_eq!(seen[4].2, "boom");
+    assert!(seen[5].2.contains("stopped at b"));
 }

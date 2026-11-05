@@ -64,7 +64,18 @@ fn entry(name: &str, outcome: &str, detail: String, files: Vec<String>) -> StepE
 
 /// Run `steps` in order. A step that needs the network is not run unless `online`. After a
 /// choice or a failure the remaining steps are recorded as not run.
-pub fn run_steps<C>(mut steps: Vec<Box<dyn Step<C>>>, ctx: &mut C, online: bool) -> RunReport {
+pub fn run_steps<C>(steps: Vec<Box<dyn Step<C>>>, ctx: &mut C, online: bool) -> RunReport {
+    run_steps_observed(steps, ctx, online, &mut |_, _, _| {})
+}
+
+/// Like [`run_steps`], and tells `observer` (step name, state, detail) as it goes: `started`
+/// before a step runs, then its outcome; a step the runner skips is reported once.
+pub fn run_steps_observed<C>(
+    mut steps: Vec<Box<dyn Step<C>>>,
+    ctx: &mut C,
+    online: bool,
+    observer: &mut dyn FnMut(&str, &str, &str),
+) -> RunReport {
     let mut report = RunReport {
         steps: Vec::new(),
         requests: Vec::new(),
@@ -77,24 +88,26 @@ pub fn run_steps<C>(mut steps: Vec<Box<dyn Step<C>>>, ctx: &mut C, online: bool)
                 End::NeedsChoice { step, .. } | End::Failed { step, .. } => step.clone(),
                 End::Completed => String::new(),
             };
-            report.steps.push(entry(
-                name,
-                "skipped",
-                format!("not run: the run stopped at {by}"),
-                vec![],
-            ));
+            let why = format!("not run: the run stopped at {by}");
+            observer(name, "skipped", &why);
+            report.steps.push(entry(name, "skipped", why, vec![]));
             continue;
         }
         if step.needs_network() && !online {
-            report.steps.push(entry(
-                name,
-                "skipped",
-                "sends network requests; run with --online to allow them".to_string(),
-                vec![],
-            ));
+            let why = "sends network requests; run with --online to allow them".to_string();
+            observer(name, "skipped", &why);
+            report.steps.push(entry(name, "skipped", why, vec![]));
             continue;
         }
-        match step.run(ctx) {
+        observer(name, "started", "");
+        let outcome = step.run(ctx);
+        match &outcome {
+            StepOutcome::Done { detail, .. } => observer(name, "done", detail),
+            StepOutcome::Skipped(why) => observer(name, "skipped", why),
+            StepOutcome::NeedsChoice(why) => observer(name, "needs_choice", why),
+            StepOutcome::Failed(why) => observer(name, "failed", why),
+        }
+        match outcome {
             StepOutcome::Done {
                 detail,
                 files,

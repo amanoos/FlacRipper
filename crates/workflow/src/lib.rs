@@ -8,7 +8,7 @@ mod run;
 mod state;
 mod summary;
 
-pub use run::{run_steps, End, RunReport, Step, StepOutcome};
+pub use run::{run_steps, run_steps_observed, End, RunReport, Step, StepOutcome};
 pub use state::{disc_state, DiscState, RunInput, TrackInput};
 pub use summary::{
     parse_summary, DiscSummary, RequestEntry, StepEntry, SummaryError, SummaryInput, ToolEntry,

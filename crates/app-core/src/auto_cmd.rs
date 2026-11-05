@@ -16,9 +16,12 @@ use cover_art_fetch::Outcome;
 use drive_characterization::ValidationSet;
 use drive_discovery::Toc;
 use musicbrainz_fetch::Contact;
-use workflow::{run_steps, DiscSummary, RequestEntry, Step, StepOutcome, SummaryInput, TrackEntry};
+use workflow::{
+    run_steps_observed, DiscSummary, RequestEntry, Step, StepOutcome, SummaryInput, TrackEntry,
+};
 
 use crate::cover_cmd::{self, FetchArgs};
+use crate::events::{Event, EventSink};
 use crate::musicbrainz_cmd::{self, LookupArgs};
 use crate::read_test::Failure;
 use crate::rip_cmd::{FlacArgs, RipArgs};
@@ -42,6 +45,9 @@ pub struct AutoArgs {
     pub flac_level: u8,
     pub accuraterip_entry: Option<PathBuf>,
     pub ctdb_response: Option<PathBuf>,
+    /// Leave the MusicBrainz step out: the names are the caller's business (the window asks
+    /// for them itself, with its own confirmation).
+    pub no_lookup: bool,
 }
 
 /// What the whole-disc rip came to, reduced to what the summary needs.
@@ -71,6 +77,8 @@ pub struct Ports<'a> {
     /// Scan the sub-channel of the disc and save the scan file at the path (overwrite flag).
     pub scan: ScanPort<'a>,
     pub rip: RipPort<'a>,
+    /// Where step changes are reported as they happen.
+    pub events: EventSink,
     pub generated_utc: String,
     pub tool_name: String,
     pub tool_version: String,
@@ -222,6 +230,11 @@ impl<'a> Step<Ctx<'a>> for LookupStep {
         true
     }
     fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
+        if ctx.args.no_lookup {
+            return StepOutcome::Skipped(
+                "names are handled by the caller, not looked up here".to_string(),
+            );
+        }
         if ctx.metadata.is_some() || ctx.args.cd_text {
             return StepOutcome::Skipped("the names come from the metadata given".to_string());
         }
@@ -554,6 +567,9 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
 pub struct AutoOutcome {
     pub text: String,
     pub exit_code: u8,
+    /// The disc summary, when tracks were ripped, and the file it was written to.
+    pub summary: Option<DiscSummary>,
+    pub summary_path: Option<PathBuf>,
 }
 
 fn track_summary_exit(ctx: &Ctx<'_>) -> u8 {
@@ -598,17 +614,28 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         return Ok(AutoOutcome {
             text: plan_text(&ctx.args, &toc),
             exit_code: 0,
+            summary: None,
+            summary_path: None,
         });
     }
 
     let online = ctx.args.online;
-    let report = run_steps(steps(), &mut ctx, online);
+    let events = ctx.ports.events.clone();
+    let report = run_steps_observed(steps(), &mut ctx, online, &mut |name, state, detail| {
+        events(&Event::Step {
+            name: name.to_string(),
+            state: state.to_string(),
+            detail: detail.to_string(),
+        });
+    });
     let mut text = String::new();
     for s in &report.steps {
         text.push_str(&format!("[{}] {}: {}\n", s.outcome, s.name, s.detail));
     }
 
     let expected = ctx.toc.as_ref().map_or(0, |t| t.audio_tracks().count());
+    let mut summary_out = None;
+    let mut summary_path = None;
     if let Some(rip) = ctx.rip.clone() {
         let summary = DiscSummary::build(SummaryInput {
             tool_name: ctx.ports.tool_name.clone(),
@@ -632,9 +659,13 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         let written = write_new_file(&json, &summary.to_json(), ctx.args.overwrite)
             .and_then(|()| write_new_file(&md, &summary.to_markdown(), ctx.args.overwrite));
         match written {
-            Ok(()) => text.push_str(&format!("Summary: {}\n", json.display())),
+            Ok(()) => {
+                text.push_str(&format!("Summary: {}\n", json.display()));
+                summary_path = Some(json.clone());
+            }
             Err(e) => text.push_str(&format!("The summary was not written: {e}\n")),
         }
+        summary_out = Some(summary);
     } else {
         text.push_str("\nNo track was ripped, so no disc summary was written.\n");
     }
@@ -643,7 +674,12 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         0 => track_summary_exit(&ctx),
         code => code,
     };
-    Ok(AutoOutcome { text, exit_code })
+    Ok(AutoOutcome {
+        text,
+        exit_code,
+        summary: summary_out,
+        summary_path,
+    })
 }
 
 // ---- the real drive and network ----
@@ -695,19 +731,35 @@ fn rip_summary(all: &crate::rip_cmd::AllOutcome) -> RipSummary {
     }
 }
 
-/// `discovery auto`: the real drive, the real network (only with `--online`).
+/// `discovery auto`: the real drive, the real network (only with `--online`). Progress goes to
+/// the terminal and Ctrl-C stops the rip cleanly.
 pub fn run_auto(drive: char, args: AutoArgs) -> Result<AutoOutcome, Failure> {
+    let cancel = mmc_transport::CancelToken::new();
+    if let Err(e) = mmc_transport::cancel_on_ctrl_c(&cancel) {
+        eprintln!("warning: Ctrl-C will not stop the rip cleanly: {e}");
+    }
+    run_auto_with(drive, args, crate::events::text_sink(), &cancel, true)
+}
+
+/// `auto` with the events and the cancel token supplied by the caller. `print_report` prints the
+/// whole-disc rip's own report, as the command line does; a window passes `false`.
+pub fn run_auto_with(
+    drive: char,
+    args: AutoArgs,
+    events: EventSink,
+    cancel: &mmc_transport::CancelToken,
+    print_report: bool,
+) -> Result<AutoOutcome, Failure> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use cover_art_fetch::{fetch_front, Limits};
     use drive_characterization::format_utc;
     use drive_discovery::{probe_toc, read_inquiry};
-    use mmc_transport::{CancelToken, SptiTransport};
+    use mmc_transport::SptiTransport;
     use musicbrainz_fetch::{fetch_lookup, FetchLimits};
 
     let transport = SptiTransport::open(drive).map_err(|e| Failure::Device(e.to_string()))?;
-    let cancel = CancelToken::new();
-    let identity = read_inquiry(&transport, &cancel)
+    let identity = read_inquiry(&transport, cancel)
         .ok()
         .map(|i| (i.vendor, i.product, i.revision));
     let label = identity
@@ -717,9 +769,10 @@ pub fn run_auto(drive: char, args: AutoArgs) -> Result<AutoOutcome, Failure> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let rip_events = events.clone();
     let ports = Ports {
         read_toc: Box::new(|| {
-            let info = probe_toc(&transport, &cancel);
+            let info = probe_toc(&transport, cancel);
             info.toc.value.ok_or_else(|| {
                 Failure::Device(format!(
                     "cannot read the table of contents: {}",
@@ -735,12 +788,16 @@ pub fn run_auto(drive: char, args: AutoArgs) -> Result<AutoOutcome, Failure> {
             fetch_front(url, contact, &Limits::default()).map_err(|e| e.to_string())
         }),
         scan: Box::new(|toc, path, overwrite| {
-            crate::subchannel_cmd::scan_and_save(&transport, &cancel, toc, Some(path), overwrite)
+            crate::subchannel_cmd::scan_and_save(&transport, cancel, toc, Some(path), overwrite)
         }),
         rip: Box::new(|a| {
-            let all = crate::rip_cmd::run_all(drive, a)?;
+            let all = crate::rip_cmd::run_all_with(drive, a, rip_events.clone(), cancel)?;
+            if print_report {
+                print!("{}", crate::rip_cmd::render_all(&all));
+            }
             Ok(rip_summary(&all))
         }),
+        events,
         generated_utc: format_utc(now),
         tool_name: tool.name,
         tool_version: tool.version,
@@ -810,6 +867,7 @@ mod tests {
             flac_level: 8,
             accuraterip_entry: None,
             ctdb_response: None,
+            no_lookup: false,
         }
     }
 
@@ -895,6 +953,7 @@ mod tests {
                 *spy.rip_args.borrow_mut() = Some(a.clone());
                 rip_result.take().unwrap_or_else(|| Ok(good_rip(out)))
             }),
+            events: crate::events::discard_sink(),
             generated_utc: "2026-11-04T10:00:00Z".to_string(),
             tool_name: "discovery".to_string(),
             tool_version: "0.1.0".to_string(),
@@ -1148,5 +1207,67 @@ mod tests {
         assert_eq!(o, Some(7));
         assert!(!validated, "an offset nobody validated stays unvalidated");
         assert!(!resolve_offset(None, None).1);
+    }
+
+    #[test]
+    fn the_caller_can_leave_the_lookup_out_even_online() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            no_lookup: true,
+            no_cover: true,
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            mb_answer: Some(answer()),
+            ..Fakes::default()
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(spy.mb_requests.get(), 0, "{}", out.text);
+        assert!(out.text.contains("handled by the caller"), "{}", out.text);
+        assert!(!album_path(&dir).exists());
+        assert_eq!(spy.rips.get(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn steps_are_reported_as_they_happen_and_the_summary_is_handed_back() {
+        let dir = scratch();
+        let meta = dir.join("m.json");
+        fs::write(&meta, "{}").unwrap();
+        let spy = Spy::default();
+        let (sink, seen) = crate::events::collecting_sink();
+        let mut p = ports(&spy, &dir, Fakes::default());
+        p.events = sink;
+        let a = AutoArgs {
+            metadata: Some(meta),
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let out = run_with(a, p).unwrap();
+        let steps: Vec<(String, String)> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Step { name, state, .. } => Some((name.clone(), state.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            steps.first(),
+            Some(&("disc".to_string(), "started".to_string()))
+        );
+        assert!(
+            steps.contains(&("rip".to_string(), "done".to_string())),
+            "{steps:?}"
+        );
+        let summary = out.summary.expect("tracks were ripped");
+        assert_eq!(summary.state, "securely_extracted_not_database_verified");
+        assert!(out.summary_path.unwrap().ends_with("disc-summary.json"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

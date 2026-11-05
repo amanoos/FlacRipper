@@ -24,6 +24,15 @@ pub enum Event {
     Retry { track: u8, lba: u32 },
     /// The track is being made into a FLAC file and decoded again to check it.
     Encoding { track: u8 },
+    /// A step of a whole-disc run changed state: `started`, `done`, `skipped`, `needs_choice` or
+    /// `failed`, with the step's own words.
+    Step {
+        name: String,
+        state: String,
+        detail: String,
+    },
+    /// A track finished with this status (the rip log's word for it).
+    TrackDone { track: u8, status: String },
     /// Anything else worth telling the person (a request about to be sent, a step skipped).
     Note(String),
 }
@@ -97,6 +106,8 @@ impl TextFormatter {
             Event::Encoding { track } => Some(format!(
                 "Encoding track {track} to FLAC and decoding it again to check it..."
             )),
+            // The command line reports steps and finished tracks in its own summary.
+            Event::Step { .. } | Event::TrackDone { .. } => None,
             Event::Note(text) => Some(text.clone()),
         }
     }
@@ -202,6 +213,22 @@ mod tests {
         assert!(f.format(&pass(1, 10, 10)).is_none());
         f.format(&start);
         assert!(f.format(&pass(1, 10, 10)).is_some());
+    }
+
+    #[test]
+    fn steps_and_finished_tracks_have_no_line_of_their_own() {
+        let mut f = TextFormatter::new();
+        let step = Event::Step {
+            name: "rip".into(),
+            state: "started".into(),
+            detail: String::new(),
+        };
+        assert_eq!(f.format(&step), None);
+        let done = Event::TrackDone {
+            track: 1,
+            status: "secure".into(),
+        };
+        assert_eq!(f.format(&done), None);
     }
 
     #[test]
