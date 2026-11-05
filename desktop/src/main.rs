@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_core::ipc::{handle, DriveBackend};
+use app_core::ipc::{handle_with, DriveBackend, Emit};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -70,7 +70,12 @@ fn main() {
             let backend = backend.clone();
             // Drive access can take seconds; never on the window's thread.
             std::thread::spawn(move || {
-                let reply = handle(backend.as_ref(), &body);
+                // A running rip pushes its events through the same channel as replies.
+                let events = proxy.clone();
+                let emit: Emit = Arc::new(move |text| {
+                    let _ = events.send_event(UserEvent::Reply(text));
+                });
+                let reply = handle_with(backend.as_ref(), &body, &emit);
                 let _ = proxy.send_event(UserEvent::Reply(reply));
             });
         })

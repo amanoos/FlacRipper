@@ -7,12 +7,19 @@
 //! cannot.
 //!
 //! Protocol version 1: `list_drives`, `read_disc`, `get_settings`, `set_settings`, `plan_lookup`,
-//! `lookup` and `choose_names`. See `docs/ipc-protocol.md`.
+//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel` and `open_folder`; and the events a
+//! running job pushes to the page. See `docs/ipc-protocol.md`.
 
 use drive_discovery::Toc;
 use musicbrainz::Candidate;
 use serde_json::{json, Map, Value};
 
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use crate::auto_cmd::{self, AutoArgs, AutoOutcome};
+use crate::events::{Event, EventSink};
+use crate::jobs::{throttled, JobRunner};
 use crate::names;
 use crate::settings::{Settings, SettingsStore, Update};
 
@@ -124,8 +131,39 @@ pub struct ChosenView {
     pub tracks: Vec<(u8, String)>,
 }
 
+/// Sends one JSON text to the page (an event of a running job).
+pub type Emit = Arc<dyn Fn(String) + Send + Sync>;
+
+/// What the person chose on the Rip screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobOptions {
+    pub drive: char,
+    pub flac_level: u8,
+    pub cover: bool,
+    pub cue: bool,
+    pub subchannel: bool,
+}
+
+/// What a rip would do and send, shown before it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RipPlanView {
+    /// Network requests the rip would send: host and purpose. Empty when it sends none.
+    pub requests: Vec<(String, String)>,
+    /// Names chosen earlier are used (tags, file names, CUE sheet).
+    pub uses_names: bool,
+    pub notes: Vec<String>,
+}
+
 /// Where answers come from: the real drives, or a fake in a test.
 pub trait Backend {
+    fn plan_rip(&self, letter: char, cover: bool) -> Result<RipPlanView, String>;
+    /// Start the rip in the background and return at once; progress and the end arrive as
+    /// events through `emit`. Refused while another rip runs.
+    fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String>;
+    /// Ask the running rip to stop. False when none is running.
+    fn cancel_job(&self) -> bool;
+    /// Show the last finished rip's folder to the person.
+    fn open_folder(&self) -> Result<String, String>;
     fn settings(&self) -> Result<Settings, String>;
     fn set_settings(&self, update: Update) -> Result<Settings, String>;
     /// Ask MusicBrainz about the disc in the drive (one request, or none if the answer is
@@ -194,6 +232,81 @@ fn chosen_json(c: &ChosenView) -> Value {
     })
 }
 
+/// An event of a running job as the text the page receives. Events carry no `id`.
+pub fn event_json(event: &Event) -> String {
+    let mut value = match event {
+        Event::TrackStart {
+            track,
+            first_lba,
+            last_lba,
+            sectors,
+        } => json!({"event": "track_start", "track": track, "first_lba": first_lba,
+                    "last_lba": last_lba, "sectors": sectors}),
+        Event::Pass {
+            track,
+            pass,
+            done,
+            total,
+        } => {
+            json!({"event": "progress", "track": track, "pass": pass, "done": done, "total": total})
+        }
+        Event::Retry { track, lba } => json!({"event": "retry", "track": track, "lba": lba}),
+        Event::Encoding { track } => json!({"event": "encoding", "track": track}),
+        Event::Step {
+            name,
+            state,
+            detail,
+        } => json!({"event": "step", "name": name, "state": state, "detail": detail}),
+        Event::TrackDone { track, status } => {
+            json!({"event": "track_done", "track": track, "status": status})
+        }
+        Event::Note(text) => json!({"event": "note", "text": text}),
+    };
+    value["v"] = json!(PROTOCOL_VERSION);
+    value.to_string()
+}
+
+/// The last event of a rip that ran: the disc state and what was written, or why it stopped.
+pub fn end_json(out: &AutoOutcome) -> String {
+    match (&out.summary, &out.summary_path) {
+        (Some(summary), path) => json!({
+            "v": PROTOCOL_VERSION,
+            "event": "finished",
+            "state": summary.state,
+            "state_text": summary.state_text,
+            "exit_code": out.exit_code,
+            "summary_path": path.as_ref().map(|p| p.display().to_string()),
+            "album_dir": path.as_ref().and_then(|p| p.parent()).map(|p| p.display().to_string()),
+            "tracks": summary.tracks.iter().map(|t| json!({
+                "number": t.number, "status": t.status, "flac_ok": t.flac_ok,
+                "database_match": t.database_match, "file": t.file,
+            })).collect::<Vec<_>>(),
+            "steps": summary.steps.iter().map(|s| json!({
+                "name": s.name, "outcome": s.outcome, "detail": s.detail,
+            })).collect::<Vec<_>>(),
+            "requests": summary.requests.iter()
+                .map(|r| json!({"host": r.host, "purpose": r.purpose}))
+                .collect::<Vec<_>>(),
+            "offset_validated": summary.offset_validated,
+            "note": summary.note,
+        })
+        .to_string(),
+        (None, _) => stopped_json(
+            if out.exit_code == 2 {
+                "needs_choice"
+            } else {
+                "failed"
+            },
+            out.end_message.as_deref().unwrap_or(out.text.trim()),
+        ),
+    }
+}
+
+/// The last event of a rip that did not produce a disc summary.
+pub fn stopped_json(kind: &str, message: &str) -> String {
+    json!({"v": PROTOCOL_VERSION, "event": "stopped", "kind": kind, "message": message}).to_string()
+}
+
 fn reply_ok(id: u64, result: Value) -> String {
     json!({"v": PROTOCOL_VERSION, "id": id, "ok": true, "result": result}).to_string()
 }
@@ -219,8 +332,15 @@ fn only_keys(object: &Map<String, Value>, allowed: &[&str]) -> Result<(), String
     }
 }
 
-/// Answer one request. Always returns a reply, never panics on bad input.
+/// Answer one request, with no way to push events (the job requests are refused to start
+/// nothing: use [`handle_with`] when a page is listening).
 pub fn handle(backend: &dyn Backend, text: &str) -> String {
+    handle_with(backend, text, &(Arc::new(|_| {}) as Emit))
+}
+
+/// Answer one request. Always returns a reply, never panics on bad input. A running job's
+/// events go to `emit`.
+pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
     if text.len() > MAX_REQUEST_BYTES {
         return reply_err(None, "the request is too large");
     }
@@ -361,6 +481,112 @@ pub fn handle(backend: &dyn Backend, text: &str) -> String {
                 Err(e) => reply_err(Some(id), &e),
             }
         }
+        "plan_rip" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "cover"]) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "plan_rip needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let Some(cover) = object.get("cover").and_then(Value::as_bool) else {
+                return reply_err(Some(id), "cover must be true or false");
+            };
+            match backend.plan_rip(letter, cover) {
+                Ok(p) => reply_ok(
+                    id,
+                    json!({
+                        "requests": p.requests.iter()
+                            .map(|(h, why)| json!({"host": h, "purpose": why}))
+                            .collect::<Vec<_>>(),
+                        "uses_names": p.uses_names,
+                        "notes": p.notes,
+                    }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "start" => {
+            if let Err(e) = only_keys(
+                &object,
+                &[
+                    "v",
+                    "id",
+                    "type",
+                    "drive",
+                    "flac_level",
+                    "cover",
+                    "cue",
+                    "subchannel",
+                    "confirmed",
+                ],
+            ) {
+                return reply_err(Some(id), &e);
+            }
+            let flag = |key: &str| {
+                object
+                    .get(key)
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| format!("{key} must be true or false"))
+            };
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "start needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let flac_level = match object.get("flac_level").and_then(Value::as_u64) {
+                Some(l) if l <= 8 => l as u8,
+                _ => return reply_err(Some(id), "flac_level must be a number from 0 to 8"),
+            };
+            let (cover, cue, subchannel) = match (flag("cover"), flag("cue"), flag("subchannel")) {
+                (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return reply_err(Some(id), &e),
+            };
+            match object.get("confirmed") {
+                None | Some(Value::Bool(_)) => {}
+                Some(_) => return reply_err(Some(id), "confirmed must be true or false"),
+            }
+            // A rip that sends a request (the cover) starts only after the person has seen it.
+            if cover && object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "a rip with a cover needs confirmed:true after the person has seen the requests",
+                );
+            }
+            let options = JobOptions {
+                drive: letter,
+                flac_level,
+                cover,
+                cue,
+                subchannel,
+            };
+            match backend.start_job(options, emit.clone()) {
+                Ok(()) => reply_ok(id, json!({ "started": true })),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "cancel" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            reply_ok(id, json!({ "cancelled": backend.cancel_job() }))
+        }
+        "open_folder" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            match backend.open_folder() {
+                Ok(path) => reply_ok(id, json!({ "opened": path })),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
         _ => reply_err(Some(id), "unknown request type"),
     }
 }
@@ -370,11 +596,18 @@ pub fn handle(backend: &dyn Backend, text: &str) -> String {
 /// The real backend: Windows' optical drives through the same code the command line uses.
 pub struct DriveBackend {
     store: SettingsStore,
+    runner: JobRunner,
+    /// The folder of the last finished rip, for the "open folder" button.
+    last_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl DriveBackend {
     pub fn new(store: SettingsStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            runner: JobRunner::new(),
+            last_dir: Arc::new(Mutex::new(None)),
+        }
     }
 
     /// The per-user settings file (`%APPDATA%\FlacRipper\settings.json`).
@@ -401,6 +634,118 @@ fn identity_of(transport: &mmc_transport::SptiTransport) -> Option<(String, Stri
 }
 
 impl Backend for DriveBackend {
+    fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
+        let settings = self.store.load()?;
+        let uses_names = std::path::Path::new(&settings.out_dir)
+            .join(names::ALBUM_FILE)
+            .is_file();
+        let mut requests = Vec::new();
+        let mut notes = Vec::new();
+        if cover && uses_names {
+            requests.push((
+                "coverartarchive.org".to_string(),
+                "one front-cover lookup for the chosen release (it may redirect to archive.org); \
+                 your contact goes in the request header"
+                    .to_string(),
+            ));
+            if settings.contact.is_none() {
+                notes
+                    .push("The cover needs your contact: set it under Settings first.".to_string());
+            }
+        } else if cover {
+            notes.push(
+                "No cover will be fetched: no names were chosen, and the cover comes from the \
+                 chosen MusicBrainz release."
+                    .to_string(),
+            );
+        }
+        if !uses_names {
+            notes.push(
+                "No names were chosen: the files get plain track numbers and no CUE sheet."
+                    .to_string(),
+            );
+        }
+        Ok(RipPlanView {
+            requests,
+            uses_names,
+            notes,
+        })
+    }
+
+    fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String> {
+        let settings = self.store.load()?;
+        let out_dir = PathBuf::from(&settings.out_dir);
+        let album = out_dir.join(names::ALBUM_FILE);
+        let uses_names = album.is_file();
+        let cover = options.cover && uses_names;
+        let contact = if cover {
+            let given = settings.contact.clone().ok_or_else(|| {
+                "set your contact in Settings first: the cover lookup needs it. Nothing was sent."
+                    .to_string()
+            })?;
+            musicbrainz_fetch::Contact::new(&given)
+                .map_err(|e| format!("the saved contact is not usable: {e}. Nothing was sent."))?;
+            Some(given)
+        } else {
+            None
+        };
+        let args = AutoArgs {
+            out: out_dir,
+            overwrite: false,
+            online: cover,
+            contact,
+            metadata: uses_names.then_some(album),
+            cd_text: false,
+            pick: None,
+            no_cover: !cover,
+            no_subchannel: !options.subchannel,
+            no_cue: !options.cue,
+            dry_run: false,
+            offset: None,
+            max_reads: 8,
+            flac_level: options.flac_level,
+            accuraterip_entry: None,
+            ctdb_response: None,
+            no_lookup: true,
+        };
+        let drive = options.drive;
+        let last_dir = self.last_dir.clone();
+        self.runner.start(move |cancel| {
+            let to_page = emit.clone();
+            let sink: EventSink = throttled(Arc::new(move |e: &Event| to_page(event_json(e))));
+            let end = match auto_cmd::run_auto_with(drive, args, sink, &cancel, false) {
+                Ok(out) => {
+                    if let Some(dir) = out.summary_path.as_ref().and_then(|p| p.parent()) {
+                        if let Ok(mut slot) = last_dir.lock() {
+                            *slot = Some(dir.to_path_buf());
+                        }
+                    }
+                    end_json(&out)
+                }
+                Err(f) => stopped_json("failed", &f.to_string()),
+            };
+            emit(end);
+        })
+    }
+
+    fn cancel_job(&self) -> bool {
+        self.runner.cancel()
+    }
+
+    fn open_folder(&self) -> Result<String, String> {
+        let dir = self
+            .last_dir
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or_else(|| "nothing has been ripped in this session yet".to_string())?;
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+        Ok(dir.display().to_string())
+    }
+
     fn settings(&self) -> Result<Settings, String> {
         self.store.load()
     }
@@ -485,6 +830,8 @@ mod tests {
         lookups: Cell<u32>,
         chosen: Cell<Option<usize>>,
         settings: RefCell<Settings>,
+        started: RefCell<Vec<JobOptions>>,
+        cancels: Cell<u32>,
     }
 
     impl Fake {
@@ -492,6 +839,8 @@ mod tests {
             Fake {
                 lookups: Cell::new(0),
                 chosen: Cell::new(None),
+                started: RefCell::new(Vec::new()),
+                cancels: Cell::new(0),
                 settings: RefCell::new(Settings {
                     out_dir: "C:\\Music".into(),
                     contact: None,
@@ -501,6 +850,32 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn plan_rip(&self, _letter: char, cover: bool) -> Result<RipPlanView, String> {
+            Ok(RipPlanView {
+                requests: if cover {
+                    vec![("coverartarchive.org".into(), "one cover lookup".into())]
+                } else {
+                    vec![]
+                },
+                uses_names: true,
+                notes: vec![],
+            })
+        }
+        fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String> {
+            if !self.started.borrow().is_empty() {
+                return Err("a rip is already running".into());
+            }
+            self.started.borrow_mut().push(options);
+            emit(r#"{"v":1,"event":"note","text":"started"}"#.to_string());
+            Ok(())
+        }
+        fn cancel_job(&self) -> bool {
+            self.cancels.set(self.cancels.get() + 1);
+            !self.started.borrow().is_empty()
+        }
+        fn open_folder(&self) -> Result<String, String> {
+            Err("nothing has been ripped in this session yet".into())
+        }
         fn settings(&self) -> Result<Settings, String> {
             Ok(self.settings.borrow().clone())
         }
@@ -809,5 +1184,210 @@ mod tests {
             assert_eq!(reply_with(&fresh, text)["ok"], false, "{text}");
             assert_eq!(fresh.chosen.get(), None, "{text}");
         }
+    }
+
+    // ---- the rip requests and events ----
+
+    fn start_text(extra: &str) -> String {
+        format!(
+            r#"{{"v":1,"id":1,"type":"start","drive":"G","flac_level":8,"cover":false,"cue":true,"subchannel":true{extra}}}"#
+        )
+    }
+
+    #[test]
+    fn a_rip_without_a_cover_starts_and_the_events_reach_the_page() {
+        let fake = Fake::new();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = seen.clone();
+        let emit: Emit = Arc::new(move |t| kept.lock().unwrap().push(t));
+        let reply: Value =
+            serde_json::from_str(&handle_with(&fake, &start_text(""), &emit)).unwrap();
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["result"]["started"], true);
+        assert_eq!(
+            fake.started.borrow()[0],
+            JobOptions {
+                drive: 'G',
+                flac_level: 8,
+                cover: false,
+                cue: true,
+                subchannel: true
+            }
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_rip_with_a_cover_needs_confirmed_true() {
+        for extra in [
+            "",
+            r#","confirmed":false"#,
+            r#","confirmed":"true""#,
+            r#","confirmed":1"#,
+        ] {
+            let fake = Fake::new();
+            let text = start_text(extra).replace(r#""cover":false"#, r#""cover":true"#);
+            let r = reply_with(&fake, &text);
+            assert_eq!(r["ok"], false, "{extra}");
+            assert!(fake.started.borrow().is_empty(), "{extra} started a rip");
+        }
+        let fake = Fake::new();
+        let text =
+            start_text(r#","confirmed":true"#).replace(r#""cover":false"#, r#""cover":true"#);
+        assert_eq!(reply_with(&fake, &text)["ok"], true);
+        assert!(fake.started.borrow()[0].cover);
+    }
+
+    #[test]
+    fn bad_start_requests_are_refused_and_start_nothing() {
+        for text in [
+            r#"{"v":1,"id":1,"type":"start","drive":"G"}"#,
+            r#"{"v":1,"id":1,"type":"start","drive":"G","flac_level":9,"cover":false,"cue":true,"subchannel":true}"#,
+            r#"{"v":1,"id":1,"type":"start","drive":"G","flac_level":-1,"cover":false,"cue":true,"subchannel":true}"#,
+            r#"{"v":1,"id":1,"type":"start","drive":"G","flac_level":8,"cover":"no","cue":true,"subchannel":true}"#,
+            r#"{"v":1,"id":1,"type":"start","drive":"G","flac_level":8,"cover":false,"cue":true}"#,
+            r#"{"v":1,"id":1,"type":"start","flac_level":8,"cover":false,"cue":true,"subchannel":true}"#,
+            r#"{"v":1,"id":1,"type":"start","drive":"G","flac_level":8,"cover":false,"cue":true,"subchannel":true,"overwrite":true}"#,
+        ] {
+            let fake = Fake::new();
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+            assert!(fake.started.borrow().is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_second_start_is_refused_by_the_backend() {
+        let fake = Fake::new();
+        assert_eq!(reply_with(&fake, &start_text(""))["ok"], true);
+        let r = reply_with(&fake, &start_text(""));
+        assert_eq!(r["ok"], false);
+        assert!(r["error"].as_str().unwrap().contains("already running"));
+    }
+
+    #[test]
+    fn the_plan_lists_the_cover_request_only_when_a_cover_is_wanted() {
+        let fake = Fake::new();
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":true}"#,
+        );
+        assert_eq!(r["result"]["requests"][0]["host"], "coverartarchive.org");
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"plan_rip","drive":"G","cover":false}"#,
+        );
+        assert_eq!(r["result"]["requests"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            reply_with(&fake, r#"{"v":1,"id":1,"type":"plan_rip","drive":"G"}"#)["ok"],
+            false
+        );
+    }
+
+    #[test]
+    fn cancel_and_open_folder_pass_through() {
+        let fake = Fake::new();
+        let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"cancel"}"#);
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["result"]["cancelled"], false);
+        assert_eq!(fake.cancels.get(), 1);
+        let r = reply_with(&fake, r#"{"v":1,"id":2,"type":"open_folder"}"#);
+        assert_eq!(r["ok"], false);
+        assert!(reply_with(&fake, r#"{"v":1,"id":3,"type":"cancel","x":1}"#)["ok"] == false);
+    }
+
+    #[test]
+    fn events_become_id_less_json_messages() {
+        let one = |e: &Event| serde_json::from_str::<Value>(&event_json(e)).unwrap();
+        let p = one(&Event::Pass {
+            track: 2,
+            pass: 1,
+            done: 5,
+            total: 10,
+        });
+        assert_eq!(p["event"], "progress");
+        assert_eq!(
+            (p["track"].as_u64(), p["done"].as_u64(), p["total"].as_u64()),
+            (Some(2), Some(5), Some(10))
+        );
+        assert!(p.get("id").is_none());
+        assert_eq!(p["v"], 1);
+        let s = one(&Event::Step {
+            name: "rip".into(),
+            state: "started".into(),
+            detail: String::new(),
+        });
+        assert_eq!(s["event"], "step");
+        assert_eq!(
+            one(&Event::TrackDone {
+                track: 1,
+                status: "secure".into()
+            })["status"],
+            "secure"
+        );
+        assert_eq!(one(&Event::Encoding { track: 3 })["event"], "encoding");
+        assert_eq!(one(&Event::Retry { track: 1, lba: 9 })["lba"], 9);
+        assert_eq!(one(&Event::Note("hi".into()))["text"], "hi");
+        let t = one(&Event::TrackStart {
+            track: 1,
+            first_lba: 0,
+            last_lba: 9,
+            sectors: 10,
+        });
+        assert_eq!(t["event"], "track_start");
+    }
+
+    #[test]
+    fn the_end_of_a_rip_is_a_finished_or_a_stopped_event() {
+        use workflow::{DiscSummary, SummaryInput, TrackEntry};
+        let summary = DiscSummary::build(SummaryInput {
+            tool_name: "discovery".into(),
+            tool_version: "0.1.0".into(),
+            generated_utc: "2026-11-04T10:00:00Z".into(),
+            drive: "ACME".into(),
+            offset_validated: false,
+            audio_tracks_expected: 1,
+            run_status: "completed".into(),
+            tracks: vec![TrackEntry {
+                number: 1,
+                status: "secure".into(),
+                flac_ok: true,
+                database_match: false,
+                file: "01.flac".into(),
+            }],
+            steps: vec![],
+            requests: vec![],
+        });
+        let out = AutoOutcome {
+            text: String::new(),
+            exit_code: 0,
+            summary: Some(summary),
+            summary_path: Some(PathBuf::from("D:\\Rips\\Band\\Album\\disc-summary.json")),
+            end_message: None,
+        };
+        let v: Value = serde_json::from_str(&end_json(&out)).unwrap();
+        assert_eq!(v["event"], "finished");
+        assert_eq!(v["state"], "securely_extracted_not_database_verified");
+        assert_eq!(v["state_text"], "Securely extracted, not database verified");
+        assert_eq!(v["tracks"][0]["status"], "secure");
+        assert!(v["album_dir"].as_str().unwrap().ends_with("Album"));
+
+        let stopped = AutoOutcome {
+            text: "[failed] rip: x".into(),
+            exit_code: 2,
+            summary: None,
+            summary_path: None,
+            end_message: Some("output already exists".into()),
+        };
+        let v: Value = serde_json::from_str(&end_json(&stopped)).unwrap();
+        assert_eq!(v["event"], "stopped");
+        assert_eq!(v["kind"], "needs_choice");
+        assert_eq!(v["message"], "output already exists");
+        let failed = AutoOutcome {
+            exit_code: 3,
+            end_message: None,
+            ..stopped
+        };
+        let v: Value = serde_json::from_str(&end_json(&failed)).unwrap();
+        assert_eq!(v["kind"], "failed");
     }
 }

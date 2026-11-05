@@ -570,6 +570,8 @@ pub struct AutoOutcome {
     /// The disc summary, when tracks were ripped, and the file it was written to.
     pub summary: Option<DiscSummary>,
     pub summary_path: Option<PathBuf>,
+    /// Why the run stopped early (a choice is needed, or a step failed), in the step's words.
+    pub end_message: Option<String>,
 }
 
 fn track_summary_exit(ctx: &Ctx<'_>) -> u8 {
@@ -616,6 +618,7 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
             exit_code: 0,
             summary: None,
             summary_path: None,
+            end_message: None,
         });
     }
 
@@ -670,6 +673,12 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         text.push_str("\nNo track was ripped, so no disc summary was written.\n");
     }
 
+    let end_message = match &report.end {
+        workflow::End::NeedsChoice { message, .. } | workflow::End::Failed { message, .. } => {
+            Some(message.clone())
+        }
+        workflow::End::Completed => None,
+    };
     let exit_code = match report.exit_code() {
         0 => track_summary_exit(&ctx),
         code => code,
@@ -679,6 +688,7 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         exit_code,
         summary: summary_out,
         summary_path,
+        end_message,
     })
 }
 
