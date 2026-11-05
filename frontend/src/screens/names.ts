@@ -1,0 +1,156 @@
+// The Names and Settings screens. Names come from MusicBrainz only after the person has seen
+// exactly which requests will be sent and agreed. All text goes in as text, never as markup.
+
+import type { CandidateView, ChosenView, PlanView, SettingsView } from "../bridge";
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text?: string,
+  attrs: Record<string, string> = {},
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+function button(text: string, onClick: () => void): HTMLButtonElement {
+  const b = el("button", text, { type: "button" });
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** The confirmation: what would be sent and where. Nothing has been sent when this is shown. */
+export function renderPlan(
+  into: HTMLElement,
+  plan: PlanView,
+  onConfirm: () => void,
+  onCancel: () => void,
+): void {
+  const list = el("ul");
+  for (const r of plan.requests) {
+    list.append(el("li", `${r.host}: ${r.purpose}`));
+  }
+  const parts: HTMLElement[] = [
+    el("h3", "Look this disc up online?"),
+    el("p", "These requests would be sent, and nothing else:"),
+    list,
+  ];
+  if (plan.contact_set) {
+    parts.push(
+      el(
+        "p",
+        "Your contact (from Settings) goes in the request header, because MusicBrainz asks every program to identify itself.",
+        { class: "note" },
+      ),
+      button("Send these requests", onConfirm),
+    );
+  } else {
+    parts.push(
+      el(
+        "p",
+        "No contact is set. MusicBrainz asks every program to give one; enter yours under Settings first. Nothing will be sent until then.",
+        { class: "note" },
+      ),
+    );
+  }
+  parts.push(button("Cancel", onCancel));
+  into.replaceChildren(...parts);
+}
+
+function detail(c: CandidateView): string {
+  const bits = [
+    c.date,
+    c.country,
+    c.format,
+    c.disc_total > 1 ? `disc ${c.disc} of ${c.disc_total}` : null,
+    `${c.track_count} tracks`,
+    c.barcode ? `barcode ${c.barcode}` : null,
+  ].filter((s): s is string => s !== null && s !== "");
+  return bits.join(" · ");
+}
+
+export function renderCandidates(
+  into: HTMLElement,
+  candidates: CandidateView[],
+  onChoose: (index: number) => void,
+): void {
+  if (candidates.length === 0) {
+    into.replaceChildren(
+      el(
+        "p",
+        "MusicBrainz lists no release for this disc. That is normal: nobody may have added it yet.",
+      ),
+    );
+    return;
+  }
+  const list = el("ol", undefined, { class: "candidates" });
+  for (const c of candidates) {
+    const item = el("li");
+    item.append(el("strong", `${c.artist} - ${c.title}`), el("div", detail(c)));
+    if (c.labels.length > 0) item.append(el("div", c.labels.join(", "), { class: "note" }));
+    if (c.approximate) {
+      item.append(
+        el("div", "This is an approximate match: no medium carries this disc's ID.", {
+          class: "warning",
+        }),
+      );
+    }
+    item.append(button("Use this release", () => onChoose(c.index)));
+    list.append(item);
+  }
+  into.replaceChildren(
+    el("h3", `${candidates.length} release${candidates.length === 1 ? "" : "s"} listed`),
+    list,
+  );
+}
+
+export function renderChosen(into: HTMLElement, chosen: ChosenView): void {
+  const list = el("ol");
+  for (const t of chosen.tracks) list.append(el("li", t.title));
+  into.replaceChildren(
+    el("h3", `${chosen.artist} - ${chosen.title}`),
+    list,
+    el("p", chosen.note, { class: "note" }),
+  );
+}
+
+export function renderSettings(
+  into: HTMLElement,
+  settings: SettingsView,
+  onSave: (values: { out_dir: string; contact: string }) => void,
+): void {
+  const form = el("form");
+  const folder = el("input", undefined, {
+    id: "setting-out-dir",
+    type: "text",
+    name: "out_dir",
+    autocomplete: "off",
+  });
+  folder.value = settings.out_dir;
+  const contact = el("input", undefined, {
+    id: "setting-contact",
+    type: "text",
+    name: "contact",
+    autocomplete: "off",
+    placeholder: "Your name, https://your-page or an e-mail",
+  });
+  contact.value = settings.contact ?? "";
+  form.append(
+    el("label", "Output folder", { for: "setting-out-dir" }),
+    folder,
+    el("label", "Contact for MusicBrainz", { for: "setting-contact" }),
+    contact,
+    el(
+      "p",
+      "MusicBrainz asks every program to identify itself. The contact is saved in your per-user settings file only, never in a rip log, a summary or the output folder, and is sent only in lookups you confirm.",
+      { class: "note" },
+    ),
+    el("button", "Save settings", { type: "submit" }),
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    onSave({ out_dir: folder.value, contact: contact.value });
+  });
+  into.replaceChildren(form);
+}

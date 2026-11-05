@@ -1,8 +1,25 @@
-// Starts the page: connects the bridge to the host, lists the drives and shows the disc in the
-// chosen one. Presentation only; every fact on screen comes from the engine in a reply.
+// Starts the page: connects the bridge to the host, lists the drives, shows the disc in the
+// chosen one, and runs the Names and Settings screens. Presentation only; every fact on screen
+// comes from the engine in a reply. The page asks for an online lookup only in two steps: it
+// first asks the engine what would be sent and shows that, and sends the lookup (with
+// confirmed:true) only when the person presses the button that says so.
 
-import { Bridge, type DiscView, type DriveView } from "./bridge";
+import {
+  Bridge,
+  type CandidateView,
+  type ChosenView,
+  type DiscView,
+  type DriveView,
+  type PlanView,
+  type SettingsView,
+} from "./bridge";
 import { renderDisc, renderDrives } from "./screens/disc";
+import {
+  renderCandidates,
+  renderChosen,
+  renderPlan,
+  renderSettings,
+} from "./screens/names";
 
 declare global {
   interface Window {
@@ -17,26 +34,87 @@ function byId(id: string): HTMLElement {
   return node;
 }
 
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 export async function start(bridge: Bridge): Promise<void> {
   const status = byId("status");
   const drivesBox = byId("drives");
   const discBox = byId("disc");
+  const namesBox = byId("names");
+  const settingsBox = byId("settings");
   let selected: string | null = null;
 
   const say = (text: string) => {
     status.textContent = text;
   };
 
+  // ---- names ----
+
+  function offerLookup(letter: string): void {
+    const ask = document.createElement("button");
+    ask.type = "button";
+    ask.textContent = "Look up names online ...";
+    ask.addEventListener("click", () => void showPlan(letter));
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent =
+      "Nothing is sent until you have seen the request and agreed. Without names the tracks get plain numbers.";
+    namesBox.replaceChildren(ask, note);
+  }
+
+  async function showPlan(letter: string): Promise<void> {
+    try {
+      const plan = await bridge.request<PlanView>("plan_lookup", { drive: letter });
+      renderPlan(
+        namesBox,
+        plan,
+        () => void lookup(letter),
+        () => offerLookup(letter),
+      );
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function lookup(letter: string): Promise<void> {
+    say("Asking MusicBrainz ...");
+    try {
+      const { candidates } = await bridge.request<{ candidates: CandidateView[] }>("lookup", {
+        drive: letter,
+        confirmed: true,
+      });
+      renderCandidates(namesBox, candidates, (index) => void choose(letter, index));
+      say("MusicBrainz answered.");
+    } catch (e) {
+      say(message(e));
+      offerLookup(letter);
+    }
+  }
+
+  async function choose(letter: string, index: number): Promise<void> {
+    try {
+      const chosen = await bridge.request<ChosenView>("choose_names", { drive: letter, index });
+      renderChosen(namesBox, chosen);
+      say("Names kept as a draft for the rip.");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  // ---- disc ----
+
   async function showDisc(letter: string): Promise<void> {
     selected = letter;
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
+    namesBox.replaceChildren();
     try {
       const disc = await bridge.request<DiscView>("read_disc", { drive: letter });
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
+      if (disc.state !== "data") offerLookup(letter);
     } catch (e) {
-      say(`${letter}: ${e instanceof Error ? e.message : String(e)}`);
+      say(`${letter}: ${message(e)}`);
     }
   }
 
@@ -53,12 +131,34 @@ export async function start(bridge: Bridge): Promise<void> {
       if (first) await showDisc(first.letter);
       else say("No optical drive was found.");
     } catch (e) {
-      say(e instanceof Error ? e.message : String(e));
+      say(message(e));
+    }
+  }
+
+  // ---- settings ----
+
+  async function showSettings(): Promise<void> {
+    try {
+      const current = await bridge.request<SettingsView>("get_settings");
+      renderSettings(settingsBox, current, (values) => void saveSettings(values));
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function saveSettings(values: { out_dir: string; contact: string }): Promise<void> {
+    try {
+      const saved = await bridge.request<SettingsView>("set_settings", values);
+      renderSettings(settingsBox, saved, (v) => void saveSettings(v));
+      say("Settings saved.");
+    } catch (e) {
+      say(message(e));
     }
   }
 
   byId("refresh").addEventListener("click", () => void refresh());
   await refresh();
+  await showSettings();
 }
 
 if (typeof window !== "undefined" && window.ipc) {

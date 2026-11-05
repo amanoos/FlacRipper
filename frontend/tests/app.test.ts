@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
+import { start } from "../src/app";
+import { Bridge } from "../src/bridge";
+
+const disc = {
+  state: "audio",
+  tracks: [{ number: 1, is_audio: true, start_lba: 0, length_sectors: 1000 }],
+  leadout_lba: 1000,
+  offset_note: "no offset applied",
+};
+
+const candidates = [
+  {
+    index: 1, approximate: false, release_id: "r1", title: "Album", artist: "Band",
+    date: "1985", country: null, barcode: null, labels: [], format: "CD",
+    disc: 1, disc_total: 1, track_count: 1,
+  },
+];
+
+/** A fake engine: answers each request by type, and keeps what was asked. */
+function engine(contactSet: boolean) {
+  const asked: Array<Record<string, unknown>> = [];
+  const bridge: Bridge = new Bridge({
+    post: (text) => {
+      const req = JSON.parse(text) as Record<string, unknown>;
+      asked.push(req);
+      const result = (r: unknown) => ({ v: 1, id: req["id"], ok: true, result: r });
+      const table: Record<string, unknown> = {
+        list_drives: { drives: [{ letter: "G", vendor: "ACME", product: "CD", revision: "1" }] },
+        read_disc: disc,
+        get_settings: { out_dir: "D:\\Rips", contact: contactSet ? "Me, https://example.org" : null },
+        set_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
+        plan_lookup: {
+          requests: [{ host: "musicbrainz.org", purpose: "one lookup" }],
+          contact_set: contactSet,
+        },
+        lookup: { candidates },
+        choose_names: {
+          album_path: "D:\\Rips\\album.json", title: "Album", artist: "Band", date: null,
+          tracks: [{ number: 1, title: "One" }], note: "A draft, not checked against the disc.",
+        },
+      };
+      const type = req["type"] as string;
+      queueMicrotask(() =>
+        bridge.receive(JSON.stringify(type in table ? result(table[type]) : { v: 1, id: req["id"], ok: false, error: "unknown" })),
+      );
+    },
+  });
+  return { bridge, asked };
+}
+
+function page() {
+  document.body.innerHTML = `
+    <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
+    <div id="names"></div><div id="settings"></div><p id="status"></p>`;
+}
+
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+};
+
+const click = (text: string) => {
+  const b = [...document.querySelectorAll("button")].find((x) => x.textContent?.includes(text));
+  if (!b) throw new Error(`no button "${text}"; page: ${document.body.textContent}`);
+  b.click();
+};
+
+describe("the page flow", () => {
+  beforeEach(page);
+
+  it("reads the drive, the disc and the settings, and sends nothing online by itself", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    const types = asked.map((r) => r["type"]);
+    expect(types).toEqual(["list_drives", "read_disc", "get_settings"]);
+    expect(types).not.toContain("lookup");
+    expect(document.getElementById("names")!.textContent).toContain("online");
+  });
+
+  it("shows the plan first; nothing is looked up until the person sends it", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    click("Look up names online");
+    await flush();
+    expect(asked.map((r) => r["type"])).toContain("plan_lookup");
+    expect(asked.map((r) => r["type"])).not.toContain("lookup");
+    expect(document.getElementById("names")!.textContent).toContain("musicbrainz.org");
+
+    click("Send these requests");
+    await flush();
+    const lookup = asked.find((r) => r["type"] === "lookup")!;
+    expect(lookup["confirmed"]).toBe(true);
+    expect(lookup["drive"]).toBe("G");
+    expect(document.getElementById("names")!.textContent).toContain("Band - Album");
+  });
+
+  it("cancelling the plan sends nothing", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    click("Look up names online");
+    await flush();
+    click("Cancel");
+    await flush();
+    expect(asked.map((r) => r["type"])).not.toContain("lookup");
+    expect(document.getElementById("names")!.textContent).toContain("Look up names online");
+  });
+
+  it("with no contact set, the plan offers no way to send", async () => {
+    const { bridge, asked } = engine(false);
+    await start(bridge);
+    await flush();
+    click("Look up names online");
+    await flush();
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Send"))).toBe(false);
+    expect(asked.map((r) => r["type"])).not.toContain("lookup");
+  });
+
+  it("choosing a release asks the engine to keep it and shows the names", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    click("Look up names online");
+    await flush();
+    click("Send these requests");
+    await flush();
+    click("Use this release");
+    await flush();
+    const choose = asked.find((r) => r["type"] === "choose_names")!;
+    expect(choose).toMatchObject({ drive: "G", index: 1 });
+    expect(document.getElementById("names")!.textContent).toContain("One");
+  });
+
+  it("saving settings sends both values", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    (document.querySelector("form") as HTMLFormElement).dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    const set = asked.find((r) => r["type"] === "set_settings")!;
+    expect(set).toMatchObject({ out_dir: "D:\\Rips", contact: "Me, https://example.org" });
+  });
+});

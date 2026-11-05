@@ -99,6 +99,8 @@ fn main() {
                     "JSON.stringify({title: document.title, \
                       drives: document.querySelectorAll('#drives button').length, \
                       rows: document.querySelectorAll('#disc tbody tr').length, \
+                      names: document.querySelectorAll('#names button').length, \
+                      settings: document.querySelectorAll('#settings input').length, \
                       status: document.getElementById('status').textContent})",
                     move |result| {
                         let _ = done.send_event(UserEvent::Probed(result));

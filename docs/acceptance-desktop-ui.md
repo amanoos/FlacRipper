@@ -18,3 +18,23 @@ Spec: `SPEC-desktop-ui.md`. Filled in task by task; criteria not yet reachable s
 - The release build opens a console window (no `windows_subsystem` yet); packaging (U5) decides that.
 - esbuild's install script was not run by npm (npm 11 asks for approval); the build works without it.
 - Names screen, rip, cancel, result, settings, packaging: not started (U3 to U5).
+
+## U3: names and settings (2026-11-04)
+| Check | Result |
+|---|---|
+| Settings file: defaults when absent (and nothing written), save and read back, empty contact clears, refused changes write nothing, a damaged file is an error and never overwritten, only the two keys, no temp file left | Pass: 6 tests in `crates/app-core/src/settings.rs` |
+| Lookup sends one request and saves the raw answer; a second lookup or a choice reads the saved answer and sends nothing; a failed request saves nothing | Pass: tests in `crates/app-core/src/names.rs` (fake network) |
+| A chosen release becomes an `album.json` the rip's metadata reader accepts; a hand-edited `album.json` is never replaced; bad indexes refused | Pass: same tests |
+| The contact reaches the request header and no file | Pass: `names.rs` test checks every file written; `ipc.rs` tests check the plan and lookup replies |
+| A lookup is refused unless `confirmed` is exactly `true`; nothing is asked without it | Pass: `ipc.rs` test with five wrong spellings of confirmation and a counter |
+| The page asks the engine for the plan first and sends the lookup only when the person presses Send; Cancel sends nothing; no contact means no Send button | Pass: 6 tests in `frontend/tests/app.test.ts` (a fake engine records every request) |
+| Screens render text as text and label their fields | Pass: 9 tests in `frontend/tests/names.test.ts` |
+| Looked at: the built page against a mock engine in the built-in browser (drive and disc, the confirmation with and without a contact, candidates with an approximate warning, the chosen names, the settings form) | Done; layout and wording read correctly in a narrow dark-mode pane |
+| Real window and real engine: settings read through the real settings store, names button and settings fields present (`flacripper --smoke`, DUD1N with the Beethoven disc) | Pass |
+
+## Not demonstrated, and known gaps (U3)
+- **No live MusicBrainz lookup through the app yet.** Every lookup test uses a fake network. A live one needs your go-ahead and a click in the window.
+- The window itself was not screenshotted; the visual check used the same built page in the browser pane, not the WebView2 window.
+- CD-Text and "use a metadata file" as sources of names are not in this screen; they come with the Rip options in U4.
+- The cover request is not part of the confirmation yet (it belongs to the rip step, U4); the confirmation today lists only the MusicBrainz request.
+- The settings file was exercised with fake paths; the real `%APPDATA%\FlacRipper\settings.json` was only read (it does not exist yet), never written, in the smoke run.

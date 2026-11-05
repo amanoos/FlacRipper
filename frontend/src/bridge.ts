@@ -25,6 +25,47 @@ export interface DiscView {
   offset_note: string;
 }
 
+export interface SettingsView {
+  out_dir: string;
+  contact: string | null;
+}
+
+export interface PlannedRequest {
+  host: string;
+  purpose: string;
+}
+
+/** What a lookup would send, shown to the person before anything is sent. */
+export interface PlanView {
+  requests: PlannedRequest[];
+  contact_set: boolean;
+}
+
+export interface CandidateView {
+  index: number;
+  approximate: boolean;
+  release_id: string;
+  title: string;
+  artist: string;
+  date: string | null;
+  country: string | null;
+  barcode: string | null;
+  labels: string[];
+  format: string | null;
+  disc: number;
+  disc_total: number;
+  track_count: number;
+}
+
+export interface ChosenView {
+  album_path: string;
+  title: string;
+  artist: string;
+  date: string | null;
+  tracks: Array<{ number: number; title: string }>;
+  note: string;
+}
+
 export interface Transport {
   post(message: string): void;
 }
