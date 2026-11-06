@@ -324,7 +324,7 @@ mod tests {
         WindowsDeviceInfo {
             letter: 'G',
             instance_id: Some(
-                r"SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&324997BD&0&000400".into(),
+                r"SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&00000000&0&000400".into(),
             ),
             friendly_name: Some("hp HLDS DVDROM DUD1N".into()),
             bus_type: BusType::Sata,

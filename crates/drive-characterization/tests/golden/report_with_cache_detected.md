@@ -35,7 +35,7 @@
 | Driver provider | Microsoft | advertised | Windows device properties (SetupAPI) |
 | Driver date | 2006-06-21 | advertised | Windows device properties (SetupAPI) |
 | Transport | SATA | advertised | Windows storage device descriptor (bus type) |
-| Instance path | SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&324997BD&0&000400 | advertised | Windows device properties (SetupAPI) |
+| Instance path | SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&00000000&0&000400 | advertised | Windows device properties (SetupAPI) |
 
 ## Advertised features
 

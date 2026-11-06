@@ -6,7 +6,7 @@ const INQUIRY: &[u8] = include_bytes!("../../../tests/fixtures/inquiry/synthetic
 fn windows_info() -> WindowsDeviceInfo {
     WindowsDeviceInfo {
         letter: 'G',
-        instance_id: Some(r"SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&324997BD&0&000400".into()),
+        instance_id: Some(r"SCSI\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\4&00000000&0&000400".into()),
         friendly_name: Some("hp HLDS DVDROM DUD1N".into()),
         bus_type: BusType::Sata,
         driver_version: Some("10.0.26100.9711".into()),

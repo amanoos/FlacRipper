@@ -18,7 +18,7 @@
   "media_label": "Clean audio CD, 7 tracks (user-supplied)",
   "drive": {
     "letter": "G",
-    "instance_path": "SCSI\\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\\4&324997BD&0&000400",
+    "instance_path": "SCSI\\CDROM&VEN_HP_HLDS&PROD_DVDROM_DUD1N\\4&00000000&0&000400",
     "transport": {
       "value": "RAID (controller in RAID mode; physical link not reported)",
       "evidence": "advertised",
