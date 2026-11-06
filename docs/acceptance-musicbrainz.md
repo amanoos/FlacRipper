@@ -12,12 +12,12 @@ Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: 
 ## Spec criteria (SPEC-musicbrainz.md)
 | # | Criterion | Result |
 |---|---|---|
-| 1 | The disc ID equals independent computations | Pass for five layouts and for the real disc in the drive. Not yet compared with an ID that MusicBrainz itself shows for a known release |
-| 2 | One request, announced, with a contact; refused without one | Pass (fake fetcher and local server). Not yet exercised against musicbrainz.org |
-| 3 | The answer becomes candidates; several need `--pick`; one is written as a draft | Pass on invented data. **The real answer's shape is unconfirmed** |
-| 4 | The written file passes `metadata-check` and `rip --metadata` | Pass for `parse_metadata`; `metadata-check` and a tagged rip from a MusicBrainz-made file not run |
+| 1 | The disc ID equals independent computations | Pass for five layouts and for the real disc in the drive. **Confirmed by MusicBrainz itself:** the live lookup by this ID returned three releases that list it (second live request). The same release's barcode (`028941381828`) also equals the catalogue number read from the disc's own sub-channel (`0028941381828`, see `docs/acceptance-subchannel.md`), an independent confirmation of the release choice |
+| 2 | One request, announced, with a contact; refused without one | Pass (fake fetcher and local server), and against musicbrainz.org: two owner-approved requests, each announced with its URL; the first was answered HTTP 400 (nothing written), the second succeeded |
+| 3 | The answer becomes candidates; several need `--pick`; one is written as a draft | Pass on invented data and on the real answer: three candidates, nothing written until `--pick 3`; the real answer is kept as a fixture and a test parses it |
+| 4 | The written file passes `metadata-check` and `rip --metadata` | Pass: `metadata-check` accepted `reports/mb-a/album.json`, and rips on the drive used it (`rip --track 3` with the cover, and the full three-track rip with `--subchannel`: all `secure`, FLAC decode-back passed). The tags in those files were not read back with an independent parser in these runs (that was done for a hand-made file in `docs/acceptance-metadata.md`) |
 | 5 | Existing files are never replaced; the contact is in no file | Pass |
-| 6 | Lint, format, workspace tests | Pass (861 tests) |
+| 6 | Lint, format, workspace tests | Pass (861 tests when written; 1115 on 2026-11-05) |
 
 ## Not demonstrated, and known gaps
 - **No real MusicBrainz answer has been read.** Field names come from the documentation. After the first approved lookup its answer is kept as a fixture and the parser is checked against it.
