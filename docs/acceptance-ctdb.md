@@ -36,6 +36,8 @@ The ID layout was found the same way: the cdtoc crate description left the buffe
 | 6 | Lint, format, workspace tests | Pass |
 
 ## Not demonstrated, and known gaps
+**Closed 2026-11-05 at the owner's request. The first live request was made on 2026-11-03 with the owner's go-ahead (a second disc later); `rip --ctdb` followed, and +6 matched on two discs (confidence 32 and 766). Accepted as not demonstrated: the last track's CRC rule (inferred; the last track cannot be ripped at +6 on this drive), discs with data tracks, and a whole-disc comparison in the log (by design the log is per track). The first bullet below (no real response seen) predates the live lookups described further down.**
+
 
 - **The real response format.** The parser follows the shape other clients document (`entry` elements with `confidence`, `crc32`, `trackcrcs`). No real answer from the server has been seen, so the parser, `ctdb-check` and `rip --ctdb-response` have only run on fixtures built from that description. The first live request will test it.
 - **First and last track CRCs.** Middle tracks are plain CRC32 (track 2 of two discs matched the database). The first track is taken without the first 5880 frames of the disc (confirmed on disc 2 track 1, see below). The last track is taken without the last 5880 frames by the same rule; that is inferred and not confirmed, because the last track cannot be ripped at +6 on this drive.

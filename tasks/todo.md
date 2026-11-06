@@ -182,7 +182,7 @@ Decisions (user, "Approve all"): flac-codec to encode + claxon to decode back (t
 - [x] **F5: Hardware run and sign-off** (S) — tracks 2 and 4 to FLAC; decoded hashes equal `87cc8844...`, `93f5e3b1...`; `docs/acceptance-flac-output.md`.
 
 ### Checkpoint 6 — flac-output complete (gate)
-- [ ] All spec criteria met · [ ] Human reviews a real FLAC log · [ ] Human decides next module (AccurateRip check, metadata)
+- [x] All spec criteria met · [x] Human reviews a real FLAC log · [x] Human decides next module (AccurateRip check, metadata) - Closed 2026-11-05 at the owner's request; the owner accepted a real FLAC log (`reports/auto-c/track01.rip.json`: encoder flac-codec 1.3.3, decoder rusty_flac 0.2.2, decode_back passed, source and decoded SHA-256 equal) as the review; the ignored hardware suite on the DUD1N ran green on 2026-11-05 (17 tests, 0 failed). Accepted as not demonstrated: a real Ctrl-C during `rip --flac`, `--delete-pcm` on hardware, the reference `flac -t` (not installed; a separate Python reader compared each file's stored audio MD5 with the PCM instead).
 
 ## Deliverable B — `accuraterip` Part A, offline (spec: `SPEC-accuraterip.md`)
 
@@ -201,7 +201,7 @@ Decisions (user, 2026-11-03): "Offline part first" = Open Question 1 option (a):
   - Files: `crates/discovery-app/src/*`, `docs/acceptance-accuraterip.md`
 
 ### Checkpoint 7 — accuraterip Part A complete (gate)
-- [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner decides about Part B (permission) and supplies a real test vector
+- [x] Criteria 1-4 and 6 of the spec met · [x] Owner decides about Part B (permission) and supplies a real test vector - Closed 2026-11-05 at the owner's request. The real test vector was supplied (the owner's EAC log: v2 matched 16 of 16 tracks). Part B, the AccurateRip database lookups, is ON HOLD: it is not built and stays so until the owner has AccurateRip's permission. Accepted as not demonstrated: a v1 checksum value from outside the project, a match, no-match or not-in-database result from a real database entry, and discs with a trailing data track on a real drive.
 
 ## Deliverable B — `ctdb` (spec: `SPEC-ctdb.md`, approved 2026-11-03)
 
@@ -219,7 +219,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
   - Files: `crates/discovery-app/src/*`, `docs/acceptance-ctdb.md`
 
 ### Checkpoint 8 — ctdb Part 1 (offline) complete (gate)
-- [ ] Criteria 1-4 and 6 of the spec met · [ ] Owner confirms the first live request
+- [x] Criteria 1-4 and 6 of the spec met · [x] Owner confirms the first live request - Closed 2026-11-05 at the owner's request. The first live request was made on 2026-11-03 with the owner's go-ahead (a second disc later); `rip --ctdb` followed, and +6 matched on two discs (confidence 32 and 766). Accepted as not demonstrated: the last track's CRC rule (inferred; the last track cannot be ripped at +6 on this drive), discs with data tracks, and a whole-disc comparison in the log (by design the log is per track).
 
 - [x] **C6: live lookup `rip --ctdb`** (M) — `crates/ctdb-fetch`, one request per disc, announced first; fake-server tests; DUD1N hardware run.
 

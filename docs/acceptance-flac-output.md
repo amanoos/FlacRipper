@@ -31,5 +31,7 @@ Then a fresh `rip --flac` of track 2 on the DUD1N with the release build (`repor
 | 6 | New dependencies exactly the approved ones | Pass: flac-codec, rusty_flac (added on the owner's decision); claxon only as a dev-dependency for reading tags in tests; the MD5 comparison was dropped to avoid another |
 
 ## Not demonstrated
+**Closed 2026-11-05 at the owner's request; the owner accepted a real FLAC log (`reports/auto-c/track01.rip.json`: encoder flac-codec 1.3.3, decoder rusty_flac 0.2.2, decode_back passed, source and decoded SHA-256 equal) as the review; the ignored hardware suite on the DUD1N ran green on 2026-11-05 (17 tests, 0 failed). Accepted as not demonstrated: a real Ctrl-C during `rip --flac`, `--delete-pcm` on hardware, the reference `flac -t` (not installed; a separate Python reader compared each file's stored audio MD5 with the PCM instead).**
+
 - Real Ctrl-C during `rip --flac`; `--delete-pcm` on hardware (fake disc only); the reference `flac -t` (not installed).
 - `rip --all --flac` on hardware.

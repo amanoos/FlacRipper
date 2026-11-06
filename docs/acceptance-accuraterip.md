@@ -33,6 +33,8 @@ Reference drive: HP HLDS DVDROM DUD1N, normal (non-elevated) user, the same clea
 | 6 | Lint, format, workspace tests | Pass |
 
 ## Not demonstrated
+**Closed 2026-11-05 at the owner's request. The real test vector was supplied (the owner's EAC log: v2 matched 16 of 16 tracks). Part B, the AccurateRip database lookups, is ON HOLD: it is not built and stays so until the owner has AccurateRip's permission. Accepted as not demonstrated: a v1 checksum value from outside the project, a match, no-match or not-in-database result from a real database entry, and discs with a trailing data track on a real drive.**
+
 - Any match, no-match or disc-not-in-database result from a real database entry.
 - The `check` command and `rip --accuraterip-entry` on hardware (fake disc only).
 - Discs with a trailing data track on a real drive (IDs tested against the published vector only).
