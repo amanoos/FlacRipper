@@ -119,7 +119,7 @@ Spec: `SPEC-cover-art.md`; see `docs/cover-art.md`. A picture is decoration, not
 Spec: `SPEC-cue-sheet.md`; the sheet itself is described in `docs/cue-sheet.md`.
 
 - `file`: the sheet relative to the output folder, with `/` between the parts (it ends in `.cue`); `sha256`: the SHA-256 of the sheet's bytes; `tracks`: the number of audio tracks it lists.
-- `index_00`, `isrc`, `catalog`: whether the sheet has `INDEX 00` lines, `ISRC` lines and a `CATALOG` line. They are `false` unless a `subchannel` block (a scan of the sub-channel) backs them: without a scan the tool cannot know pre-gaps, ISRCs or the catalogue number, and the validator rejects a `true` with no scan behind it.
+- `index_00`, `isrc`, `catalog`: whether the sheet has `INDEX 00` lines (only with `cue --eac-index00`; by default the pre-gaps are `REM PREGAP` comments and this is `false`), `ISRC` lines and a `CATALOG` line. They are `false` unless a `subchannel` block (a scan of the sub-channel) backs them: without a scan the tool cannot know pre-gaps, ISRCs or the catalogue number, and the validator rejects a `true` with no scan behind it.
 - `note`: what the sheet leaves out, in words.
 
 The sheet is written once, after the last track, so only that track's log carries the block (its files are written again once the sheet exists). A run that did not finish writes no sheet and no block.

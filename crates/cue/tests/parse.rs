@@ -29,6 +29,7 @@ fn sheet() -> Sheet {
         ],
         catalog: None,
         subchannel: false,
+        eac_index00: false,
     }
 }
 

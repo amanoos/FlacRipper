@@ -3579,7 +3579,7 @@ mod tests {
     }
 
     #[test]
-    fn rip_all_with_a_scan_tags_the_isrc_and_writes_index_00_and_catalog() {
+    fn rip_all_with_a_scan_tags_the_isrc_and_writes_catalog_and_pre_gap_comments_but_no_index_00() {
         let dir = scratch_dir();
         let a = RipArgs {
             subchannel: None,
@@ -3596,13 +3596,27 @@ mod tests {
 
         let sheet = fs::read_to_string(album_folder(&dir).join("Album.cue")).unwrap();
         // Track 2's pre-gap starts 2900 sectors into track 1's file, track 3's 950 into track 2's.
-        assert!(sheet.contains("    INDEX 00 00:38:50\r\n"), "{sheet}");
-        assert!(sheet.contains("    INDEX 00 00:12:50\r\n"), "{sheet}");
+        // foobar2000 rejects an INDEX 00 in another file than its INDEX 01, so the default sheet
+        // keeps the pre-gaps as comments.
+        assert!(
+            sheet
+                .lines()
+                .all(|l| !l.trim_start().starts_with("INDEX 00")),
+            "{sheet}"
+        );
+        assert!(
+            sheet.contains("    REM PREGAP 00:38:50 into the previous file"),
+            "{sheet}"
+        );
+        assert!(
+            sheet.contains("    REM PREGAP 00:12:50 into the previous file"),
+            "{sheet}"
+        );
         assert!(sheet.contains("CATALOG 5901234123457\r\n"), "{sheet}");
         assert!(sheet.contains("    ISRC USRC17607839\r\n"), "{sheet}");
         let parsed = cue::parse(&sheet).unwrap();
-        assert_eq!(parsed.tracks[1].indexes, [(0, 2900), (1, 0)]);
-        assert_eq!(parsed.tracks[2].indexes, [(0, 950), (1, 0)]);
+        assert_eq!(parsed.tracks[1].indexes, [(1, 0)]);
+        assert_eq!(parsed.tracks[2].indexes, [(1, 0)]);
         assert_eq!(parsed.catalog.as_deref(), Some("5901234123457"));
 
         // Only track 2 has an ISRC to tag.
@@ -3638,14 +3652,14 @@ mod tests {
         assert_eq!(two["subchannel"]["pregap_start_lba"], 2900);
         assert_eq!(two["subchannel"]["pregap_sectors"], 100);
         let last = log_json(&dir, "track03.rip.json");
-        assert_eq!(last["cue"]["index_00"], true);
+        assert_eq!(last["cue"]["index_00"], false);
         assert_eq!(last["cue"]["isrc"], true);
         assert_eq!(last["cue"]["catalog"], true);
         assert!(all
             .cue_note
             .as_deref()
             .unwrap_or("")
-            .contains("INDEX 00, ISRC, CATALOG"));
+            .contains("ISRC, CATALOG, PREGAP comments"));
         let _ = fs::remove_dir_all(&dir);
     }
 

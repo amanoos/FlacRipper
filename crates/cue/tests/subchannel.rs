@@ -29,13 +29,17 @@ fn sheet(tracks: Vec<SheetTrack>) -> Sheet {
         tracks,
         catalog: None,
         subchannel: false,
+        eac_index00: false,
     }
 }
 
 const NOTE: &str = "REM INDEX 00, ISRC and CATALOG lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database.";
+const DEFAULT_NOTE: &str = "REM ISRC, CATALOG and PREGAP lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database.";
 
 #[test]
-fn the_pre_gap_goes_at_the_end_of_the_previous_file_in_the_layout_eac_writes() {
+fn by_default_every_file_comes_before_its_track_and_no_index_00_is_written() {
+    // foobar2000 rejects an INDEX 00 that is in another file than the track's INDEX 01 ("invalid
+    // index list"), so the pre-gap is kept as a comment line and the sheet stays compliant.
     let mut two = track(2, "Two");
     two.pregap_offset = Some(24_000); // 05:20:00 into the first file
     let mut three = track(3, "Three");
@@ -43,6 +47,60 @@ fn the_pre_gap_goes_at_the_end_of_the_previous_file_in_the_layout_eac_writes() {
     let mut s = sheet(vec![track(1, "One"), two, three]);
     s.catalog = Some("0028941381828".into());
     s.subchannel = true;
+    let expected = [
+        "REM COMMENT \"discovery 0.1.0\"",
+        DEFAULT_NOTE,
+        "CATALOG 0028941381828",
+        "PERFORMER \"Band\"",
+        "TITLE \"Album\"",
+        "FILE \"01 - One.flac\" WAVE",
+        "  TRACK 01 AUDIO",
+        "    TITLE \"One\"",
+        "    PERFORMER \"Band\"",
+        "    INDEX 01 00:00:00",
+        "FILE \"02 - Two.flac\" WAVE",
+        "  TRACK 02 AUDIO",
+        "    TITLE \"Two\"",
+        "    PERFORMER \"Band\"",
+        "    REM PREGAP 05:20:00 into the previous file (INDEX 00 is not written: foobar2000 rejects it)",
+        "    INDEX 01 00:00:00",
+        "FILE \"03 - Three.flac\" WAVE",
+        "  TRACK 03 AUDIO",
+        "    TITLE \"Three\"",
+        "    PERFORMER \"Band\"",
+        "    ISRC USRC17607839",
+        "    INDEX 01 00:00:00",
+        "",
+    ]
+    .join("\r\n");
+    assert_eq!(render(&s), expected);
+    for line in render(&s).lines() {
+        assert!(!line.trim_start().starts_with("INDEX 00"), "{line}");
+    }
+}
+
+#[test]
+fn the_default_sheet_reads_back_with_the_pre_gap_in_no_index() {
+    let mut two = track(2, "Two");
+    two.pregap_offset = Some(24_000);
+    let mut s = sheet(vec![track(1, "One"), two, track(3, "Three")]);
+    s.subchannel = true;
+    let p = parse(&render(&s)).unwrap();
+    assert_eq!(p.tracks.len(), 3);
+    assert_eq!(p.tracks[1].indexes, [(1, 0)]);
+    assert_eq!(p.tracks[1].file, "02 - Two.flac");
+}
+
+#[test]
+fn the_eac_layout_puts_the_pre_gap_at_the_end_of_the_previous_file_only_when_asked_for() {
+    let mut two = track(2, "Two");
+    two.pregap_offset = Some(24_000); // 05:20:00 into the first file
+    let mut three = track(3, "Three");
+    three.isrc = Some("USRC17607839".into());
+    let mut s = sheet(vec![track(1, "One"), two, three]);
+    s.catalog = Some("0028941381828".into());
+    s.subchannel = true;
+    s.eac_index00 = true;
     let expected = [
         "REM COMMENT \"discovery 0.1.0\"",
         NOTE,
@@ -73,11 +131,12 @@ fn the_pre_gap_goes_at_the_end_of_the_previous_file_in_the_layout_eac_writes() {
 }
 
 #[test]
-fn the_sheet_reads_back_with_each_index_in_its_own_file() {
+fn the_eac_sheet_reads_back_with_each_index_in_its_own_file() {
     let mut two = track(2, "Two");
     two.pregap_offset = Some(24_000);
     let mut s = sheet(vec![track(1, "One"), two, track(3, "Three")]);
     s.subchannel = true;
+    s.eac_index00 = true;
     let p = parse(&render(&s)).unwrap();
     assert_eq!(p.tracks.len(), 3);
     let t2 = &p.tracks[1];
@@ -123,9 +182,14 @@ fn a_pre_gap_given_for_track_one_is_not_written() {
     one.pregap_offset = Some(33);
     let mut s = sheet(vec![one]);
     s.subchannel = true;
-    assert!(render(&s)
-        .lines()
-        .all(|l| !l.trim_start().starts_with("INDEX 00")));
+    for eac in [false, true] {
+        s.eac_index00 = eac;
+        let text = render(&s);
+        assert!(text.lines().all(|l| {
+            let l = l.trim_start();
+            !l.starts_with("INDEX 00") && !l.starts_with("REM PREGAP")
+        }));
+    }
 }
 
 #[test]

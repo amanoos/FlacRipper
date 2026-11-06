@@ -145,10 +145,15 @@ enum Cmd {
         /// Replace an existing sheet instead of refusing
         #[arg(long)]
         overwrite: bool,
-        /// A sub-channel scan for this disc: the sheet gets INDEX 00, ISRC and CATALOG lines
-        /// from it (what the disc advertises, not compared with any database)
+        /// A sub-channel scan for this disc: the sheet gets ISRC and CATALOG lines and the
+        /// pre-gaps as REM PREGAP comments (what the disc advertises, not compared with any
+        /// database)
         #[arg(long)]
         subchannel: Option<PathBuf>,
+        /// With --subchannel: write the pre-gaps as INDEX 00 in the layout EAC and CUETools use.
+        /// foobar2000 rejects such a sheet ("invalid index list").
+        #[arg(long, requires = "subchannel")]
+        eac_index00: bool,
     },
     /// Write a metadata file to fill in (album, artist, titles) for the disc in the drive. Reads
     /// the table of contents, and the CD-Text with --cd-text; makes no network request.
@@ -454,7 +459,7 @@ enum Cmd {
         #[arg(long, requires = "flac")]
         cover: Option<PathBuf>,
         /// A sub-channel scan for this disc (from `subchannel --out`, needs --flac): its ISRCs
-        /// become FLAC tags and, with --cue, INDEX 00, ISRC and CATALOG go into the sheet. What the
+        /// become FLAC tags and, with --cue, ISRC, CATALOG and pre-gap comments go into the sheet. What the
         /// disc advertises, not compared with any database
         #[arg(long, requires = "flac")]
         subchannel: Option<PathBuf>,
@@ -666,6 +671,7 @@ fn main() -> ExitCode {
             layout,
             overwrite,
             subchannel,
+            eac_index00,
         } => match cue_cmd::run_cue(&cue_cmd::CueArgs {
             drive,
             metadata,
@@ -673,6 +679,7 @@ fn main() -> ExitCode {
             flat: layout.as_deref() == Some("flat"),
             overwrite,
             subchannel,
+            eac_index00,
         }) {
             Ok(text) => {
                 print!("{text}");

@@ -39,4 +39,8 @@ pub struct Sheet {
     /// The `INDEX 00`, `ISRC` and `CATALOG` lines come from a sub-channel scan; the sheet says
     /// so instead of saying the tool does not read the sub-channel.
     pub subchannel: bool,
+    /// Write a pre-gap as `INDEX 00` in the previous track's file section, the layout EAC and
+    /// CUETools use for one file per track. foobar2000 rejects it ("invalid index list"), so the
+    /// default is `false`: the sheet stays compliant and the pre-gap is a `REM PREGAP` comment.
+    pub eac_index00: bool,
 }

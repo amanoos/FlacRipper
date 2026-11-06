@@ -51,9 +51,14 @@ pub fn render(sheet: &Sheet) -> String {
         lines.push(format!("REM TOTALDISCS {total}"));
     }
     lines.push(format!("REM COMMENT {}", quoted(&sheet.tool)));
-    if sheet.subchannel {
+    if sheet.subchannel && sheet.eac_index00 {
         lines.push(
             "REM INDEX 00, ISRC and CATALOG lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database."
+                .to_string(),
+        );
+    } else if sheet.subchannel {
+        lines.push(
+            "REM ISRC, CATALOG and PREGAP lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database."
                 .to_string(),
         );
     } else {
@@ -82,10 +87,13 @@ pub fn render(sheet: &Sheet) -> String {
     lines.push(format!("PERFORMER {}", quoted(&sheet.performer)));
     lines.push(format!("TITLE {}", quoted(&sheet.title)));
     for (i, track) in sheet.tracks.iter().enumerate() {
-        // A pre-gap is the end of the previous track's file: the way EAC writes one file per
-        // track, the track and its INDEX 00 come first, then the track's own file with INDEX 01.
+        // A pre-gap is the end of the previous track's file. foobar2000 rejects an INDEX 00 in
+        // another file than the track's INDEX 01, so by default the file comes first and the
+        // pre-gap is a comment. With `eac_index00` the sheet has the layout EAC writes: the track
+        // and its INDEX 00 first, then the track's own file with INDEX 01.
         let gap = if i > 0 { track.pregap_offset } else { None };
-        if gap.is_none() {
+        let eac_gap = if sheet.eac_index00 { gap } else { None };
+        if eac_gap.is_none() {
             lines.push(format!("FILE {} WAVE", quoted(&track.file)));
         }
         lines.push(format!("  TRACK {:02} AUDIO", track.number));
@@ -97,9 +105,14 @@ pub fn render(sheet: &Sheet) -> String {
         if let Some(isrc) = &track.isrc {
             lines.push(format!("    ISRC {}", clean(isrc)));
         }
-        if let Some(offset) = gap {
+        if let Some(offset) = eac_gap {
             lines.push(format!("    INDEX 00 {}", msf(offset)));
             lines.push(format!("FILE {} WAVE", quoted(&track.file)));
+        } else if let Some(offset) = gap {
+            lines.push(format!(
+                "    REM PREGAP {} into the previous file (INDEX 00 is not written: foobar2000 rejects it)",
+                msf(offset)
+            ));
         }
         lines.push("    INDEX 01 00:00:00".to_string());
     }

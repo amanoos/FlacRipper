@@ -34,7 +34,7 @@ JSON with its own `schema_version` ("1.0"), the tool, the drive, how the sub-cha
 
 ## What it changes
 - **FLAC files:** an `ISRC=` tag for a track whose scan value may be used. Nothing else about the audio or the tags changes.
-- **CUE sheet** (`rip --all --cue`, `cue`): `CATALOG`, `ISRC` lines and, for a track that follows the previous audio track and has a pre-gap, `INDEX 00` in the layout EAC writes for one file per track: the track's `TRACK`, `TITLE`, `PERFORMER` and `INDEX 00` come at the end of the previous track's `FILE` section (the pre-gap audio is at the end of that file), then the track's own `FILE` and `INDEX 01 00:00:00`. The files themselves are cut exactly as before. See `docs/cue-sheet.md`.
+- **CUE sheet** (`rip --all --cue`, `cue`): `CATALOG`, `ISRC` lines and, for a track that follows the previous audio track and has a pre-gap, a `REM PREGAP mm:ss:ff` comment (the time counted from the start of the previous file, where the pre-gap audio is). An `INDEX 00` in the layout EAC writes for one file per track is available with `cue --eac-index00`, but foobar2000 rejects it, so it is not the default. The files themselves are cut exactly as before. See `docs/cue-sheet.md`.
 - **Rip log:** schema 1.8 adds a `subchannel` block to the log of every track of a run with `--subchannel`; see `docs/rip-log-schema.md`.
 
 ## What it does not do

@@ -110,6 +110,7 @@ pub fn sheet_plan(
         tracks,
         catalog: None,
         subchannel: false,
+        eac_index00: false,
     };
     Ok((path, sheet))
 }
@@ -148,8 +149,10 @@ pub struct Written {
     pub relative: String,
     pub sha256: String,
     pub tracks: u32,
-    /// The sheet has `INDEX 00` lines, `ISRC` lines, a `CATALOG` line.
+    /// The sheet has `INDEX 00` lines (only in the EAC layout; foobar2000 rejects them).
     pub index_00: bool,
+    /// The sheet has `REM PREGAP` comment lines: the pre-gaps, without an `INDEX 00`.
+    pub pregap_notes: bool,
     pub isrc: bool,
     pub catalog: bool,
 }
@@ -165,6 +168,9 @@ pub fn extras_text(w: &Written) -> String {
     }
     if w.catalog {
         parts.push("CATALOG");
+    }
+    if w.pregap_notes {
+        parts.push("PREGAP comments");
     }
     if parts.is_empty() {
         "no INDEX 00, ISRC or CATALOG".to_string()
@@ -214,16 +220,18 @@ pub fn write_sheet(
                 .join("/")
         })
         .unwrap_or_else(|_| path.display().to_string());
+    let has_gaps = sheet
+        .tracks
+        .iter()
+        .skip(1)
+        .any(|t| t.pregap_offset.is_some());
     Ok(Written {
         path: path.to_path_buf(),
         relative,
         sha256: metadata::sha256_hex(text.as_bytes()),
         tracks: sheet.tracks.len() as u32,
-        index_00: sheet
-            .tracks
-            .iter()
-            .skip(1)
-            .any(|t| t.pregap_offset.is_some()),
+        index_00: has_gaps && sheet.eac_index00,
+        pregap_notes: has_gaps && !sheet.eac_index00,
         isrc: sheet.tracks.iter().any(|t| t.isrc.is_some()),
         catalog: sheet.catalog.is_some(),
     })
@@ -238,9 +246,10 @@ pub fn cue_record(written: &Written) -> CueRecord {
         index_00: written.index_00,
         isrc: written.isrc,
         catalog: written.catalog,
-        note: if written.index_00 || written.isrc || written.catalog {
-            "INDEX 00, ISRC and CATALOG lines come from the sub-channel scan named in the \
-             subchannel block: what the disc advertises, not compared with any database"
+        note: if written.index_00 || written.pregap_notes || written.isrc || written.catalog {
+            "ISRC, CATALOG, PREGAP comments and (only with the EAC layout) INDEX 00 lines come \
+             from the sub-channel scan named in the subchannel block: what the disc advertises, \
+             not compared with any database"
                 .to_string()
         } else {
             LEAVES_OUT.to_string()
@@ -266,8 +275,11 @@ pub struct CueArgs {
     pub out_dir: PathBuf,
     pub flat: bool,
     pub overwrite: bool,
-    /// A sub-channel scan to take `INDEX 00`, `ISRC` and `CATALOG` from.
+    /// A sub-channel scan to take the pre-gaps, `ISRC` and `CATALOG` from.
     pub subchannel: Option<PathBuf>,
+    /// Write the pre-gaps as `INDEX 00` in the layout EAC and CUETools use (foobar2000 rejects
+    /// it) instead of as `REM PREGAP` comments.
+    pub eac_index00: bool,
 }
 
 /// Write the sheet for FLAC files that already exist. Reads the TOC only.
@@ -300,6 +312,7 @@ pub fn sheet_for_existing_files(toc: &Toc, args: &CueArgs) -> Result<String, Fai
         sheet_plan(&album, toc, &args.out_dir, args.flat, &tool, args.overwrite)?;
     if let Some(scan_path) = &args.subchannel {
         apply_scan(&mut sheet, toc, &load_scan(scan_path, toc)?);
+        sheet.eac_index00 = args.eac_index00;
     }
     let written = write_sheet(&path, &sheet, &args.out_dir, args.overwrite)?;
     Ok(format!(
@@ -440,6 +453,7 @@ mod tests {
             flat: true,
             overwrite: false,
             subchannel: None,
+            eac_index00: false,
         };
         fs::write(dir.join("track01.flac"), "x").unwrap();
         let err = sheet_for_existing_files(&toc(), &args).err().unwrap();
@@ -465,6 +479,7 @@ mod tests {
             sha256: "ab".repeat(32),
             tracks: 3,
             index_00: false,
+            pregap_notes: false,
             isrc: false,
             catalog: false,
         };

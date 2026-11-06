@@ -39,24 +39,25 @@ FILE "01 - The Thrill Is Gone.flac" WAVE
 - A comment says when track 1 starts after sector 0 (that audio is not ripped) and which data tracks were not ripped.
 - Times are `MM:SS:FF`, 75 frames to the second. The file is UTF-8 without a byte-order mark, with Windows line ends. A double quote in a title becomes a single quote (the format has no escape); the tags in the FLAC files keep the original text.
 
-## `INDEX 00`, `ISRC`, `CATALOG`: only from a scan
-The table of contents holds only where each track's index 01 starts, so by default the sheet has no `INDEX 00`, `ISRC` or `CATALOG` line and says so. With `--subchannel scan.json` (a scan made by `discovery subchannel`, see `docs/subchannel.md`) the sheet gets them from what the disc advertises in its Q sub-channel (CRC-checked, compared with no database), and its comment says that instead:
+## `ISRC`, `CATALOG` and the pre-gaps: only from a scan
+The table of contents holds only where each track's index 01 starts, so by default the sheet has no `INDEX 00`, `ISRC` or `CATALOG` line and says so. With `--subchannel scan.json` (a scan made by `discovery subchannel`, see `docs/subchannel.md`) the sheet gets `ISRC` and `CATALOG` lines and the pre-gaps from what the disc advertises in its Q sub-channel (CRC-checked, compared with no database), and its comment says that instead:
 
 ```
-REM INDEX 00, ISRC and CATALOG lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database.
+REM ISRC, CATALOG and PREGAP lines are what the disc advertises in its Q sub-channel, CRC-checked and not compared with any database.
 CATALOG 0028941381828
 ...
 FILE "01 - ....flac" WAVE
   TRACK 01 AUDIO
     ...
     INDEX 01 00:00:00
+FILE "02 - ....flac" WAVE
   TRACK 02 AUDIO
     ...
-    INDEX 00 05:25:05
-FILE "02 - ....flac" WAVE
+    REM PREGAP 26:31:32 into the previous file (INDEX 00 is not written: foobar2000 rejects it)
     INDEX 01 00:00:00
 ```
-- `INDEX 00` is written the way EAC writes one file per track: the pre-gap audio is at the end of the previous track's file (each file runs from its track's index 01 to the next track's index 01, as always), so the track's `TRACK`, `TITLE`, `PERFORMER` and `INDEX 00` follow the previous track's `INDEX 01`, with the time counted from the start of the previous file, and the track's own `FILE` and `INDEX 01 00:00:00` come after it. Track 1's pre-gap is not in any file and has no `INDEX 00` line (the hidden-audio comment stays).
+- **The pre-gap is a comment by default.** The pre-gap audio is at the end of the previous track's file (each file runs from its track's index 01 to the next track's index 01, as always). The way to write that in a sheet, as EAC and CUETools do for one file per track, is an `INDEX 00` placed under the previous track's `FILE`; **foobar2000 rejects such a sheet** ("Error parsing cuesheet: invalid index list", tested here with our sheet and with the lines of an EAC sheet; the same failure is reported against CUETools, <https://github.com/gchudov/cuetools.net/issues/179>). So by default every `FILE` comes before its `TRACK`, there is no `INDEX 00`, and the pre-gap is a `REM PREGAP mm:ss:ff` line inside the track: the time counted from the start of the previous file. Track 1's pre-gap is not in any file and has no line (the hidden-audio comment stays).
+- **`discovery cue --subchannel scan.json --eac-index00`** writes the EAC layout instead, for a program that accepts it: the track's `TRACK`, `TITLE`, `PERFORMER` and `INDEX 00 mm:ss:ff` follow the previous track's `INDEX 01`, and the track's own `FILE` and `INDEX 01 00:00:00` come after. Not available for `rip --cue` (run `cue` afterwards with `--overwrite`). Not opened in any program here: foobar2000 refuses it, and CUETools did not start on this machine (decoder error).
 - A track whose pre-gap the scan could not find, an ISRC the scan could not use, or a disc with no catalogue number gets no such line.
 
 ## The rip log
