@@ -139,7 +139,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T1–T17 · Files: `reports/*`, `docs/samples/*`, `SPEC.md` (status)
 
 ### Checkpoint 4 — Deliverable A complete (gate)
-- [x] All 10 acceptance criteria met (`docs/acceptance-deliverable-a.md`) · [ ] Real DUD1N report reviewed against SPEC §17 decisions · [ ] **Human decides scope/spec for Deliverable B modules**
+- [x] All 10 acceptance criteria met (`docs/acceptance-deliverable-a.md`) · [x] Real DUD1N report reviewed against SPEC §17 decisions (`docs/prd-17-decisions.md`, 2026-11-05: 3, 4, 5 and 9 stay unknown or open) · [x] **Human decides scope/spec for Deliverable B modules** (decided at the time; every module was specified, approved and built) - closed 2026-11-05 at the owner's request
 
 ## Deliverable B — `secure-rip` (spec: `SPEC-secure-rip.md`, approved 2026-11-03)
 
