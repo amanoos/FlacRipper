@@ -276,7 +276,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **V4: log schema 1.7 `cover` block and validator** (S)
 - [x] **V5: commands `cover-check`, `cover-fetch` and `rip --cover`** (M)
 - [x] **V6 (docs; the live lookup still waits for the owner): docs, acceptance sheet, then one live lookup with the owner's go-ahead** (S)
-- [ ] **Checkpoint 12:** owner review of the cover-art module.
+- [x] **Checkpoint 12:** owner review of the cover-art module. Closed 2026-11-05 at the owner's request; foobar2000 showed the embedded cover; accepted as not demonstrated: `rip --all --cover` on hardware, multi-disc albums, the 1200 px and original sizes on the real service, a forbidden redirect on the real service.
 
 ## Deliverable S: `subchannel` (spec: `SPEC-subchannel.md`, approved 2026-11-04)
 - [x] **S1: `Cdb::read_cd_sub` and the Q decoder (frames, CRC, ISRC, MCN)** (M)

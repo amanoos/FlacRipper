@@ -1,4 +1,4 @@
-# Spec: cover-art (module `cover-art`, draft for approval)
+# Spec: cover-art (module `cover-art`, built and closed 2026-11-05)
 
 Depends on: `metadata-core` (album file with `musicbrainz_release_id`), `metadata-musicbrainz` (where that identifier usually comes from), `flac-output`. Next module after this one: `subchannel` (not part of this spec).
 

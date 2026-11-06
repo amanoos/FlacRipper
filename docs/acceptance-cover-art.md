@@ -34,5 +34,5 @@ Spec: `SPEC-cover-art.md`; reference: `docs/cover-art.md`. Reference drive: HP H
 - The chain stayed within the allowlist; no forbidden redirect was met, so that refusal is still exercised only by the offline tests.
 
 ## Still not demonstrated
-- No third-party player or tag editor displayed the embedded picture.
+- **Third-party player (2026-11-05, owner-reported):** foobar2000, with its album art panel added, showed the cover for the track 3 FLAC in `reports/mb-a/rip` (the Beethoven/Mutter rip). It showed "[no image]" for the cue-test rip in `reports/cue-a`, which was made without `--cover`, as expected. Not checked in a second player.
 - `rip --all --cover` and multi-disc albums on hardware; the 1200 px and original sizes against the real service.
