@@ -23,6 +23,8 @@ discovery report --drive G: --out reports --media "Clean audio CD, 7 tracks (use
 | 10 | Fails safely: no drive, no disc, unreadable disc, unsupported command, cancel | Pass | Exit codes 3 / 3 / 3 / 1 / 130 with a report preserved (except when the drive cannot be opened); fake-transport tests in `report_cmd.rs` and `drive-characterization/tests/outcome.rs`; real Ctrl-C verified earlier (exit 130, partial file kept) |
 
 ## Not demonstrated (listed as unknown in the report)
+**Checkpoints 0 to 3 closed 2026-11-05 at the owner's request (the Deliverable A gates). Evidence: 1115 workspace tests, clippy and fmt clean (2026-11-05); the hardware suite on the DUD1N, 17 tests, 0 failed (`cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast -- --ignored --test-threads=1`; offset-fetch's ignored test needs a saved copy of AccurateRip's page and was left out). The unexplained intermittent re-read mismatch below was never explained and has not recurred: the 58 rip logs kept in `reports/` hold 3,436,206 sectors, each read at least twice, every rip `secure`, none needing a retry, none with an inconsistent, unconfirmed or unreadable sector (one drive, the discs used here). The warning below is kept as written when this sheet was made.**
+
 
 - C2 reliability, drive offset of this physical unit, and cache bypass: need known-bad media or an AccurateRip-matched disc. **Pending media:** a scratched disc and a second drive for comparison.
 - The unexplained intermittent re-read mismatch (once in about 140 cache-test trials, not reproduced in later runs) is open. Do not trust this drive for secure ripping until it is explained or ruled out.

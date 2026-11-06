@@ -24,7 +24,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T2 · Files: `crates/mmc-transport/src/spti.rs`, `crates/discovery-app/src/main.rs`, `docs/spti-privileges.md`
 
 ### Checkpoint 0 — after T1–T3
-- [ ] Test + Lint + HW green · [ ] Admin/non-admin finding documented · [ ] **Human review before Phase 1**
+- [x] Test + Lint + HW green · [x] Admin/non-admin finding documented (`docs/spti-privileges.md`) · [x] **Human review before Phase 1** - Closed 2026-11-05 at the owner's request. 1115 workspace tests, clippy and fmt clean (2026-11-05); the hardware suite on the DUD1N, 17 tests, 0 failed (`cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast -- --ignored --test-threads=1`; offset-fetch's ignored test needs a saved copy of AccurateRip's page and was left out)
 
 ---
 ## Phase 1 — Discovery
@@ -48,7 +48,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T4 · Files: `crates/drive-discovery/src/{toc,cdtext}.rs`, `tests/fixtures/toc/*`
 
 ### Checkpoint 1 — after T4–T6
-- [ ] Test + Lint + HW green · [ ] `probe` output shows identity vs driver separately, features, TOC · [ ] **Human review**
+- [x] Test + Lint + HW green · [x] `probe` output shows identity vs driver separately, features, TOC (Deliverable A criteria 1-3) · [x] **Human review** - Closed 2026-11-05 at the owner's request. 1115 workspace tests, clippy and fmt clean (2026-11-05); the hardware suite on the DUD1N, 17 tests, 0 failed (`cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast -- --ignored --test-threads=1`; offset-fetch's ignored test needs a saved copy of AccurateRip's page and was left out)
 
 ---
 ## Phase 2 — Extraction
@@ -72,7 +72,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T8 · Files: `crates/cd-extraction/src/error.rs`, `crates/discovery-app/src/main.rs`
 
 ### Checkpoint 2 — after T7–T9
-- [ ] Test + Lint + HW green · [ ] Track 1 extracted with checksums · [ ] **Human review**
+- [x] Test + Lint + HW green · [x] Track 1 extracted with checksums (Deliverable A criterion 4; the same SHA-256 on every later rip) · [x] **Human review** - Closed 2026-11-05 at the owner's request. 1115 workspace tests, clippy and fmt clean (2026-11-05); the hardware suite on the DUD1N, 17 tests, 0 failed (`cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast -- --ignored --test-threads=1`; offset-fetch's ignored test needs a saved copy of AccurateRip's page and was left out)
 
 ---
 ## Phase 3 — Characterization & report
@@ -121,7 +121,7 @@ Conventions: "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspa
   - Deps: T8, T9, T10 · Files: `crates/drive-characterization/src/boundary.rs`, `crates/drive-characterization/src/overread.rs`
 
 ### Checkpoint 3 — after T10–T16
-- [ ] Test + Lint + HW green · [ ] Report contains offset/cache/C2/AS with evidence states · [ ] **Human review**
+- [x] Test + Lint + HW green · [x] Report contains offset/cache/C2/AS with evidence states (`docs/samples/dud1n-report.md`) · [x] **Human review** - Closed 2026-11-05 at the owner's request. 1115 workspace tests, clippy and fmt clean (2026-11-05); the hardware suite on the DUD1N, 17 tests, 0 failed (`cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast -- --ignored --test-threads=1`; offset-fetch's ignored test needs a saved copy of AccurateRip's page and was left out)
 
 ---
 ## Phase 4 — Hardening & sign-off
@@ -162,7 +162,7 @@ Decisions: retry = 2 flush-separated matching reads, up to 8 total reads per que
 - [x] **T13: Online offset refresh** — done 2026-11-03: `report --online-lookups` (new crate `offset-fetch`, `ureq` 3.5.1), fetch on demand only, the fetched list is never shipped (the page is copyrighted).
 
 ### Checkpoint 5 — secure-rip complete (gate)
-- [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [x] Human reviews a real rip log (2026-11-03) · [ ] Human decides next module (flac-output, verification)
+- [x] All 7 spec criteria met (`docs/acceptance-secure-rip.md`) · [x] Human reviews a real rip log (2026-11-03) · [x] Human decides next module (flac-output, verification) - decided; flac-output and every later module were built
 
 - [x] **R6: `rip --all`** (S, user request 2026-11-03) — whole-disc rip with up-front checks; fake-transport tests for all tracks, data tracks skipped, existing output, unreachable offset, a bad sector in one track, cancel with tracks not started. Hardware run: see `docs/acceptance-secure-rip.md`.
 
