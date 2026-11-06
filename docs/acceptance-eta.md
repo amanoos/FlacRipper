@@ -77,6 +77,8 @@ Shown on the DUD1N with one disc (Beethoven/Mutter, 3 tracks, clean):
 - the live figure is within about 3% (median) from 2 minutes on;
 - the estimate sentence, the live panel and the "Took ..." line work through the real WebView2 window.
 
+**Closed 2026-11-05 at the owner's request. The pass-change over-estimate (E6) is fixed and was confirmed on the drive in run 4. The owner decided to leave the remaining late-rip inconsistency (partly the page's rounding to whole minutes). Accepted as not demonstrated: history-based estimates on a different disc than the one they were calibrated on, a second drive, a scratched or slow disc, and the seek and settle time per pass (about 11 s) which is not in the model.**
+
 **Not demonstrated:**
 - the pass-change over-estimate (+17 to +20% for about 40 s per track) was still present at the time of run 3 (this list was written before the fix); it was fixed as E6 and run 4 on the drive shows it gone (see "Run 4" below);
 - history-based estimates were only checked on the disc they were calibrated on; no second, different disc;

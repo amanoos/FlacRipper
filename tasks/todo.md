@@ -313,4 +313,4 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **E4: the progress panel and the Rip card sentence** (M)
 - [x] **E5: `discovery eta`, docs, hardware timing run, acceptance** (S) - done with one known defect, see E6
 - [x] **E6: pass-change over-estimate on the real drive** (S): +17 to +20% for about 40 s after each pass change (runs 2 and 3). Reproduce in a scripted test with a long seek counted as read time, fix the cumulative-rate fallback, re-run on the drive.
-- [ ] **Checkpoint 18:** owner review of the eta module.
+- [x] **Checkpoint 18:** owner review of the eta module. Closed 2026-11-05 at the owner's request. The pass-change over-estimate (E6) is fixed and was confirmed on the drive in run 4. The owner decided to leave the remaining late-rip inconsistency (partly the page's rounding to whole minutes). Accepted as not demonstrated: history-based estimates on a different disc than the one they were calibrated on, a second drive, a scratched or slow disc, and the seek and settle time per pass (about 11 s) which is not in the model.
