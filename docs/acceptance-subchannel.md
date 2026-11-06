@@ -37,6 +37,8 @@ Spec: `SPEC-subchannel.md`. Reference drive: HP HLDS DVDROM DUD1N (firmware MDM2
 | 8 | Lint, format, workspace tests | Pass (961 tests) |
 
 ## Not demonstrated, and known gaps
+**Closed 2026-11-05 at the owner's request. foobar2000 loads the default sheet (after the layout change, f3e3fce). Accepted as not demonstrated: pre-gap positions against an independent reference (no EAC sheet for a disc the owner holds), a usable per-track ISRC written by a real rip (the tag path ran on the fake disc only), the EAC layout (`cue --eac-index00`) in any program (foobar2000 refuses it; CUETools did not start here), and why 12 of 16 pre-gap searches on the 16-track disc answered "unknown" (not investigated).**
+
 - Pre-gap positions have no independent reference yet (the owner's EAC sheet for the BB King disc could provide one; that disc has not been scanned).
 - An ISRC that is usable (distinct per track) has not been read from a real disc; the tag path is tested with the fake disc only.
 - The formatted-Q fallback was not built (the drive returns raw); a drive that cannot return raw sub-channel is reported, not worked around.

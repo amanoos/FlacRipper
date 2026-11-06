@@ -287,7 +287,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **S6: FLAC `ISRC` tag and `--subchannel` for `rip` and `cue`** (M)
 - [x] **S7: log schema 1.8 block and validator** (S)
 - [x] **S8: docs, hardware scan, comparison with EAC's sheet, acceptance sheet** (M)
-- [ ] **Checkpoint 13:** owner review of the subchannel module.
+- [x] **Checkpoint 13:** owner review of the subchannel module. Closed 2026-11-05 at the owner's request. foobar2000 loads the default sheet (after the layout change, f3e3fce). Accepted as not demonstrated: pre-gap positions against an independent reference (no EAC sheet for a disc the owner holds), a usable per-track ISRC written by a real rip (the tag path ran on the fake disc only), the EAC layout (`cue --eac-index00`) in any program (foobar2000 refuses it; CUETools did not start here), and why 12 of 16 pre-gap searches on the 16-track disc answered "unknown" (not investigated).
 
 ## Deliverable W: `workflow` (spec: `SPEC-workflow.md`, approved 2026-11-04 as drafted: Q1 top state "matches a database entry" only with a validated offset, Q2 summary in the album folder, Q3 CTDB live fetch stays a separate command, Q4 multi-disc out)
 - [x] **W1: `workflow` crate: disc state rules and the disc-summary model with its validator** (M) — table test of every status combination; summary round trip; validator rejects unknown fields, a state that disagrees with the tracks, a contact-like host.
