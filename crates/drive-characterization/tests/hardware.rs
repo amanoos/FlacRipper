@@ -16,6 +16,16 @@ fn open() -> SptiTransport {
     SptiTransport::open(letter).expect("open optical drive via SPTI")
 }
 
+/// The lead-out LBA of the disc in the drive, read from its TOC, so the tests work on any
+/// disc and not only on the one whose size used to be typed in here.
+fn leadout_of_the_disc_in_the_drive(t: &SptiTransport) -> u32 {
+    let info = drive_discovery::probe_toc(t, &CancelToken::new());
+    info.toc
+        .value
+        .and_then(|toc| toc.leadout_lba)
+        .expect("the disc's TOC with a lead-out should be readable")
+}
+
 #[test]
 #[ignore = "needs a drive with a clean audio CD"]
 fn three_passes_over_the_first_500_sectors_of_a_clean_disc_are_identical() {
@@ -60,7 +70,7 @@ fn the_cache_test_completes_and_keeps_its_raw_timings() {
     let t = open();
     let plan = CachePlan {
         trials: 3,
-        ..choose_cache_regions(267_415, 200).expect("plan")
+        ..choose_cache_regions(leadout_of_the_disc_in_the_drive(&t), 200).expect("plan")
     };
     let fact = run_cache_test(
         &t,
@@ -105,7 +115,8 @@ fn the_overlap_test_completes_and_reports_every_comparison() {
 
     let t = open();
     let plan = OverlapPlan {
-        positions: choose_overlap_positions(267_415, 0).expect("positions"),
+        positions: choose_overlap_positions(leadout_of_the_disc_in_the_drive(&t), 0)
+            .expect("positions"),
         repeats: 3,
     };
     let fact = run_overlap_test(
