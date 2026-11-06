@@ -25,6 +25,8 @@ Spec: `SPEC-workflow.md`. Status of the spec's success criteria. "Tests" means t
 - The disc state's top value is named `matches_database_entry` and is worded "Securely extracted; every track matches a database entry" (Open Question 1, as proposed).
 
 ## Not demonstrated, and known gaps
+**Closed 2026-11-05 at the owner's request. Re-running on a finished folder was shown on the drive (16 files unchanged by hash). Accepted as not demonstrated: a single uninterrupted `auto --online` run from an empty folder (needs live requests), a rip with `--offset 6` through `auto`, `rip_summary` against a real rip log in a test, a second drive, a scratched disc, a multi-disc album.**
+
 - A single uninterrupted `auto --online` run from an empty folder (the lookups and the rip happened over three runs because of the 503 and the offset refusal).
 - A rip with `--offset 6` through `auto` (only possible on a disc where the last track can be covered, if any).
 - `rip_summary` (the conversion of a real rip outcome into the summary) is exercised by the hardware run, not by a test with a real rip log; the hardware run's summary agrees with the three rip logs.

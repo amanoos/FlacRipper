@@ -295,7 +295,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **W3: `auto` command, offline: `--dry-run`, metadata file or CD-Text, rip, summary** (M)
 - [x] **W4: `auto --online`: MusicBrainz candidate stop (exit 2), cover, scan, existing-output checks up front** (M)
 - [x] **W5 (docs; the whole-disc hardware run waits for the owner): docs (`docs/workflow.md`, `docs/disc-summary-schema.md`), acceptance sheet, hardware run (live requests need the owner's go-ahead)** (M)
-- [ ] **Checkpoint 14:** owner review of the workflow module.
+- [x] **Checkpoint 14:** owner review of the workflow module. Closed 2026-11-05 at the owner's request. Re-running on a finished folder was shown on the drive (16 files unchanged by hash). Accepted as not demonstrated: a single uninterrupted `auto --online` run from an empty folder (needs live requests), a rip with `--offset 6` through `auto`, `rip_summary` against a real rip log in a test, a second drive, a scratched disc, a multi-disc album.
 
 ## Deliverable U: `desktop-ui` (spec: `SPEC-desktop-ui.md`, approved 2026-11-04 as drafted: wry + tao, TypeScript/Web Components/plain CSS, contact in a per-user settings file, no Tokio, `auto` workflow only, keyboard-operable, portable package first)
 - [x] **U1: `app-core` extraction** (L) — U1a: move the command modules into a library crate, tests unchanged; U1b: progress events and cancel, the CLI prints the events.
