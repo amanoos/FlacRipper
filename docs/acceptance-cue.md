@@ -36,7 +36,7 @@ Run on a scratch copy of the files from the rip above (`reports/cue-b`, sheet re
 | 6 | Lint, format, workspace tests; a hardware run writes and re-reads a sheet | Pass (820 tests) |
 
 ## Not demonstrated, and known gaps
-- **No third-party player or tool opened the sheet.** I did not load it in CUETools, foobar2000 or another program.
+- **Third-party programs (2026-11-05, reported by the owner, not observed by me):** foobar2000 loaded `Test Disc Two.cue` and listed the 3 FLAC files. Titles, artists and lengths as shown were not reported, so only the file list is confirmed. CUETools read the sheet as far as the first file and then failed with "Exception: Unsupported audio type" on `01 - Track One.flac`; the FLAC headers are ordinary (16-bit, 44.1 kHz, stereo, STREAMINFO, tags, padding), so this is taken to be the CUETools install having no FLAC decoder, but that was not confirmed with another FLAC file.
 - **Pre-emphasis** (`FLAGS PRE`) and **data tracks** on a real disc: unit tests only.
 - **Multi-disc albums** (`Disc N` folder) on hardware.
 - **`--cue` with `--cd-text`** on a disc that carries CD-Text.
