@@ -20,6 +20,10 @@ The sheet, checked with a separate script (not the tool's reader): no byte-order
 
 The logs: tracks 1 and 2 are schema 1.5 without a `cue` block; track 3's is schema 1.6 with `cue.file` = `Test Artist/2024 - Test Disc Two/Test Disc Two.cue`, `cue.sha256` = `7960c85cee2bf89441639b6fe727a6cebf9f7621f22c9ccb0440279fdc6e575f` (equal to the SHA-256 of the file on disk), `cue.tracks` = 3 and `index_00`, `isrc`, `catalog` all false.
 
+## `discovery cue` on the drive (2026-11-05)
+
+Run on a scratch copy of the files from the rip above (`reports/cue-b`, sheet removed), with the same disc in the drive: `discovery cue --drive G: --metadata reports/cue-b/album.json --out reports/cue-b`. Exit 0, "Wrote ... (3 audio tracks; no INDEX 00, ISRC or CATALOG)." The new sheet's SHA-256 is `7960c85c...e575f`, byte-identical to the sheet `rip --all --cue` wrote. Run again with the sheet in place: refused, "already exists; use --overwrite" (exit 2). With track 3's FLAC file removed: refused, "these FLAC files are not in ...; a sheet for files that are not there would mislead" (exit 2). The release binary used predates the E6 estimator change, which does not touch this path.
+
 ## Spec criteria (SPEC-cue-sheet.md)
 
 | # | Criterion | Result |
@@ -33,7 +37,6 @@ The logs: tracks 1 and 2 are schema 1.5 without a `cue` block; track 3's is sche
 
 ## Not demonstrated, and known gaps
 - **No third-party player or tool opened the sheet.** I did not load it in CUETools, foobar2000 or another program.
-- **`discovery cue` on hardware** (files already ripped): covered by unit tests with a constructed table of contents; not run against the drive.
 - **Pre-emphasis** (`FLAGS PRE`) and **data tracks** on a real disc: unit tests only.
 - **Multi-disc albums** (`Disc N` folder) on hardware.
 - **`--cue` with `--cd-text`** on a disc that carries CD-Text.
