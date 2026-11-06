@@ -267,7 +267,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **B5 (docs; the live lookup still waits for the owner): docs, first live lookup (owner go-ahead), acceptance** (S) — `docs/musicbrainz.md`, `docs/acceptance-musicbrainz.md`.
 
 ### Checkpoint 11: metadata-musicbrainz complete (gate)
-- [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (cover art, or sub-channel reading)
+- [x] Criteria 1-6 of the spec met · [x] Owner decides the next module (cover art and sub-channel reading were both built since) - Closed 2026-11-05 at the owner's request. Accepted as not demonstrated: the cause of the first live request's HTTP 400 (`discids` in `inc` was dropped and the second request worked; not confirmed), `--fuzzy` against the real service, discs with a data track (refused by design), a gap between separate runs (the tool makes one request per run and nothing enforces a pause), and an independent read-back of the tags in the rips made from the MusicBrainz file. No MusicBrainz license is needed: personal, non-commercial use of the free service, core data only (CC0).
 
 ## Deliverable V: `cover-art` (spec: `SPEC-cover-art.md`, approved 2026-11-04)
 - [x] **V1: `cover-art` crate: URL, redirect decisions, image check** (S)

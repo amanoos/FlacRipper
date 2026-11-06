@@ -20,6 +20,8 @@ Spec: `SPEC-musicbrainz.md`; reference: `docs/musicbrainz.md`. Reference drive: 
 | 6 | Lint, format, workspace tests | Pass (861 tests when written; 1115 on 2026-11-05) |
 
 ## Not demonstrated, and known gaps
+**Closed 2026-11-05 at the owner's request. Accepted as not demonstrated: the cause of the first live request's HTTP 400 (`discids` in `inc` was dropped and the second request worked; not confirmed), `--fuzzy` against the real service, discs with a data track (refused by design), a gap between separate runs (the tool makes one request per run and nothing enforces a pause), and an independent read-back of the tags in the rips made from the MusicBrainz file. No MusicBrainz license is needed: personal, non-commercial use of the free service, core data only (CC0).**
+
 - **No real MusicBrainz answer has been read.** Field names come from the documentation. After the first approved lookup its answer is kept as a fixture and the parser is checked against it.
 - Whether the real answer for the test disc lists any release at all (the second test disc may not be in MusicBrainz).
 - `--fuzzy` against the real service.
