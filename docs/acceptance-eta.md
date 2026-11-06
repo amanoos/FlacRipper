@@ -78,7 +78,7 @@ Shown on the DUD1N with one disc (Beethoven/Mutter, 3 tracks, clean):
 - the estimate sentence, the live panel and the "Took ..." line work through the real WebView2 window.
 
 **Not demonstrated:**
-- the pass-change over-estimate (+17 to +20% for about 40 s per track) is still present; it is an open defect (E6);
+- the pass-change over-estimate (+17 to +20% for about 40 s per track) was still present at the time of run 3 (this list was written before the fix); it was fixed as E6 and run 4 on the drive shows it gone (see "Run 4" below);
 - history-based estimates were only checked on the disc they were calibrated on; no second, different disc;
 - only one drive; the model assumes a drive whose speed follows the radius (CAV) and was not checked on another kind;
 - a scratched or slow disc was not measured; the estimate says it takes longer and does not predict by how much;
