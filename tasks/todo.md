@@ -253,7 +253,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **U4: hardware run, docs, acceptance** (S) — `docs/cue-sheet.md`, `docs/acceptance-cue.md`.
 
 ### Checkpoint 10: cue-sheet complete (gate)
-- [ ] Criteria 1-6 of the spec met · [ ] Owner decides the next module (metadata-musicbrainz, or sub-channel reading for index 00 / ISRC / MCN)
+- [x] Criteria 1-6 of the spec met · [ ] Owner decides the next module (metadata-musicbrainz, or sub-channel reading for index 00 / ISRC / MCN) - ticked 2026-11-05 at the owner's request; Closed 2026-11-05 at the owner's request. Accepted as not demonstrated: pre-emphasis and data tracks on a real disc, multi-disc albums on hardware, `--cue` with `--cd-text`, the full hardware suite re-run, and CUETools (failed with a decoder error on this machine, cause unconfirmed). foobar2000 read the sheet correctly (owner screenshot); `discovery cue` was run on the drive.
 
 ## Deliverable B: `metadata-musicbrainz` (spec: `SPEC-musicbrainz.md`, approved 2026-11-04)
 - [x] **B1: `musicbrainz` crate: disc ID and lookup URL** (S) — independent vectors; data-track discs refused. (Five IDs from a separate Python implementation match; 6 tests.)

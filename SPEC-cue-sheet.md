@@ -1,6 +1,6 @@
 # Spec: `cue-sheet` (Deliverable B, sixth module)
 
-**Depends on:** metadata (album, names), drive-discovery (TOC), secure-rip (rip log), accuraterip (CDDB disc ID) · **PRD:** RIP-045 (Should: "optionally generate a CUE sheet preserving disc track layout"); the PRD's defaults table says "generate by default or offer a simple preference" and its suggested folder shows `Album.cue` beside the tracks · **Status:** draft, needs your decisions (see Open Questions)
+**Depends on:** metadata (album, names), drive-discovery (TOC), secure-rip (rip log), accuraterip (CDDB disc ID) · **PRD:** RIP-045 (Should: "optionally generate a CUE sheet preserving disc track layout"); the PRD's defaults table says "generate by default or offer a simple preference" and its suggested folder shows `Album.cue` beside the tracks · **Status:** built and closed 2026-11-05 (gaps accepted, see `docs/acceptance-cue.md`)
 
 ## Objective
 Write a CUE sheet that describes the disc's track layout for the FLAC files this tool made, so players and tools such as CUETools can treat the files as the disc: the album and track titles and artists, the track order, the files, and the flags the disc carries (pre-emphasis). It states only what the tool knows. It is not a quality statement: nothing in it says the rip is verified or accurate.
