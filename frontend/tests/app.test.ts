@@ -189,6 +189,7 @@ describe("the page flow", () => {
     await flush();
     expect(document.getElementById("status")!.textContent).toContain("did not answer");
     expect(document.getElementById("names")!.textContent).toContain("Look up names online");
+    expect(document.getElementById("name-search-text")).not.toBeNull();
 
     click("Look up names online");
     await flush();

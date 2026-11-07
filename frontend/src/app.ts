@@ -149,6 +149,7 @@ export async function start(bridge: Bridge): Promise<void> {
       if (mine !== discGeneration) return;
       say(message(e));
       offerLookup(letter);
+      appendSearchForm(namesBox, (text) => void search(letter, text));
     }
   }
 
