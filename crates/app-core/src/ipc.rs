@@ -329,11 +329,14 @@ pub fn end_json(out: &AutoOutcome, took_seconds: u32) -> String {
             "event": "finished",
             "state": summary.state,
             "state_text": summary.state_text,
+            "run_status": summary.run_status,
+            "run_text": summary.run_text(),
             "exit_code": out.exit_code,
             "summary_path": path.as_ref().map(|p| p.display().to_string()),
             "album_dir": path.as_ref().and_then(|p| p.parent()).map(|p| p.display().to_string()),
             "tracks": summary.tracks.iter().map(|t| json!({
                 "number": t.number, "status": t.status, "flac_ok": t.flac_ok,
+                "flac_check": t.flac_check_text(),
                 "database_match": t.database_match, "file": t.file,
             })).collect::<Vec<_>>(),
             "steps": summary.steps.iter().map(|s| json!({
@@ -1590,6 +1593,45 @@ mod tests {
         assert_eq!(v["state_text"], "Securely extracted, not database verified");
         assert_eq!(v["tracks"][0]["status"], "secure");
         assert!(v["album_dir"].as_str().unwrap().ends_with("Album"));
+        assert_eq!(v["tracks"][0]["flac_check"], "passed");
+        assert_eq!(v["run_status"], "completed");
+        assert!(v["run_text"].is_null());
+
+        let cancelled = DiscSummary::build(SummaryInput {
+            tool_name: "discovery".into(),
+            tool_version: "0.1.0".into(),
+            generated_utc: "2026-11-04T10:00:00Z".into(),
+            drive: "ACME".into(),
+            offset_validated: false,
+            audio_tracks_expected: 1,
+            run_status: "cancelled".into(),
+            tracks: vec![TrackEntry {
+                number: 1,
+                status: "incomplete".into(),
+                flac_ok: false,
+                database_match: false,
+                file: "track01.pcm.partial".into(),
+            }],
+            steps: vec![],
+            requests: vec![],
+        });
+        let out = AutoOutcome {
+            text: String::new(),
+            exit_code: 130,
+            summary: Some(cancelled),
+            summary_path: None,
+            end_message: None,
+        };
+        let v: Value = serde_json::from_str(&end_json(&out, 11)).unwrap();
+        assert_eq!(v["run_status"], "cancelled");
+        assert!(v["run_text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Cancelled by you."));
+        assert_eq!(
+            v["tracks"][0]["flac_check"],
+            "not run (the rip was cancelled)"
+        );
 
         let stopped = AutoOutcome {
             text: "[failed] rip: x".into(),

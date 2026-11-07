@@ -23,6 +23,20 @@ pub struct TrackEntry {
     pub file: String,
 }
 
+impl TrackEntry {
+    /// The words for the FLAC file check. A track whose output is still `*.pcm.partial` was
+    /// stopped before it reached the encoder, so the check never ran: that is not a failure.
+    pub fn flac_check_text(&self) -> &'static str {
+        if self.flac_ok {
+            "passed"
+        } else if self.file.ends_with(".pcm.partial") {
+            "not run (the rip was cancelled)"
+        } else {
+            "FAILED"
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepEntry {
@@ -136,6 +150,13 @@ impl DiscSummary {
         }
     }
 
+    /// A sentence for a run that was stopped by the user; `None` for any other run.
+    pub fn run_text(&self) -> Option<&'static str> {
+        (self.run_status == "cancelled").then_some(
+            "Cancelled by you. The rip stopped before it finished; unfinished files are marked partial.",
+        )
+    }
+
     pub fn to_json(&self) -> String {
         let mut text = serde_json::to_string_pretty(self).expect("a summary always serializes");
         text.push('\n');
@@ -143,9 +164,14 @@ impl DiscSummary {
     }
 
     pub fn to_markdown(&self) -> String {
+        let run_line = self
+            .run_text()
+            .map(|r| format!("{r}\n\n"))
+            .unwrap_or_default();
         let mut t = format!(
-            "# Disc summary\n\n**{}**\n\n{}\n\nDrive: {} · tool: {} {} · {}\n\n",
+            "# Disc summary\n\n**{}**\n\n{}{}\n\nDrive: {} · tool: {} {} · {}\n\n",
             self.state_text,
+            run_line,
             self.note,
             self.drive,
             self.tool.name,
@@ -175,7 +201,7 @@ impl DiscSummary {
                 "- {}: {}, FLAC check {}, database match {} ({})\n",
                 k.number,
                 k.status,
-                if k.flac_ok { "passed" } else { "FAILED" },
+                k.flac_check_text(),
                 if k.database_match { "yes" } else { "no" },
                 k.file
             ));

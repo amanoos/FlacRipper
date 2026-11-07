@@ -207,7 +207,7 @@ export function renderResult(
     row.append(
       el("td", String(t.number)),
       el("td", t.status),
-      el("td", t.flac_ok ? "passed" : "FAILED"),
+      el("td", t.flac_check),
       el("td", t.database_match ? "yes" : "no"),
       el("td", t.file),
     );
@@ -222,6 +222,7 @@ export function renderResult(
 
   const parts: HTMLElement[] = [
     el("h3", result.state_text),
+    ...(result.run_text ? [el("p", result.run_text, { class: "cancelled" })] : []),
     el("p", `Took ${formatDuration(result.took_seconds)}.`, { class: "took" }),
     el("p", result.note, { class: "note" }),
     table,

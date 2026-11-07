@@ -104,6 +104,8 @@ export interface FinishedTrack {
   number: number;
   status: string;
   flac_ok: boolean;
+  /** The engine's words for the FLAC file check: "passed", "FAILED" or "not run (...)". */
+  flac_check: string;
   database_match: boolean;
   file: string;
 }
@@ -113,6 +115,10 @@ export interface FinishedEvent {
   event: "finished";
   state: string;
   state_text: string;
+  /** `completed`, `cancelled` or `output_failed`, as the engine reports it. */
+  run_status: string;
+  /** The engine's sentence for a cancelled run; null otherwise. */
+  run_text: string | null;
   exit_code: number;
   summary_path: string | null;
   album_dir: string | null;

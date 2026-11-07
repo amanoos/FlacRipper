@@ -56,6 +56,56 @@ fn the_markdown_says_a_missing_match_is_not_a_defect() {
     assert!(md.contains("01 - A.flac"));
 }
 
+fn cancelled_input() -> SummaryInput {
+    let mut i = input();
+    i.run_status = "cancelled".into();
+    i.tracks = vec![TrackEntry {
+        number: 1,
+        status: "incomplete".into(),
+        flac_ok: false,
+        database_match: false,
+        file: "track01.pcm.partial".into(),
+    }];
+    i
+}
+
+#[test]
+fn a_cancelled_track_that_never_reached_the_encoder_says_not_run_and_not_failed() {
+    let s = DiscSummary::build(cancelled_input());
+    assert_eq!(
+        s.tracks[0].flac_check_text(),
+        "not run (the rip was cancelled)"
+    );
+    let md = s.to_markdown();
+    assert!(
+        md.contains("FLAC check not run (the rip was cancelled)"),
+        "{md}"
+    );
+    assert!(!md.contains("FAILED"), "{md}");
+}
+
+#[test]
+fn a_real_flac_failure_still_says_failed_and_a_pass_says_passed() {
+    let mut i = cancelled_input();
+    i.tracks[0].file = "track01.pcm".into();
+    let s = DiscSummary::build(i);
+    assert_eq!(s.tracks[0].flac_check_text(), "FAILED");
+    assert!(s.to_markdown().contains("FLAC check FAILED"));
+    let ok = DiscSummary::build(input());
+    assert_eq!(ok.tracks[0].flac_check_text(), "passed");
+}
+
+#[test]
+fn the_run_text_names_a_cancelled_run_and_is_absent_otherwise() {
+    let s = DiscSummary::build(cancelled_input());
+    assert_eq!(
+        s.run_text(),
+        Some("Cancelled by you. The rip stopped before it finished; unfinished files are marked partial.")
+    );
+    assert!(s.to_markdown().contains("Cancelled by you."));
+    assert_eq!(DiscSummary::build(input()).run_text(), None);
+}
+
 fn json_with(edit: impl Fn(&mut serde_json::Value)) -> String {
     let mut v: serde_json::Value =
         serde_json::from_str(&DiscSummary::build(input()).to_json()).unwrap();

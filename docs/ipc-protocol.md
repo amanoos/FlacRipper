@@ -39,7 +39,7 @@ A running rip pushes messages with an `event` field and no `id`, as `{ "v": 1, "
 | `encoding` | `track` |
 | `track_done` | `track`, `status` (the rip log's word) |
 | `note` | `text` |
-| `finished` | the end of a rip that produced a disc summary: `state`, `state_text` (fixed words from the workflow rules), `exit_code`, `summary_path`, `album_dir`, `tracks` (`number`, `status`, `flac_ok`, `database_match`, `file`), `steps`, `requests`, `offset_validated`, `note` |
+| `finished` | the end of a rip that produced a disc summary: `state`, `state_text` (fixed words from the workflow rules), `run_status` (`completed`, `cancelled`, `output_failed`), `run_text` (a fixed sentence for a cancelled run, otherwise null), `exit_code`, `summary_path`, `album_dir`, `tracks` (`number`, `status`, `flac_ok`, `flac_check` (fixed words: `passed`, `FAILED`, or `not run (the rip was cancelled)` for a track still named `*.pcm.partial`), `database_match`, `file`), `steps`, `requests`, `offset_validated`, `note` |
 | `stopped` | the end of a rip that wrote no summary: `kind` (`needs_choice` for existing output, else `failed`), `message` |
 
 Every rip ends with exactly one `finished` or `stopped`. The page shows statuses and the state exactly as received and decides nothing from them.

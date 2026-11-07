@@ -14,16 +14,26 @@ const finished = (over: Partial<FinishedEvent> = {}): FinishedEvent => ({
   event: "finished",
   state: "securely_extracted_not_database_verified",
   state_text: "Securely extracted, not database verified",
+  run_status: "completed",
+  run_text: null,
   exit_code: 0,
   summary_path: "D:\\Rips\\Band\\Album\\disc-summary.json",
   album_dir: "D:\\Rips\\Band\\Album",
   took_seconds: 702,
   tracks: [
-    { number: 1, status: "secure", flac_ok: true, database_match: false, file: "01 - One.flac" },
+    {
+      number: 1,
+      status: "secure",
+      flac_ok: true,
+      flac_check: "passed",
+      database_match: false,
+      file: "01 - One.flac",
+    },
     {
       number: 2,
       status: "secure_after_retries",
       flac_ok: true,
+      flac_check: "passed",
       database_match: false,
       file: "02 - Two.flac",
     },
@@ -253,6 +263,39 @@ describe("renderResult", () => {
     expect(el.textContent).not.toContain("Securely");
   });
 
+  it("shows the engine's FLAC check words and its cancelled line, and never FAILED for a cancel", () => {
+    const el = document.createElement("div");
+    renderResult(
+      el,
+      finished({
+        state: "needs_attention",
+        state_text: "Needs attention",
+        run_status: "cancelled",
+        run_text: "Cancelled by you. The rip stopped before it finished.",
+        tracks: [
+          {
+            number: 1,
+            status: "incomplete",
+            flac_ok: false,
+            flac_check: "not run (the rip was cancelled)",
+            database_match: false,
+            file: "track01.pcm.partial",
+          },
+        ],
+      }),
+      () => {},
+    );
+    expect(el.textContent).toContain("Cancelled by you.");
+    expect(el.textContent).toContain("not run (the rip was cancelled)");
+    expect(el.textContent).not.toContain("FAILED");
+  });
+
+  it("shows no cancelled line when the engine sends none", () => {
+    const el = document.createElement("div");
+    renderResult(el, finished(), () => {});
+    expect(el.textContent).not.toContain("Cancelled");
+  });
+
   it("opens the folder on request", () => {
     const el = document.createElement("div");
     let opened = 0;
@@ -271,6 +314,7 @@ describe("renderResult", () => {
             number: 1,
             status: "secure",
             flac_ok: true,
+            flac_check: "passed",
             database_match: false,
             file: "<img src=x onerror=alert(1)>.flac",
           },
