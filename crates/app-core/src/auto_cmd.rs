@@ -188,7 +188,7 @@ pub fn resolve_offset(
     let why = match own {
         Some(o) => format!(
             "this drive has a validated {o:+} offset, but it cannot be applied to the last track \
-             (the drive cannot read into the lead-out); pass --offset {o} to use it anyway"
+             (the drive cannot read into the lead-out); set the read offset to {o} to use it anyway"
         ),
         None => "this drive has no validated offset".to_string(),
     };

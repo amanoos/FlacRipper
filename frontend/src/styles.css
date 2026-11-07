@@ -185,6 +185,7 @@ select:focus-visible,
 summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 section button + button { margin-left: 8px; }
 form button[type="submit"] { margin-top: 14px; }
+button.profile-rebuild { display: block; margin-top: 26px; }
 
 .drive-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
 

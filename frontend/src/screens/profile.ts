@@ -106,6 +106,8 @@ export function renderProfiles(
     card.append(form);
     parts.push(card);
   }
-  parts.push(button("Build the profile again", handlers.onRebuild));
+  const rebuild = button("Build the profile again", handlers.onRebuild);
+  rebuild.classList.add("profile-rebuild");
+  parts.push(rebuild);
   into.replaceChildren(...parts);
 }
