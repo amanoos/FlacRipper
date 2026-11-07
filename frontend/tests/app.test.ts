@@ -35,7 +35,7 @@ const candidates = [
 ];
 
 /** A fake engine: answers each request by type, and keeps what was asked. */
-function engine(contactSet: boolean) {
+function engine(contactSet: boolean, lookupError?: string) {
   const asked: Array<Record<string, unknown>> = [];
   const bridge: Bridge = new Bridge({
     post: (text) => {
@@ -63,9 +63,13 @@ function engine(contactSet: boolean) {
         },
       };
       const type = req["type"] as string;
-      queueMicrotask(() =>
-        bridge.receive(JSON.stringify(type in table ? result(table[type]) : { v: 1, id: req["id"], ok: false, error: "unknown" })),
-      );
+      const reply =
+        type === "lookup" && lookupError
+          ? { v: 1, id: req["id"], ok: false, error: lookupError }
+          : type in table
+            ? result(table[type])
+            : { v: 1, id: req["id"], ok: false, error: "unknown" };
+      queueMicrotask(() => bridge.receive(JSON.stringify(reply)));
     },
   });
   return { bridge, asked };
@@ -141,66 +145,59 @@ describe("the page flow", () => {
     expect(asked.filter((r) => r["type"] === "rebuild_profiles")).toHaveLength(1);
   });
 
-  it("reads the drive, the disc and the settings, and sends nothing online by itself", async () => {
+  it("reads the drive and the disc, then looks the disc up by itself; the cover is not fetched", async () => {
     const { bridge, asked } = engine(true);
     await start(bridge);
     await flush();
     const types = asked.map((r) => r["type"]);
     expect(types).toEqual([
-      "list_drives", "read_disc", "get_cover", "plan_cover", "plan_rip", "get_profiles", "get_settings",
+      "list_drives", "read_disc", "get_cover", "plan_cover", "lookup", "plan_rip", "get_profiles", "get_settings",
     ]);
-    expect(types).not.toContain("lookup");
+    expect(types).not.toContain("plan_lookup");
     expect(types).not.toContain("fetch_cover");
-    expect(document.getElementById("names")!.textContent).toContain("online");
-  });
-
-  it("shows the plan first; nothing is looked up until the person sends it", async () => {
-    const { bridge, asked } = engine(true);
-    await start(bridge);
-    await flush();
-    click("Look up names online");
-    await flush();
-    expect(asked.map((r) => r["type"])).toContain("plan_lookup");
-    expect(asked.map((r) => r["type"])).not.toContain("lookup");
-    expect(document.getElementById("names")!.textContent).toContain("musicbrainz.org");
-
-    click("Send these requests");
-    await flush();
     const lookup = asked.find((r) => r["type"] === "lookup")!;
-    expect(lookup["confirmed"]).toBe(true);
-    expect(lookup["drive"]).toBe("G");
+    expect(lookup).toMatchObject({ drive: "G", confirmed: true });
     expect(document.getElementById("names")!.textContent).toContain("Band - Album");
   });
 
-  it("cancelling the plan sends nothing", async () => {
+  it("looks up again when a new disc is loaded with Look again", async () => {
     const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    document.getElementById("refresh")!.click();
+    await flush();
+    expect(asked.filter((r) => r["type"] === "lookup")).toHaveLength(2);
+  });
+
+  it("when the lookup fails, says why and offers the button with its plan and confirmation", async () => {
+    const { bridge, asked } = engine(true, "MusicBrainz did not answer");
+    await start(bridge);
+    await flush();
+    expect(document.getElementById("status")!.textContent).toContain("did not answer");
+    expect(document.getElementById("names")!.textContent).toContain("Look up names online");
+
+    click("Look up names online");
+    await flush();
+    expect(asked.map((r) => r["type"])).toContain("plan_lookup");
+    expect(asked.filter((r) => r["type"] === "lookup")).toHaveLength(1);
+    expect(document.getElementById("names")!.textContent).toContain("musicbrainz.org");
+  });
+
+  it("cancelling the plan after a failed lookup sends nothing more", async () => {
+    const { bridge, asked } = engine(true, "MusicBrainz did not answer");
     await start(bridge);
     await flush();
     click("Look up names online");
     await flush();
     click("Cancel");
     await flush();
-    expect(asked.map((r) => r["type"])).not.toContain("lookup");
+    expect(asked.filter((r) => r["type"] === "lookup")).toHaveLength(1);
     expect(document.getElementById("names")!.textContent).toContain("Look up names online");
-  });
-
-  it("with no contact set, the plan offers no way to send", async () => {
-    const { bridge, asked } = engine(false);
-    await start(bridge);
-    await flush();
-    click("Look up names online");
-    await flush();
-    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Send"))).toBe(false);
-    expect(asked.map((r) => r["type"])).not.toContain("lookup");
   });
 
   it("choosing a release asks the engine to keep it and shows the names", async () => {
     const { bridge, asked } = engine(true);
     await start(bridge);
-    await flush();
-    click("Look up names online");
-    await flush();
-    click("Send these requests");
     await flush();
     click("Use this release");
     await flush();

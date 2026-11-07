@@ -23,7 +23,7 @@ Status: working end to end on the reference drive (HP HLDS DVDROM DUD1N, firmwar
 - **Names things from MusicBrainz** on request: the album, artist, track titles and the cover (from the Cover Art Archive), for the release you choose.
 - **Says only what it knows.** Every fact in a log carries its evidence state and its source. Nothing is called "verified" or "accurate" from encoding, repeat reads or a database alone. A match in the CUETools or AccurateRip database would be shown as a database match at a named offset, nothing more.
 - **Stays read-only toward the drive.** The transport has an opcode allowlist: no write, erase, format, eject or firmware command can even be built. It runs as a normal user, with no administrator rights. The window's **Eject** button is separate from that transport: it asks Windows to open the tray (never while a rip runs) and touches nothing on the disc.
-- **Keeps the network opt-in.** Nothing touches the network unless you ask, and each request is announced first.
+- **Keeps the network small.** The window sends one MusicBrainz lookup by itself when a disc is loaded (nothing if the answer is saved); the cover and everything else are sent only after you have seen the request and agreed. The command line sends nothing without `--online`.
 - **Is portable.** No installer and nothing in your profile or the registry; unzip it anywhere and run it.
 
 ## Using it
@@ -36,7 +36,7 @@ There are two programs, built from the same engine:
 ### The window
 
 1. Put an audio CD in the drive and start `flacripper.exe`. It shows the drive and the table of contents. To change discs, press **Eject**, swap the disc, close the tray and press **Look again**.
-2. Press **Look up names online** to get the album and track names. No account, key or setup is needed. The window shows exactly what would be sent and asks first; nothing is sent until you agree. Choose the release that matches your disc.
+2. When a disc is loaded (at start-up, or after **Look again**) the window asks MusicBrainz for the album and track names by itself: one request, no account, key or setup. If the answer for this disc is already saved, nothing is sent. Choose the release that matches your disc. If the lookup fails, **Look up names online** appears for trying again; it shows what would be sent and asks first.
 3. Once names are chosen, press **Get the cover now** to fetch the front cover on its own and see it before ripping (it asks first, the same way). The rip then uses that cover as it is and sends no second request.
 4. Press **Rip this disc**. If it would still need to fetch the cover it asks first, the same way. You can switch the cover, the CUE sheet and the sub-channel scan (pre-gaps and ISRCs) on or off.
 5. Watch the progress; **Cancel** stops at the next safe point and marks anything unfinished as partial. The result screen lists every track, where the files are, and what was and was not checked.
@@ -129,7 +129,7 @@ Names are made valid for Windows (illegal characters become `_`, trailing dots a
 
 ## Network use
 
-None unless you confirm it. When you do, the program talks only to `musicbrainz.org` (disc lookup) and `coverartarchive.org` (cover, which may redirect to `archive.org`). Neither needs an account or a key. MusicBrainz asks every program to identify itself, so each request carries the program's name and version and this project's web page in its User-Agent, and nothing else about you. In Settings (or with `--contact`, or `FLACRIPPER_CONTACT`) you can enter a contact of your own to be sent instead; it is stored only in `settings.json`, never in a rip log, a summary or an output folder. MusicBrainz data is used for personal, non-commercial purposes only.
+In the window: one MusicBrainz lookup goes out by itself when a disc is loaded, and the cover lookup only after you confirm it. The command line sends nothing without `--online`. The program talks only to `musicbrainz.org` (disc lookup) and `coverartarchive.org` (cover, which may redirect to `archive.org`). Neither needs an account or a key. MusicBrainz asks every program to identify itself, so each request carries the program's name and version and this project's web page in its User-Agent, and nothing else about you. In Settings (or with `--contact`, or `FLACRIPPER_CONTACT`) you can enter a contact of your own to be sent instead; it is stored only in `settings.json`, never in a rip log, a summary or an output folder. MusicBrainz data is used for personal, non-commercial purposes only.
 
 ## How the project is organised
 

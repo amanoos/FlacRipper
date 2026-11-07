@@ -23,9 +23,10 @@ What it needs
 How to use it
   1. Put an audio CD in the drive and start flacripper.exe.
   2. The window shows the drive and the disc's table of contents.
-  3. To get the album and track names, press "Look up names online". No account, key or setup
-     is needed. The window shows exactly what would be sent and asks first; nothing is sent
-     until you agree. Choose the release that matches your disc.
+  3. The window asks MusicBrainz for the album and track names by itself when a disc is loaded
+     (one request; no account, key or setup; nothing is sent if the answer for this disc is
+     already saved). Choose the release that matches your disc. If the lookup fails, "Look up
+     names online" appears for trying again; it shows what would be sent and asks first.
   4. Once names are chosen, press "Get the cover now" to fetch the front cover on its own and
      see it before ripping. It asks first, the same way; the rip then uses that cover as it is.
   5. Press "Rip this disc". If it would still need to fetch the cover it asks first, the same way.
@@ -59,7 +60,8 @@ Where things go
   delete that file before you give this folder to anyone else.
 
 Network use
-  None unless you confirm it. When you do, it talks only to musicbrainz.org (disc lookup) and
+  The MusicBrainz lookup goes out by itself when a disc is loaded; the cover lookup only after
+  you confirm it. The program talks only to musicbrainz.org (disc lookup) and
   coverartarchive.org (cover, which may redirect to archive.org). Neither service needs an
   account or a key. MusicBrainz asks every program to identify itself, so each request carries
   the program's name and version and the address of this project's page

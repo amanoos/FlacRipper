@@ -61,5 +61,5 @@ Every rip ends with exactly one `finished` or `stopped`. The page shows statuses
 - Every request gets exactly one reply, in any order; the page matches by `id` and times out after 30 s.
 - Text from drives and discs is shown by the page as text, never as markup.
 - The page is served from files inside the executable at `app://localhost/` with a Content-Security-Policy that allows no remote source; the window refuses to navigate anywhere else and refuses new windows.
-- A network request is accepted only with `confirmed:true`, which the page sends only after showing the `plan_lookup` or `plan_rip` answer and the person pressing the button that says so (the page tests check that order).
+- A network request is accepted only with `confirmed:true`. For the cover (`fetch_cover`, `start` with a cover) the page sends it only after showing the `plan_cover` or `plan_rip` answer and the person pressing the button that says so (the page tests check that order). For the MusicBrainz `lookup` the owner decided (2026-11-07) that the page sends it by itself with `confirmed:true` each time a disc is read, without the plan screen; `plan_lookup` is still shown, with its button, when that lookup failed and the person asks to try again.
 - Planned for later versions (`SPEC-desktop-ui.md`): CD-Text and a metadata file as sources of names, overwrite as an explicit choice.

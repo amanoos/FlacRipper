@@ -430,12 +430,8 @@ describe("the rip flow", () => {
 
   // ---- the cover, asked for on its own before any rip ----
 
-  /** Looks the names up and chooses the release, as the person would. */
+  /** The lookup went out by itself when the disc was loaded; the person chooses the release. */
   async function chooseNames() {
-    click("Look up names online");
-    await flush();
-    click("Send these requests");
-    await flush();
     click("Use this release");
     await flush();
   }

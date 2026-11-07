@@ -143,7 +143,7 @@ export function renderSettings(
     contact,
     el(
       "p",
-      "MusicBrainz asks every program to identify itself; no account or key is needed. Leave this empty and the project's web page is used. A contact you enter replaces it, is saved in the settings file beside the program only, never in a rip log, a summary or the output folder, and is sent only in lookups you confirm.",
+      "MusicBrainz asks every program to identify itself; no account or key is needed. Leave this empty and the project's web page is used. A contact you enter replaces it, is saved in the settings file beside the program only, never in a rip log, a summary or the output folder, and is sent only in the MusicBrainz lookup (which goes out by itself when a disc is loaded) and in cover lookups you confirm.",
       { class: "note" },
     ),
     el("button", "Save settings", { type: "submit" }),

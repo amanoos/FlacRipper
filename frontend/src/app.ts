@@ -74,6 +74,8 @@ export async function start(bridge: Bridge): Promise<void> {
   const estimateBox = byId("estimate");
   const art = new DiscArt(byId("art"));
   let selected: string | null = null;
+  /** Counts the discs loaded, so an answer for an earlier disc is never shown for a later one. */
+  let discGeneration = 0;
   let progress: ProgressView | null = null;
   let coverUrl: string | null = null;
   let audioTracks = 0;
@@ -93,7 +95,7 @@ export async function start(bridge: Bridge): Promise<void> {
     const note = document.createElement("p");
     note.className = "note";
     note.textContent =
-      "Nothing is sent until you have seen the request and agreed. Without names the tracks get plain numbers.";
+      "The lookup is sent by itself when a disc is loaded; this is for trying again. You see the request and agree first. Without names the tracks get plain numbers.";
     namesBox.replaceChildren(ask, note);
   }
 
@@ -111,16 +113,30 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  /**
+   * The disc lookup. The person asked for it to go out by itself when a disc is loaded, so it is
+   * sent with `confirmed: true` without the plan screen; the engine still sends nothing when the
+   * answer is already saved. The cover lookup keeps its own confirmation.
+   */
   async function lookup(letter: string): Promise<void> {
+    const mine = discGeneration;
     say("Asking MusicBrainz ...");
+    namesBox.replaceChildren(
+      Object.assign(document.createElement("p"), {
+        className: "note",
+        textContent: "Asking MusicBrainz for this disc (musicbrainz.org, one lookup) ...",
+      }),
+    );
     try {
       const { candidates } = await bridge.request<{ candidates: CandidateView[] }>("lookup", {
         drive: letter,
         confirmed: true,
       });
+      if (mine !== discGeneration) return; // another disc was loaded meanwhile
       renderCandidates(namesBox, candidates, (index) => void choose(letter, index));
       say("MusicBrainz answered.");
     } catch (e) {
+      if (mine !== discGeneration) return;
       say(message(e));
       offerLookup(letter);
     }
@@ -349,6 +365,7 @@ export async function start(bridge: Bridge): Promise<void> {
 
   async function showDisc(letter: string): Promise<void> {
     selected = letter;
+    discGeneration += 1;
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
     namesBox.replaceChildren();
@@ -364,7 +381,7 @@ export async function start(bridge: Bridge): Promise<void> {
       if (disc.state !== "data") void probeCover(letter);
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
-      if (disc.state !== "data") offerLookup(letter);
+      if (disc.state !== "data") void lookup(letter);
       renderRipOptions(
         ripBox,
         disc.state !== "data",
