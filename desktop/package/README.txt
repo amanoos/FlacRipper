@@ -2,7 +2,8 @@ FlacRipper
 ==========
 
 Rips an audio CD to FLAC files, reading every sector at least twice and saying plainly how
-sure it is. It is read-only toward your drive and never writes to the disc.
+sure it is. It is read-only toward your drive and never writes to the disc. The window's Eject
+button only asks Windows to open the tray (never while a rip runs); close the tray by hand.
 
 What is in this folder
   flacripper.exe   the window: look at the disc, find its names, rip it

@@ -240,9 +240,13 @@ export async function start(bridge: Bridge): Promise<void> {
 
   // ---- rip ----
 
+  const ejectButton = document.getElementById("eject") as HTMLButtonElement | null;
+
   const setRipEnabled = (enabled: boolean) => {
     const submit = ripBox.querySelector<HTMLButtonElement>("button[type=submit]");
     if (submit) submit.disabled = !enabled;
+    // The disc being read must not be taken away: no eject while a rip runs.
+    if (ejectButton) ejectButton.disabled = !enabled;
   };
 
   async function beginRip(letter: string, options: RipOptions): Promise<void> {
@@ -448,6 +452,36 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- changing the disc: the engine opens the tray; the page forgets the old disc ----
+
+  async function eject(): Promise<void> {
+    if (!selected) {
+      say("No drive is chosen.");
+      return;
+    }
+    try {
+      await bridge.request("eject", { drive: selected });
+    } catch (e) {
+      say(message(e));
+      return;
+    }
+    // What was on screen belonged to the disc that has just left.
+    namesBox.replaceChildren();
+    coverBox.replaceChildren();
+    ripBox.replaceChildren();
+    resultBox.replaceChildren();
+    estimateBox.textContent = "";
+    coverUrl = null;
+    art.setCover(null);
+    discBox.replaceChildren(
+      Object.assign(document.createElement("p"), {
+        textContent: "The tray is open. Put in the next disc, close the tray and press Look again.",
+      }),
+    );
+    say("The tray is open.");
+  }
+
+  ejectButton?.addEventListener("click", () => void eject());
   byId("refresh").addEventListener("click", () => void refresh());
   await refresh();
   await loadProfiles();

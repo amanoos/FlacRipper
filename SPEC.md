@@ -90,7 +90,7 @@ Conventions: `snake_case` fns, `PascalCase` types, units in names (`offset_sampl
 
 ## Boundaries
 - **Always:** keep the tool read-only (allowlist); bounded timeouts + cancellation on every device command; record sense data on failures; label every claim with an evidence state and its source; run fmt/clippy/tests before commit; commit the spec.
-- **Ask first:** adding a dependency; changing the report JSON schema (versioned); adding any SCSI opcode to the allowlist; anything requiring administrator privileges; network access (lookups are optional and off by default); eject/load-tray commands.
+- **Ask first:** adding a dependency; changing the report JSON schema (versioned); adding any SCSI opcode to the allowlist; anything requiring administrator privileges; network access (lookups are optional and off by default); eject/load-tray commands (the owner approved the window's Eject button on 2026-11-07: it opens the tray through Windows' own call, not through the allowlist; closing the tray is not done).
 - **Never:** issue write, format, firmware, or erase commands; mark an offset/C2/cache/Accurate Stream result as validated from a database or advertisement alone; treat `10.0.26100.9711` as firmware without INQUIRY evidence; apply DSP to PCM; commit secrets or personal disc data without review; claim "verified" from successful encoding.
 
 ## Success Criteria (Deliverable A — PRD §9, restated testably)

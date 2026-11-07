@@ -149,3 +149,7 @@ Shown: page tests with a fake engine (the picture appears in the progress panel 
 ## Separate cover lookup (2026-11-07)
 
 Shown: engine tests (the protocol refuses fetch_cover without confirmed:true, plan_cover sends nothing, a saved cover means no request, the shared cover code uses a cover already in the folder without asking); page tests with a fake engine (offer after names, plan shown first, request only after Send, picture and label shown at once, already-saved cover shown without a request, no-cover and failure wording, cancel sends nothing); the real window starts and reads the disc with the new page. Not shown: a live Cover Art Archive request through the window (needs the owner's approval of the request), the panel and its layout in the real window, a rip that reuses a cover fetched this way.
+
+## Eject button (2026-11-07)
+
+Shown: engine tests (the protocol takes one drive letter and nothing else; the tray is never opened while a rip runs; the Windows call refuses a non-optical letter such as the system drive); page tests (Eject asks for the chosen drive, clears what belonged to the old disc, is switched off during a rip, keeps the screen and shows the reason when refused). Hardware: on the DUD1N (G:) the eject call opened the tray; the same drive answers a software close (IOCTL_STORAGE_LOAD_MEDIA) with "Incorrect function", so the tray is closed by hand and the button does not try. Not shown: the button in the real window (look and feel), Eject with a drive in use by another program, a second drive.

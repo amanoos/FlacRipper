@@ -59,7 +59,7 @@ JSON messages, versioned, validated on both sides.
 - The page is served by a custom protocol from files embedded in the executable; it loads nothing from the network (a Content-Security-Policy with no remote sources), and navigation away from the app is blocked.
 
 ## Behavior rules carried over (they apply here as they do to the CLI)
-- Read-only toward the drive; no eject; no admin.
+- Read-only toward the drive; no admin. The window has an Eject button (owner request, 2026-11-07) that opens the tray through Windows' own call, outside the SCSI allowlist and never while a rip runs.
 - Network only after the per-disc confirmation, hosts limited to MusicBrainz and Cover Art Archive (and archive.org redirects); each request recorded in the disc summary.
 - The contact is never written to a rip log, a summary or any file next to the output; it is not shown in the result screen.
 - Existing output is never replaced without an explicit choice in the UI (the equivalent of `--overwrite`, off by default).

@@ -20,6 +20,8 @@ interface Setup {
   coverPlan?: { requests: Array<{ host: string; purpose: string }>; have_cover: boolean; notes: string[] };
   /** What the engine answers to a confirmed cover lookup (an error text makes it fail). */
   coverFetch?: { state: string; detail: string; data_url: string | null } | { error: string };
+  /** Makes the engine refuse an eject with this text. */
+  ejectError?: string;
 }
 
 const candidate = {
@@ -81,6 +83,7 @@ function engine(setup: Setup) {
                 notes: [],
               }
             : { requests: [], have_cover: false, notes: ["No names were chosen yet."] }),
+        eject: { ejected: true },
         start: { started: true },
         get_cover: { data_url: setup.cover ?? null },
         cancel: { cancelled: true },
@@ -91,6 +94,8 @@ function engine(setup: Setup) {
       const reply =
         type === "start" && setup.startError
           ? { v: 1, id: req["id"], ok: false, error: setup.startError }
+          : type === "eject" && setup.ejectError
+            ? { v: 1, id: req["id"], ok: false, error: setup.ejectError }
           : type === "fetch_cover"
             ? fetched && "error" in fetched
               ? { v: 1, id: req["id"], ok: false, error: fetched.error }
@@ -165,7 +170,7 @@ const finished = {
 
 beforeEach(() => {
   document.body.innerHTML = `
-    <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
+    <div id="drives"></div><button id="refresh"></button><div id="disc"></div><button id="eject"></button>
     <div id="names"></div><div id="cover-lookup"></div><div id="settings"></div><div id="profile"></div><p id="status"></p>
     <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 });
@@ -373,6 +378,54 @@ describe("the rip flow", () => {
     push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
     await flush();
     expect(asked.filter((r) => r["type"] === "get_cover").length).toBe(before + 1);
+  });
+
+  // ---- changing the disc ----
+
+  const ejectButton = () => document.getElementById("eject") as HTMLButtonElement;
+
+  it("Eject asks the engine to open the tray of the chosen drive and clears what belonged to the old disc", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    await chooseNames();
+    expect(document.getElementById("names")!.textContent).toContain("Band");
+    ejectButton().click();
+    await flush();
+    expect(asked.find((r) => r["type"] === "eject")).toMatchObject({ drive: "G" });
+    expect(document.getElementById("names")!.textContent).toBe("");
+    expect(document.getElementById("cover-lookup")!.textContent).toBe("");
+    expect(document.getElementById("rip")!.textContent).toBe("");
+    expect(document.getElementById("disc")!.textContent).toContain("Look again");
+    expect(document.querySelector("#art image.label-image")!.getAttribute("href")).toBeNull();
+    expect(document.getElementById("status")!.textContent).toContain("tray");
+  });
+
+  it("Eject that the engine refuses keeps the screen as it was and says why", async () => {
+    const { bridge } = engine({
+      planRequests: [],
+      planNotes: [],
+      ejectError: "a rip is running: cancel it or wait for it before ejecting",
+    });
+    await start(bridge);
+    await flush();
+    ejectButton().click();
+    await flush();
+    expect(document.getElementById("status")!.textContent).toContain("rip is running");
+    expect(document.querySelector("#rip form")).toBeTruthy();
+  });
+
+  it("Eject is switched off while a rip runs and back on when it ends", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    expect(ejectButton().disabled).toBe(false);
+    submitRip();
+    await flush();
+    expect(ejectButton().disabled).toBe(true);
+    push(bridge, finished);
+    expect(ejectButton().disabled).toBe(false);
   });
 
   // ---- the cover, asked for on its own before any rip ----

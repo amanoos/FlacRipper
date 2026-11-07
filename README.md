@@ -22,7 +22,7 @@ Status: working end to end on the reference drive (HP HLDS DVDROM DUD1N, firmwar
 - **Writes FLAC** with tags, an optional front cover, an optional CUE sheet, and an ISRC or catalogue number when the disc carries them. Every file is decoded again and compared before it is kept.
 - **Names things from MusicBrainz** on request: the album, artist, track titles and the cover (from the Cover Art Archive), for the release you choose.
 - **Says only what it knows.** Every fact in a log carries its evidence state and its source. Nothing is called "verified" or "accurate" from encoding, repeat reads or a database alone. A match in the CUETools or AccurateRip database would be shown as a database match at a named offset, nothing more.
-- **Stays read-only toward the drive.** The transport has an opcode allowlist: no write, erase, format, eject or firmware command can even be built. It runs as a normal user, with no administrator rights.
+- **Stays read-only toward the drive.** The transport has an opcode allowlist: no write, erase, format, eject or firmware command can even be built. It runs as a normal user, with no administrator rights. The window's **Eject** button is separate from that transport: it asks Windows to open the tray (never while a rip runs) and touches nothing on the disc.
 - **Keeps the network opt-in.** Nothing touches the network unless you ask, and each request is announced first.
 - **Is portable.** No installer and nothing in your profile or the registry; unzip it anywhere and run it.
 
@@ -35,7 +35,7 @@ There are two programs, built from the same engine:
 
 ### The window
 
-1. Put an audio CD in the drive and start `flacripper.exe`. It shows the drive and the table of contents.
+1. Put an audio CD in the drive and start `flacripper.exe`. It shows the drive and the table of contents. To change discs, press **Eject**, swap the disc, close the tray and press **Look again**.
 2. Press **Look up names online** to get the album and track names. No account, key or setup is needed. The window shows exactly what would be sent and asks first; nothing is sent until you agree. Choose the release that matches your disc.
 3. Once names are chosen, press **Get the cover now** to fetch the front cover on its own and see it before ripping (it asks first, the same way). The rip then uses that cover as it is and sends no second request.
 4. Press **Rip this disc**. If it would still need to fetch the cover it asks first, the same way. You can switch the cover, the CUE sheet and the sub-channel scan (pre-gaps and ISRCs) on or off.

@@ -226,6 +226,9 @@ pub trait Backend {
     /// The cover picture stored for the disc in this drive, as a `data:` URL, or none. Decoration
     /// only; a cover that belongs to another disc is never returned.
     fn cover(&self, letter: char) -> Result<Option<String>, String>;
+    /// Open the tray of this drive so the disc can be changed. Refused while a rip runs. Moves the
+    /// tray only; it reads and writes nothing on the disc.
+    fn eject(&self, letter: char) -> Result<(), String>;
     /// What a cover lookup would send, without sending it.
     fn plan_cover(&self, letter: char) -> Result<CoverPlanView, String>;
     /// Get the front cover of the chosen release now, apart from any rip, and save it in the
@@ -732,6 +735,23 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             }
             reply_ok(id, json!({ "cancelled": backend.cancel_job() }))
         }
+        "eject" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "eject needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            match backend.eject(letter) {
+                Ok(()) => reply_ok(id, json!({ "ejected": true })),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
         "plan_cover" => {
             if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
                 return reply_err(Some(id), &e);
@@ -1020,6 +1040,14 @@ impl Backend for DriveBackend {
         // The cover is kept in the disc's own folder, which the saved names decide.
         let folder = crate::names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None);
         Ok(crate::cover_view::cover_data_url(&folder, &tag))
+    }
+
+    fn eject(&self, letter: char) -> Result<(), String> {
+        // Never while a rip runs: the disc being read must not be taken away.
+        if self.runner.is_running() {
+            return Err("a rip is running: cancel it or wait for it before ejecting".to_string());
+        }
+        mmc_transport::eject_media(letter).map_err(|e| e.to_string())
     }
 
     fn plan_cover(&self, letter: char) -> Result<CoverPlanView, String> {
@@ -1404,6 +1432,8 @@ mod tests {
         rebuilds: Cell<u32>,
         /// How many cover lookups were made (each would be one request).
         cover_fetches: Cell<u32>,
+        /// The drives asked to open their tray.
+        ejects: RefCell<Vec<char>>,
     }
 
     fn fake_profile(
@@ -1434,6 +1464,7 @@ mod tests {
                 profile_asks: Cell::new(0),
                 rebuilds: Cell::new(0),
                 cover_fetches: Cell::new(0),
+                ejects: RefCell::new(Vec::new()),
                 profiles: RefCell::new(Profiles {
                     schema_version: profile::PROFILE_SCHEMA.into(),
                     drives: vec![
@@ -1455,6 +1486,10 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn eject(&self, letter: char) -> Result<(), String> {
+            self.ejects.borrow_mut().push(letter);
+            Ok(())
+        }
         fn plan_cover(&self, _letter: char) -> Result<CoverPlanView, String> {
             let have = self.cover.borrow().is_some();
             Ok(CoverPlanView {
@@ -2221,6 +2256,43 @@ mod tests {
         ] {
             assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
         }
+    }
+
+    #[test]
+    fn eject_takes_one_drive_letter_and_nothing_else() {
+        let fake = Fake::new();
+        let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"eject","drive":"g"}"#);
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["result"]["ejected"], true);
+        assert_eq!(*fake.ejects.borrow(), vec!['G']);
+        for text in [
+            r#"{"v":1,"id":2,"type":"eject"}"#,
+            r#"{"v":1,"id":2,"type":"eject","drive":"GG"}"#,
+            r#"{"v":1,"id":2,"type":"eject","drive":"G:"}"#,
+            r#"{"v":1,"id":2,"type":"eject","drive":"G","path":"C:\\"}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        assert_eq!(
+            fake.ejects.borrow().len(),
+            1,
+            "no refused request reached the backend"
+        );
+    }
+
+    #[test]
+    fn the_tray_is_never_opened_while_a_rip_runs() {
+        let backend = DriveBackend::standard();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        backend
+            .runner
+            .start(move |_cancel| {
+                let _ = wait.recv();
+            })
+            .unwrap();
+        let err = backend.eject('G').unwrap_err();
+        assert!(err.contains("rip is running"), "{err}");
+        let _ = release.send(());
     }
 
     #[test]

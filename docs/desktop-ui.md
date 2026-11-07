@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1    # the portable z
 `cargo build --workspace` works without Node: if `frontend/dist` is missing the host embeds a stand-in page that says to build it.
 
 ## Rules the app keeps
-- Read-only toward the drive; no eject; no administrator rights.
+- Read-only toward the drive; no administrator rights. The one thing it does besides reading is the Eject button (decided 2026-11-07): the engine asks Windows to open the tray (`IOCTL_STORAGE_EJECT_MEDIA`, only for a drive Windows reports as optical, never while a rip runs). The SCSI opcode allowlist is unchanged, and the program does not close the tray (the reference drive refuses a software close).
 - The network is used only after the person has seen the requests and pressed the button that sends them: one MusicBrainz lookup (Names screen) and one Cover Art Archive lookup (on its own under Names, or before a rip with a cover when none is saved yet). The engine refuses the messages without `confirmed:true`; the page sends it only after showing the plan.
 - No contact has to be entered: MusicBrainz and the Cover Art Archive need no account or key, and every request identifies the program with the built-in project page (`https://github.com/amanoos/FlacRipper`) in its User-Agent (decided 2026-11-06; MusicBrainz asks for a way to reach the application's maintainers, not each user). A contact entered in Settings is an optional override. It is stored only in `settings.json` beside the program (see "Portable layout" below) and shown only on the Settings screen. It is not in any log, summary, album file or output folder.
 - Existing output is never replaced; the rip stops and says so.
