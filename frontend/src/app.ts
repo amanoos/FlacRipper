@@ -31,6 +31,7 @@ import {
   renderStopped,
 } from "./screens/rip";
 import {
+  appendSearchForm,
   renderCandidates,
   renderChosen,
   renderPlan,
@@ -141,11 +142,59 @@ export async function start(bridge: Bridge): Promise<void> {
         return;
       }
       renderCandidates(namesBox, candidates, (index) => void choose(letter, index));
+      // Nothing listed for this disc: the person can search by album name instead.
+      if (candidates.length === 0) appendSearchForm(namesBox, (text) => void search(letter, text));
       say("MusicBrainz answered.");
     } catch (e) {
       if (mine !== discGeneration) return;
       say(message(e));
       offerLookup(letter);
+    }
+  }
+
+  /**
+   * The search by album name, for a disc MusicBrainz knows nothing about. The person typed the
+   * text and pressed Search, which is the confirmation for the one request it sends.
+   */
+  async function search(letter: string, text: string): Promise<void> {
+    const mine = discGeneration;
+    say("Searching MusicBrainz ...");
+    try {
+      const { candidates } = await bridge.request<{ candidates: CandidateView[] }>("search_names", {
+        drive: letter,
+        text,
+        confirmed: true,
+      });
+      if (mine !== discGeneration) return;
+      renderCandidates(namesBox, candidates, (index) => void chooseFound(letter, index));
+      appendSearchForm(namesBox, (again) => void search(letter, again));
+      say(
+        candidates.length === 0
+          ? "MusicBrainz lists no release with that name and this many tracks."
+          : "MusicBrainz answered the search.",
+      );
+    } catch (e) {
+      if (mine !== discGeneration) return;
+      say(message(e));
+    }
+  }
+
+  async function chooseFound(letter: string, index: number): Promise<void> {
+    const mine = discGeneration;
+    say("Asking MusicBrainz for that release's tracks ...");
+    try {
+      const chosen = await bridge.request<ChosenView>("choose_found", {
+        drive: letter,
+        index,
+        confirmed: true,
+      });
+      if (mine !== discGeneration) return;
+      renderChosen(namesBox, chosen);
+      offerCover(letter);
+      say("Names kept as a draft for the rip.");
+    } catch (e) {
+      if (mine !== discGeneration) return;
+      say(message(e));
     }
   }
 

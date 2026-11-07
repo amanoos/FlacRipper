@@ -188,3 +188,19 @@ pub fn fetch_lookup(
     }
     fetch_text(url, contact, limits)
 }
+
+/// A search by album name and the lookup of one release go to this service.
+pub const RELEASE_PREFIX: &str = "https://musicbrainz.org/ws/2/release/";
+
+/// Ask MusicBrainz one release search or one release lookup. `url` must start with
+/// [`RELEASE_PREFIX`]; any other address is refused before a connection is made.
+pub fn fetch_release(
+    url: &str,
+    contact: &Contact,
+    limits: &FetchLimits,
+) -> Result<String, FetchError> {
+    if !url.starts_with(RELEASE_PREFIX) {
+        return Err(FetchError::NotMusicBrainz(url.to_string()));
+    }
+    fetch_text(url, contact, limits)
+}

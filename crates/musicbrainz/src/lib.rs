@@ -8,7 +8,8 @@ mod id;
 mod url;
 
 pub use answer::{
-    album_file, parse_answer, parse_answer_fuzzy, AnswerError, Candidate, CandidateTrack,
+    album_file, parse_answer, parse_answer_fuzzy, parse_release, parse_search, AnswerError,
+    Candidate, CandidateTrack, SearchHit,
 };
 pub use id::{musicbrainz_id, musicbrainz_id_from_starts, IdError};
-pub use url::{cdtoc_page, lookup_url, lookup_url_fuzzy};
+pub use url::{cdtoc_page, lookup_url, lookup_url_fuzzy, release_url, search_url};

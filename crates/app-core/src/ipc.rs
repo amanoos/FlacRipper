@@ -125,6 +125,27 @@ impl From<&Candidate> for CandidateView {
     }
 }
 
+impl From<&musicbrainz::SearchHit> for CandidateView {
+    fn from(h: &musicbrainz::SearchHit) -> Self {
+        CandidateView {
+            index: h.index,
+            // Found by name: nothing says this release is this very disc.
+            approximate: true,
+            release_id: h.release_id.clone(),
+            title: h.title.clone(),
+            artist: h.artist.clone(),
+            date: h.date.clone(),
+            country: h.country.clone(),
+            barcode: h.barcode.clone(),
+            labels: h.labels.clone(),
+            format: h.format.clone(),
+            disc: 1,
+            disc_total: h.disc_total,
+            track_count: h.track_count,
+        }
+    }
+}
+
 /// The release the person chose, as written to the album file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenView {
@@ -250,6 +271,13 @@ pub trait Backend {
     fn lookup_names(&self, letter: char) -> Result<Vec<CandidateView>, String>;
     /// Keep candidate `index` (from 1) as the disc's names.
     fn choose_names(&self, letter: char, index: usize) -> Result<ChosenView, String>;
+    /// Search MusicBrainz for releases whose title matches `text` as a pattern and that have as
+    /// many tracks as the disc (one request, always). The dispatcher calls this only after the
+    /// page said the person typed the text and pressed the button that sends it.
+    fn search_names(&self, letter: char, text: &str) -> Result<Vec<CandidateView>, String>;
+    /// Keep result `index` (from 1) of the last search as the disc's names; asks MusicBrainz once
+    /// for that release's track list unless it is already saved.
+    fn choose_found(&self, letter: char, index: usize) -> Result<ChosenView, String>;
     fn list_drives(&self) -> Vec<DriveView>;
     /// The disc in the drive, or why there is none to describe (no disc, not ready, ...).
     fn read_disc(&self, letter: char) -> Result<DiscView, String>;
@@ -599,6 +627,72 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                     id,
                     json!({ "candidates": list.iter().map(candidate_json).collect::<Vec<_>>() }),
                 ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "search_names" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "text", "confirmed"]) {
+                return reply_err(Some(id), &e);
+            }
+            // The typed words go to MusicBrainz: only after the person pressed the button that
+            // says so.
+            if object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "a search needs confirmed:true after the person typed the text and pressed Search",
+                );
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "search_names needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let text = match object.get("text").and_then(Value::as_str) {
+                Some(t) if !t.trim().is_empty() && t.chars().count() <= 120 => t,
+                _ => {
+                    return reply_err(
+                        Some(id),
+                        "text must be an album name of 1 to 120 characters",
+                    )
+                }
+            };
+            match backend.search_names(letter, text) {
+                Ok(list) => reply_ok(
+                    id,
+                    json!({ "candidates": list.iter().map(candidate_json).collect::<Vec<_>>() }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "choose_found" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "index", "confirmed"])
+            {
+                return reply_err(Some(id), &e);
+            }
+            // Choosing a search result asks MusicBrainz once more, for that release's tracks.
+            if object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "choosing a search result needs confirmed:true after the person pressed the button",
+                );
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "choose_found needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let index = match object.get("index").and_then(Value::as_u64) {
+                Some(i) if (1..=1000).contains(&i) => i as usize,
+                _ => return reply_err(Some(id), "index must be a number from 1 to 1000"),
+            };
+            match backend.choose_found(letter, index) {
+                Ok(c) => reply_ok(id, chosen_json(&c)),
                 Err(e) => reply_err(Some(id), &e),
             }
         }
@@ -1320,6 +1414,58 @@ impl Backend for DriveBackend {
             tracks: c.tracks.into_iter().map(|t| (t.number, t.title)).collect(),
         })
     }
+    fn search_names(&self, letter: char, text: &str) -> Result<Vec<CandidateView>, String> {
+        let settings = self.store.load()?;
+        let contact = settings.effective_contact()?;
+        let disc = self.disc_of(letter)?;
+        let tag = names::disc_tag(
+            disc.toc
+                .as_ref()
+                .ok_or("the disc has no table of contents")?,
+        );
+        let hits = names::search(
+            &disc,
+            &tag,
+            std::path::Path::new(&settings.out_dir),
+            text,
+            &contact,
+            &mut |url, c| {
+                musicbrainz_fetch::fetch_release(url, c, &musicbrainz_fetch::FetchLimits::default())
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        Ok(hits.iter().map(CandidateView::from).collect())
+    }
+
+    fn choose_found(&self, letter: char, index: usize) -> Result<ChosenView, String> {
+        let settings = self.store.load()?;
+        let contact = settings.effective_contact()?;
+        let disc = self.disc_of(letter)?;
+        let tag = names::disc_tag(
+            disc.toc
+                .as_ref()
+                .ok_or("the disc has no table of contents")?,
+        );
+        let (path, c) = names::choose_found(
+            &disc,
+            &tag,
+            std::path::Path::new(&settings.out_dir),
+            index,
+            &contact,
+            &mut |url, c| {
+                musicbrainz_fetch::fetch_release(url, c, &musicbrainz_fetch::FetchLimits::default())
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        Ok(ChosenView {
+            album_path: path.display().to_string(),
+            title: c.title,
+            artist: c.artist,
+            date: c.date,
+            tracks: c.tracks.into_iter().map(|t| (t.number, t.title)).collect(),
+        })
+    }
+
     fn list_drives(&self) -> Vec<DriveView> {
         mmc_transport::optical_drive_letters()
             .into_iter()
@@ -1422,6 +1568,9 @@ mod tests {
     struct Fake {
         lookups: Cell<u32>,
         chosen: Cell<Option<usize>>,
+        /// The texts searched for (each would be one request) and the result chosen from one.
+        searches: RefCell<Vec<String>>,
+        found_chosen: Cell<Option<usize>>,
         settings: RefCell<Settings>,
         started: RefCell<Vec<JobOptions>>,
         cancels: Cell<u32>,
@@ -1474,6 +1623,8 @@ mod tests {
                 }),
                 lookups: Cell::new(0),
                 chosen: Cell::new(None),
+                searches: RefCell::new(Vec::new()),
+                found_chosen: Cell::new(None),
                 started: RefCell::new(Vec::new()),
                 cancels: Cell::new(0),
                 cover: RefCell::new(None),
@@ -1598,6 +1749,34 @@ mod tests {
             Ok(ChosenView {
                 album_path: "C:\\Music\\album.json".into(),
                 title: "Album".into(),
+                artist: "Band".into(),
+                date: None,
+                tracks: vec![(1, "One".into())],
+            })
+        }
+        fn search_names(&self, _letter: char, text: &str) -> Result<Vec<CandidateView>, String> {
+            self.searches.borrow_mut().push(text.to_string());
+            Ok(vec![CandidateView {
+                index: 1,
+                approximate: true,
+                release_id: "r9".into(),
+                title: "Found".into(),
+                artist: "Band".into(),
+                date: None,
+                country: None,
+                barcode: None,
+                labels: vec![],
+                format: Some("CD".into()),
+                disc: 1,
+                disc_total: 1,
+                track_count: 3,
+            }])
+        }
+        fn choose_found(&self, _letter: char, index: usize) -> Result<ChosenView, String> {
+            self.found_chosen.set(Some(index));
+            Ok(ChosenView {
+                album_path: "C:\\Music\\album.json".into(),
+                title: "Found".into(),
                 artist: "Band".into(),
                 date: None,
                 tracks: vec![(1, "One".into())],
@@ -1985,6 +2164,59 @@ mod tests {
             assert_eq!(reply_with(&fresh, text)["ok"], false, "{text}");
             assert_eq!(fresh.chosen.get(), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_search_is_refused_unless_confirmed_and_given_a_sensible_text() {
+        let fake = Fake::new();
+        for text in [
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","text":"Symphony"}"#,
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","text":"Symphony","confirmed":false}"#,
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","text":"Symphony","confirmed":"true"}"#,
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","text":"  ","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"search_names","drive":"G","text":5,"confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"search_names","text":"Symphony","confirmed":true}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        let long = "a".repeat(121);
+        let text = format!(
+            r#"{{"v":1,"id":1,"type":"search_names","drive":"G","text":"{long}","confirmed":true}}"#
+        );
+        assert_eq!(reply_with(&fake, &text)["ok"], false);
+        assert!(fake.searches.borrow().is_empty(), "nothing may be asked");
+
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"search_names","drive":"g","text":"Symphony No. 5","confirmed":true}"#,
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(*fake.searches.borrow(), ["Symphony No. 5"]);
+        assert_eq!(r["result"]["candidates"][0]["title"], "Found");
+        assert_eq!(r["result"]["candidates"][0]["approximate"], true);
+    }
+
+    #[test]
+    fn choosing_a_search_result_needs_confirmation_and_a_valid_index() {
+        let fake = Fake::new();
+        for text in [
+            r#"{"v":1,"id":1,"type":"choose_found","drive":"G","index":1}"#,
+            r#"{"v":1,"id":1,"type":"choose_found","drive":"G","index":1,"confirmed":false}"#,
+            r#"{"v":1,"id":1,"type":"choose_found","drive":"G","index":0,"confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"choose_found","drive":"G","index":1001,"confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"choose_found","drive":"G","confirmed":true}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        assert_eq!(fake.found_chosen.get(), None);
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"choose_found","drive":"G","index":1,"confirmed":true}"#,
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(fake.found_chosen.get(), Some(1));
+        assert_eq!(r["result"]["title"], "Found");
     }
 
     // ---- the rip requests and events ----

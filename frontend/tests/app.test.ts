@@ -35,7 +35,12 @@ const candidates = [
 ];
 
 /** A fake engine: answers each request by type, and keeps what was asked. */
-function engine(contactSet: boolean, lookupError?: string, list: typeof candidates = candidates) {
+function engine(
+  contactSet: boolean,
+  lookupError?: string,
+  list: typeof candidates = candidates,
+  found: typeof candidates = candidates,
+) {
   const asked: Array<Record<string, unknown>> = [];
   const bridge: Bridge = new Bridge({
     post: (text) => {
@@ -57,6 +62,11 @@ function engine(contactSet: boolean, lookupError?: string, list: typeof candidat
           contact_set: contactSet,
         },
         lookup: { candidates: list },
+        search_names: { candidates: found },
+        choose_found: {
+          album_path: "D:\\Rips\\album.json", title: "Found", artist: "Band", date: null,
+          tracks: [{ number: 1, title: "Found One" }], note: "A draft, not checked against the disc.",
+        },
         choose_names: {
           album_path: "D:\\Rips\\album.json", title: "Album", artist: "Band", date: null,
           tracks: [{ number: 1, title: "One" }], note: "A draft, not checked against the disc.",
@@ -196,6 +206,77 @@ describe("the page flow", () => {
     await flush();
     expect(asked.filter((r) => r["type"] === "lookup")).toHaveLength(1);
     expect(document.getElementById("names")!.textContent).toContain("Look up names online");
+  });
+
+  // ---- the search by album name, for a disc the lookup found nothing for ----
+
+  const typeAndSearch = async (text: string) => {
+    const input = document.getElementById("name-search-text") as HTMLInputElement;
+    input.value = text;
+    input.form!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+  };
+  const hit = { ...candidates[0]!, approximate: true, title: "Found" };
+
+  it("offers a search field only when the lookup listed nothing, and sends nothing until Search", async () => {
+    const withList = engine(true);
+    await start(withList.bridge);
+    await flush();
+    expect(document.getElementById("name-search-text")).toBeNull();
+
+    page();
+    const { bridge, asked } = engine(true, undefined, []);
+    await start(bridge);
+    await flush();
+    expect(document.getElementById("name-search-text")).not.toBeNull();
+    expect(document.getElementById("names")!.textContent).toContain("no release");
+    expect(asked.some((r) => r["type"] === "search_names")).toBe(false);
+  });
+
+  it("sends the typed words, confirmed, and lists what MusicBrainz found", async () => {
+    const { bridge, asked } = engine(true, undefined, [], [hit]);
+    await start(bridge);
+    await flush();
+    await typeAndSearch("  Symphony No. 5 ");
+    const sent = asked.find((r) => r["type"] === "search_names")!;
+    expect(sent).toMatchObject({ drive: "G", text: "Symphony No. 5", confirmed: true });
+    const box = document.getElementById("names")!;
+    expect(box.textContent).toContain("Band - Found");
+    expect(box.textContent).toContain("approximate");
+    expect(document.getElementById("name-search-text")).not.toBeNull(); // search again
+  });
+
+  it("sends nothing for an empty search", async () => {
+    const { bridge, asked } = engine(true, undefined, []);
+    await start(bridge);
+    await flush();
+    await typeAndSearch("   ");
+    expect(asked.some((r) => r["type"] === "search_names")).toBe(false);
+  });
+
+  it("says so when the search finds nothing, and keeps the field", async () => {
+    const { bridge } = engine(true, undefined, [], []);
+    await start(bridge);
+    await flush();
+    await typeAndSearch("zzz");
+    expect(document.getElementById("status")!.textContent).toContain("lists no release");
+    expect(document.getElementById("name-search-text")).not.toBeNull();
+  });
+
+  it("choosing a found release asks the engine to keep it, confirmed, and shows its names", async () => {
+    const { bridge, asked } = engine(true, undefined, [], [hit]);
+    await start(bridge);
+    await flush();
+    await typeAndSearch("found");
+    click("Use this release");
+    await flush();
+    expect(asked.find((r) => r["type"] === "choose_found")).toMatchObject({
+      drive: "G",
+      index: 1,
+      confirmed: true,
+    });
+    expect(asked.some((r) => r["type"] === "choose_names")).toBe(false);
+    expect(document.getElementById("names")!.textContent).toContain("Found One");
   });
 
   it("keeps the names at once when MusicBrainz lists exactly one exact release", async () => {

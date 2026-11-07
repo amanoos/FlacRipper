@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 
 use drive_discovery::Toc;
 use metadata::{parse_metadata, sha256_hex};
-use musicbrainz::{album_file, lookup_url, parse_answer, Candidate};
+use musicbrainz::{
+    album_file, lookup_url, parse_answer, parse_release, parse_search, release_url, search_url,
+    Candidate, SearchHit,
+};
 use musicbrainz_fetch::Contact;
 
 use crate::musicbrainz_cmd::Disc;
@@ -134,6 +137,116 @@ pub fn choose(
         .and_then(|()| fs::write(&path, &text))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok((path, chosen.clone()))
+}
+
+fn search_path(out_dir: &Path, tag: &str) -> PathBuf {
+    out_dir.join(format!("musicbrainz-search-{tag}.json"))
+}
+
+fn release_path(out_dir: &Path, release_id: &str) -> PathBuf {
+    out_dir.join(format!("musicbrainz-release-{release_id}.json"))
+}
+
+/// The releases whose title matches `text` as a pattern (every word, the last as a start) and
+/// that have a medium with as many tracks as the disc. Sends exactly one request through `fetch`
+/// and saves the answer for [`choose_found`]; the request holds only the typed words and the
+/// disc's track count. Used when the lookup by disc ID found nothing.
+pub fn search(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    text: &str,
+    contact: &Contact,
+    fetch: &mut dyn FnMut(&str, &Contact) -> Result<String, String>,
+) -> Result<Vec<SearchHit>, String> {
+    let count = disc.audio_tracks.len();
+    let url = search_url(text, count).ok_or_else(|| {
+        "type an album name: some letters or digits, at most 12 words".to_string()
+    })?;
+    let answer = fetch(&url, contact).map_err(|e| format!("could not ask MusicBrainz: {e}"))?;
+    let hits = parse_search(&answer, count).map_err(|e| e.to_string())?;
+    let saved = search_path(out_dir, tag);
+    fs::create_dir_all(out_dir)
+        .and_then(|()| fs::write(&saved, &answer))
+        .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+    Ok(hits)
+}
+
+/// Whether `existing` is an album file one of our lookups wrote: a draft of a candidate from the
+/// saved disc-ID answer or of a release saved by [`choose_found`]. A file changed by hand is not.
+fn is_our_draft(out_dir: &Path, disc: &Disc, existing: &str) -> bool {
+    let from_disc = fs::read_to_string(saved_answer(out_dir, disc))
+        .ok()
+        .and_then(|a| parse_answer(&a, &disc.id, &disc.audio_tracks).ok())
+        .is_some_and(|list| list.iter().any(|c| album_file(c) == existing));
+    from_disc
+        || fs::read_dir(out_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("musicbrainz-release-")
+                    && fs::read_to_string(entry.path())
+                        .ok()
+                        .and_then(|a| parse_release(&a, &disc.audio_tracks).ok())
+                        .is_some_and(|c| album_file(&c) == existing)
+            })
+}
+
+/// Write the release the person chose from the saved search (`index` as in the hit list) as the
+/// album file of the disc with this tag. Asks MusicBrainz once for that release's track list
+/// through `fetch`, unless the answer for it is already saved. The result is marked approximate:
+/// it was found by name, not by the disc's ID. An album file changed by hand is never replaced.
+pub fn choose_found(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    index: usize,
+    contact: &Contact,
+    fetch: &mut dyn FnMut(&str, &Contact) -> Result<String, String>,
+) -> Result<(PathBuf, Candidate), String> {
+    let searched = fs::read_to_string(search_path(out_dir, tag)).map_err(|_| {
+        "search for the album first: there is no saved search for this disc".to_string()
+    })?;
+    let hits = parse_search(&searched, disc.audio_tracks.len()).map_err(|e| e.to_string())?;
+    let hit = index
+        .checked_sub(1)
+        .and_then(|i| hits.get(i))
+        .ok_or_else(|| format!("there is no result {index}; the list has {}", hits.len()))?;
+    let url = release_url(&hit.release_id)
+        .ok_or_else(|| format!("{} is not a release ID", hit.release_id))?;
+    let saved = release_path(out_dir, &hit.release_id);
+    let answer = match fs::read_to_string(&saved) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let text =
+                fetch(&url, contact).map_err(|e| format!("could not ask MusicBrainz: {e}"))?;
+            fs::create_dir_all(out_dir)
+                .and_then(|()| fs::write(&saved, &text))
+                .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+            text
+        }
+        Err(e) => return Err(format!("cannot read {}: {e}", saved.display())),
+    };
+    let chosen = parse_release(&answer, &disc.audio_tracks).map_err(|e| e.to_string())?;
+    let text = album_file(&chosen);
+    parse_metadata(&text, &disc.audio_tracks)
+        .map_err(|e| format!("release {} cannot be used as it is: {e}", chosen.release_id))?;
+    let path = album_path(out_dir, tag);
+    if let Ok(existing) = fs::read_to_string(&path) {
+        if existing != text && !is_our_draft(out_dir, disc, &existing) {
+            return Err(format!(
+                "{} already exists and was not written by a lookup (it may have been edited by \
+                 hand), so it is not replaced",
+                path.display()
+            ));
+        }
+    }
+    fs::write(&path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok((path, chosen))
 }
 
 #[cfg(test)]
@@ -339,6 +452,147 @@ mod tests {
             fs::read_to_string(album_path(&dir, TAG)).unwrap(),
             "my own notes"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const SEARCH_ANSWER: &str = r#"{"count":1,"releases":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "title":"Found By Name","artist-credit":[{"name":"Some Band","artist":{"name":"Some Band"}}],
+        "media":[{"format":"CD","track-count":3}]}]}"#;
+    const RELEASE_ANSWER: &str = r#"{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Found By Name",
+        "artist-credit":[{"name":"Some Band","artist":{"name":"Some Band"}}],
+        "media":[{"format":"CD","tracks":[{"title":"One"},{"title":"Two"},{"title":"Three"}]}]}"#;
+
+    fn searched(dir: &Path, answer: &str) {
+        search(&disc(), TAG, dir, "found", &contact(), &mut |_, _| {
+            Ok(answer.to_string())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_search_sends_one_request_with_the_words_and_no_disc_id_and_saves_the_answer() {
+        let dir = scratch();
+        let mut asked = Vec::new();
+        let hits = search(&disc(), TAG, &dir, "Found by", &contact(), &mut |url, _| {
+            asked.push(url.to_string());
+            Ok(SEARCH_ANSWER.to_string())
+        })
+        .unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].starts_with("https://musicbrainz.org/ws/2/release/?query="));
+        assert!(!asked[0].contains(ID), "the disc ID is not sent");
+        assert_eq!(hits.len(), 1);
+        assert!(dir.join(format!("musicbrainz-search-{TAG}.json")).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_search_with_nothing_to_search_for_sends_nothing() {
+        let dir = scratch();
+        let err = search(&disc(), TAG, &dir, " \" ( ) ", &contact(), &mut |_, _| {
+            panic!("nothing may be sent")
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("album name"), "{err}");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_failed_search_saves_nothing() {
+        let dir = scratch();
+        let err = search(&disc(), TAG, &dir, "x", &contact(), &mut |_, _| {
+            Err("HTTP 503".to_string())
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("503"), "{err}");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn choosing_a_hit_asks_once_for_the_release_and_writes_an_album_file_the_rip_accepts() {
+        let dir = scratch();
+        searched(&dir, SEARCH_ANSWER);
+        let mut asked = Vec::new();
+        let (path, chosen) = choose_found(&disc(), TAG, &dir, 1, &contact(), &mut |url, _| {
+            asked.push(url.to_string());
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].contains("/release/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa?"));
+        assert!(chosen.approximate);
+        let album = parse_metadata(&fs::read_to_string(&path).unwrap(), &[1, 2, 3]).unwrap();
+        assert_eq!(album.title, "Found By Name");
+        // The same hit again reads the saved release answer and sends nothing.
+        choose_found(&disc(), TAG, &dir, 1, &contact(), &mut |_, _| {
+            panic!("no second request")
+        })
+        .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choosing_a_hit_needs_a_saved_search_and_a_hit_that_exists() {
+        let dir = scratch();
+        let err = choose_found(&disc(), TAG, &dir, 1, &contact(), &mut |_, _| {
+            panic!("nothing sent")
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("search for the album first"), "{err}");
+        searched(&dir, SEARCH_ANSWER);
+        let err = choose_found(&disc(), TAG, &dir, 2, &contact(), &mut |_, _| {
+            panic!("nothing sent")
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("no result 2"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_edited_album_file_is_not_replaced_by_a_found_release() {
+        let dir = scratch();
+        searched(&dir, SEARCH_ANSWER);
+        fs::write(album_path(&dir, TAG), "my own notes").unwrap();
+        let err = choose_found(&disc(), TAG, &dir, 1, &contact(), &mut |_, _| {
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("not replaced"), "{err}");
+        assert_eq!(
+            fs::read_to_string(album_path(&dir, TAG)).unwrap(),
+            "my own notes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_found_release_can_be_swapped_for_another_while_the_file_is_still_our_draft() {
+        let dir = scratch();
+        let two = SEARCH_ANSWER.replace(
+            "]}]}",
+            r#"]},{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","title":"Other",
+            "artist-credit":[{"name":"Some Band","artist":{"name":"Some Band"}}],
+            "media":[{"track-count":3}]}]}"#,
+        );
+        searched(&dir, &two);
+        choose_found(&disc(), TAG, &dir, 1, &contact(), &mut |_, _| {
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .unwrap();
+        let other = RELEASE_ANSWER.replace("Found By Name", "Other").replace(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        );
+        let (path, _) = choose_found(&disc(), TAG, &dir, 2, &contact(), &mut |_, _| {
+            Ok(other.clone())
+        })
+        .unwrap();
+        assert!(fs::read_to_string(path).unwrap().contains("Other"));
         let _ = fs::remove_dir_all(&dir);
     }
 

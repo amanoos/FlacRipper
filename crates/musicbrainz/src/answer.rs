@@ -292,3 +292,102 @@ pub fn album_file(candidate: &Candidate) -> String {
     text.push('\n');
     text
 }
+
+/// One release a search by name found, before its track list is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    /// 1, 2, ... in the order of the answer.
+    pub index: usize,
+    pub release_id: String,
+    pub title: String,
+    pub artist: String,
+    pub date: Option<String>,
+    pub country: Option<String>,
+    pub barcode: Option<String>,
+    pub labels: Vec<String>,
+    pub format: Option<String>,
+    pub disc_total: u32,
+    /// The track count of the medium that has as many tracks as the disc.
+    pub track_count: usize,
+}
+
+/// The releases of a search answer that have a medium of `audio_track_count` tracks. A release
+/// without a title or an artist is left out, as in [`parse_answer`].
+pub fn parse_search(json: &str, audio_track_count: usize) -> Result<Vec<SearchHit>, AnswerError> {
+    let root: Value =
+        serde_json::from_str(json).map_err(|e| AnswerError::NotJson(e.to_string()))?;
+    let object = root
+        .as_object()
+        .ok_or_else(|| AnswerError::Shape("the top level is not an object".to_string()))?;
+    if let Some(message) = object.get("error").and_then(Value::as_str) {
+        return Err(AnswerError::Service(message.to_string()));
+    }
+    let releases = match object.get("releases") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err(AnswerError::Shape("releases is not a list".to_string())),
+    };
+    let mut hits = Vec::new();
+    for release in releases {
+        if let Some(mut hit) = hit_from(release, audio_track_count) {
+            hit.index = hits.len() + 1;
+            hits.push(hit);
+        }
+    }
+    Ok(hits)
+}
+
+fn hit_from(release: &Value, audio_track_count: usize) -> Option<SearchHit> {
+    let media = release.get("media")?.as_array()?;
+    let medium = media.iter().find(|m| {
+        m.get("track-count").and_then(Value::as_u64) == u64::try_from(audio_track_count).ok()
+    })?;
+    let labels = release
+        .get("label-info")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|l| {
+                    let name = l.get("label").and_then(|x| text(x, "name"))?;
+                    Some(match text(l, "catalog-number") {
+                        Some(number) => format!("{name} ({number})"),
+                        None => name.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(SearchHit {
+        index: 0,
+        release_id: text(release, "id")?.to_string(),
+        title: text(release, "title")?.to_string(),
+        artist: credit(release.get("artist-credit")?)?,
+        date: date_of(release),
+        country: text(release, "country").map(str::to_string),
+        barcode: text(release, "barcode").map(str::to_string),
+        labels,
+        format: text(medium, "format").map(str::to_string),
+        disc_total: u32::try_from(media.len()).ok()?,
+        track_count: audio_track_count,
+    })
+}
+
+/// The answer to the lookup of one release, as a candidate for a disc with these audio tracks.
+/// It was found by name, not by the disc's ID, so it is marked `approximate`: nothing says this
+/// release's medium is this disc. The medium taken is the first with as many tracks as the disc.
+pub fn parse_release(json: &str, audio_tracks: &[u8]) -> Result<Candidate, AnswerError> {
+    let root: Value =
+        serde_json::from_str(json).map_err(|e| AnswerError::NotJson(e.to_string()))?;
+    if let Some(message) = root.get("error").and_then(Value::as_str) {
+        return Err(AnswerError::Service(message.to_string()));
+    }
+    let mut candidate = candidate_from(&root, "", audio_tracks, true).ok_or_else(|| {
+        AnswerError::Shape(format!(
+            "the release has no medium with {} tracks and titles",
+            audio_tracks.len()
+        ))
+    })?;
+    candidate.index = 1;
+    candidate.approximate = true;
+    Ok(candidate)
+}

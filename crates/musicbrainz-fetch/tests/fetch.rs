@@ -199,3 +199,22 @@ fn a_lookup_may_only_go_to_the_disc_id_service() {
         );
     }
 }
+
+#[test]
+fn a_release_fetch_refuses_any_address_outside_the_release_service() {
+    for url in [
+        "https://musicbrainz.org/ws/2/discid/x",
+        "https://musicbrainz.org/ws/2/release-group/x",
+        "https://musicbrainz.org/ws/2/release",
+        "https://example.org/ws/2/release/x",
+        "http://musicbrainz.org/ws/2/release/x",
+    ] {
+        assert!(
+            matches!(
+                musicbrainz_fetch::fetch_release(url, &contact(), &FetchLimits::default()),
+                Err(FetchError::NotMusicBrainz(_))
+            ),
+            "{url}"
+        );
+    }
+}

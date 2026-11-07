@@ -25,7 +25,10 @@ How to use it
   2. The window shows the drive and the disc's table of contents.
   3. The window asks MusicBrainz for the album and track names by itself when a disc is loaded
      (one request; no account, key or setup; nothing is sent if the answer for this disc is
-     already saved). Choose the release that matches your disc. If the lookup fails, "Look up
+     already saved). Choose the release that matches your disc. If MusicBrainz knows nothing
+     about the disc, a field appears to search by album name: Search sends one request with the
+     words you typed and the disc's number of tracks, and choosing a result asks once more for
+     that release's track list. If the lookup fails, "Look up
      names online" appears for trying again; it shows what would be sent and asks first.
   4. Once names are chosen, press "Get the cover now" to fetch the front cover on its own and
      see it before ripping. It asks first, the same way; the rip then uses that cover as it is.

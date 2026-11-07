@@ -105,6 +105,39 @@ export function renderCandidates(
   );
 }
 
+/**
+ * The search by album name, added under the list when the disc's own lookup found nothing (or
+ * the search found nothing). Pressing Search is the person's go-ahead for the one request it
+ * names; the note says what that request holds.
+ */
+export function appendSearchForm(into: HTMLElement, onSearch: (text: string) => void): void {
+  const form = el("form", undefined, { class: "name-search" });
+  const input = el("input", undefined, {
+    id: "name-search-text",
+    type: "text",
+    name: "album",
+    autocomplete: "off",
+    maxlength: "120",
+    placeholder: "Part of the album name, e.g. Symphony No. 5",
+  });
+  form.append(
+    el("label", "Search MusicBrainz by album name", { for: "name-search-text" }),
+    input,
+    el(
+      "p",
+      "Pressing Search sends one request to musicbrainz.org with the words you typed (every word must be in the title, the last may be only its start) and this disc's number of tracks. Choosing a result asks once more for that release's track list. Nothing else about the disc is sent.",
+      { class: "note" },
+    ),
+    el("button", "Search", { type: "submit", class: "primary" }),
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (text !== "") onSearch(text);
+  });
+  into.append(form);
+}
+
 export function renderChosen(into: HTMLElement, chosen: ChosenView): void {
   const list = el("ol");
   for (const t of chosen.tracks) list.append(el("li", t.title));
