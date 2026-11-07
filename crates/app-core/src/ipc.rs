@@ -1326,6 +1326,8 @@ impl Backend for DriveBackend {
             accuraterip_entry: None,
             ctdb_response: None,
             no_lookup: true,
+            // The window keeps no .pcm files once every FLAC file passed its check.
+            delete_pcm_when_done: true,
         };
         let drive = options.drive;
         let last_dir = self.last_dir.clone();

@@ -48,6 +48,9 @@ pub struct AutoArgs {
     /// Leave the MusicBrainz step out: the names are the caller's business (the window asks
     /// for them itself, with its own confirmation).
     pub no_lookup: bool,
+    /// Delete the `.pcm` working files once every track has a FLAC file that passed its check
+    /// (the window does; the command line keeps them unless `rip --delete-pcm` is used).
+    pub delete_pcm_when_done: bool,
 }
 
 /// What the whole-disc rip came to, reduced to what the summary needs.
@@ -867,6 +870,7 @@ pub fn run_auto_with(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let rip_events = events.clone();
+    let delete_pcm = args.delete_pcm_when_done;
     let ports = Ports {
         read_toc: Box::new(|| {
             let info = probe_toc(&transport, cancel);
@@ -888,9 +892,17 @@ pub fn run_auto_with(
             crate::subchannel_cmd::scan_and_save(&transport, cancel, toc, Some(path), overwrite)
         }),
         rip: Box::new(|a| {
-            let all = crate::rip_cmd::run_all_with(drive, a, rip_events.clone(), cancel)?;
+            let mut all = crate::rip_cmd::run_all_with(drive, a, rip_events.clone(), cancel)?;
+            let pcm_note = if delete_pcm {
+                crate::rip_cmd::delete_pcm_after_album(&mut all)
+            } else {
+                None
+            };
             if print_report {
                 print!("{}", crate::rip_cmd::render_all(&all));
+                if let Some(note) = pcm_note {
+                    println!("{note}");
+                }
             }
             Ok(rip_summary(&all))
         }),
@@ -969,6 +981,7 @@ mod tests {
             accuraterip_entry: None,
             ctdb_response: None,
             no_lookup: false,
+            delete_pcm_when_done: false,
         }
     }
 

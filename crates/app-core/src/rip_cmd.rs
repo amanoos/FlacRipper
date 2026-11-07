@@ -887,6 +887,56 @@ pub fn rip_all<T: Transport + ?Sized>(
     })
 }
 
+/// Delete the PCM working files of a whole-disc rip, but only once every audio track was ripped,
+/// finished and has a FLAC file that decoded back to the same audio. Nothing is deleted when any
+/// track falls short, so a re-encode or a closer look stays possible. The logs of the tracks
+/// whose PCM went are written again so that they say so. Returns a line for the person, or
+/// `None` when there was nothing to decide.
+pub fn delete_pcm_after_album(all: &mut AllOutcome) -> Option<String> {
+    if all.ripped.is_empty() {
+        return None;
+    }
+    let complete = all.not_started.is_empty()
+        && all.ripped.iter().all(|(_, o)| {
+            o.log.run_status == "completed"
+                && o.log
+                    .flac
+                    .as_ref()
+                    .is_some_and(|f| f.decode_back == "passed")
+        });
+    if !complete {
+        return Some(
+            "The .pcm files were kept: not every track was ripped and encoded with a passed \
+             check."
+                .to_string(),
+        );
+    }
+    let mut kept = 0usize;
+    for (_, o) in &mut all.ripped {
+        if fs::remove_file(&o.pcm).is_err() {
+            kept += 1;
+            continue;
+        }
+        if let Some(f) = o.log.flac.as_mut() {
+            f.pcm_kept = false;
+        }
+        for (file, text) in [
+            (&o.json, to_json(&o.log)),
+            (&o.markdown, render_rip_markdown(&o.log)),
+        ] {
+            if fs::write(file, text).is_err() {
+                kept += 1;
+            }
+        }
+    }
+    Some(if kept == 0 {
+        "The .pcm files were deleted after every FLAC file passed its check.".to_string()
+    } else {
+        "Some .pcm files or their logs could not be removed or updated; check the folder."
+            .to_string()
+    })
+}
+
 /// A short account of a whole-disc rip for the terminal.
 pub fn render_all(all: &AllOutcome) -> String {
     let mut text = String::new();
@@ -2354,6 +2404,55 @@ mod tests {
             text.contains("FLAC passed") && text.contains("FLAC failed"),
             "{text}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_album_pcm_files_go_only_after_every_flac_passed_and_the_logs_say_so() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..all_args(&dir)
+        };
+        let mut all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+        assert!(dir.join("track01.pcm").exists());
+
+        let note = delete_pcm_after_album(&mut all).unwrap();
+
+        assert!(note.contains("deleted"), "{note}");
+        for n in 1..=3 {
+            assert!(!dir.join(format!("track0{n}.pcm")).exists());
+            assert!(dir.join(format!("track0{n}.flac")).exists());
+            let log = fs::read_to_string(dir.join(format!("track0{n}.rip.json"))).unwrap();
+            assert!(log.contains("\"pcm_kept\": false"), "{log}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_album_pcm_file_is_deleted_when_one_track_failed_its_flac_check() {
+        let dir = scratch_dir();
+        fs::create_dir_all(dir.join("track02.flac.partial")).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            flac: Some(FlacArgs {
+                level: 5,
+                delete_pcm: false,
+            }),
+            ..all_args(&dir)
+        };
+        let mut all = rip_everything(&disc, &CancelToken::new(), &a).unwrap();
+
+        let note = delete_pcm_after_album(&mut all).unwrap();
+
+        assert!(note.contains("kept"), "{note}");
+        for n in 1..=3 {
+            assert!(dir.join(format!("track0{n}.pcm")).exists());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

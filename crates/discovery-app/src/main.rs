@@ -729,6 +729,7 @@ fn main() -> ExitCode {
                     accuraterip_entry,
                     ctdb_response,
                     no_lookup: false,
+                    delete_pcm_when_done: false,
                 },
             ) {
                 Ok(outcome) => {
