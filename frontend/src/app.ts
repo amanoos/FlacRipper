@@ -133,6 +133,13 @@ export async function start(bridge: Bridge): Promise<void> {
         confirmed: true,
       });
       if (mine !== discGeneration) return; // another disc was loaded meanwhile
+      const only = candidates.length === 1 ? candidates[0] : undefined;
+      if (only && !only.approximate) {
+        // One exact release: no choice to make, so its names are kept at once.
+        await choose(letter, only.index);
+        say("MusicBrainz listed one release; its names were kept as a draft for the rip.");
+        return;
+      }
       renderCandidates(namesBox, candidates, (index) => void choose(letter, index));
       say("MusicBrainz answered.");
     } catch (e) {

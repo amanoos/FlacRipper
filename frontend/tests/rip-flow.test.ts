@@ -388,7 +388,7 @@ describe("the rip flow", () => {
     const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
     await start(bridge);
     await flush();
-    await chooseNames();
+    await flush();
     expect(document.getElementById("names")!.textContent).toContain("Band");
     ejectButton().click();
     await flush();
@@ -430,9 +430,8 @@ describe("the rip flow", () => {
 
   // ---- the cover, asked for on its own before any rip ----
 
-  /** The lookup went out by itself when the disc was loaded; the person chooses the release. */
+  /** The lookup went out by itself when the disc was loaded and its one exact release was kept. */
   async function chooseNames() {
-    click("Use this release");
     await flush();
   }
 
@@ -440,8 +439,7 @@ describe("the rip flow", () => {
     const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
     await start(bridge);
     await flush();
-    expect(document.getElementById("cover-lookup")!.textContent).not.toContain("Get the cover");
-    await chooseNames();
+    expect(asked.some((r) => r["type"] === "choose_names")).toBe(true);
     click("Get the cover now");
     await flush();
     const types = asked.map((r) => r["type"]);
@@ -459,7 +457,7 @@ describe("the rip flow", () => {
     const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
     await start(bridge);
     await flush();
-    await chooseNames();
+    await flush();
     click("Get the cover now");
     await flush();
     click("Send this request");
@@ -496,7 +494,7 @@ describe("the rip flow", () => {
     });
     await start(bridge);
     await flush();
-    await chooseNames();
+    await flush();
     click("Get the cover now");
     await flush();
     click("Send this request");
@@ -511,7 +509,7 @@ describe("the rip flow", () => {
     const first = engine({ planRequests: [], planNotes: [] });
     await start(first.bridge);
     await flush();
-    await chooseNames();
+    await flush();
     click("Get the cover now");
     await flush();
     click("Cancel");
@@ -522,7 +520,7 @@ describe("the rip flow", () => {
     const second = engine({ planRequests: [], planNotes: [], coverFetch: { error: "offline" } });
     await start(second.bridge);
     await flush();
-    await chooseNames();
+    await flush();
     click("Get the cover now");
     await flush();
     click("Send this request");

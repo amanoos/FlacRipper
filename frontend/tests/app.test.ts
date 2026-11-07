@@ -35,7 +35,7 @@ const candidates = [
 ];
 
 /** A fake engine: answers each request by type, and keeps what was asked. */
-function engine(contactSet: boolean, lookupError?: string) {
+function engine(contactSet: boolean, lookupError?: string, list: typeof candidates = candidates) {
   const asked: Array<Record<string, unknown>> = [];
   const bridge: Bridge = new Bridge({
     post: (text) => {
@@ -56,7 +56,7 @@ function engine(contactSet: boolean, lookupError?: string) {
           requests: [{ host: "musicbrainz.org", purpose: "one lookup" }],
           contact_set: contactSet,
         },
-        lookup: { candidates },
+        lookup: { candidates: list },
         choose_names: {
           album_path: "D:\\Rips\\album.json", title: "Album", artist: "Band", date: null,
           tracks: [{ number: 1, title: "One" }], note: "A draft, not checked against the disc.",
@@ -146,7 +146,10 @@ describe("the page flow", () => {
   });
 
   it("reads the drive and the disc, then looks the disc up by itself; the cover is not fetched", async () => {
-    const { bridge, asked } = engine(true);
+    const { bridge, asked } = engine(true, undefined, [
+      candidates[0]!,
+      { ...candidates[0]!, index: 2, release_id: "r2" },
+    ]);
     await start(bridge);
     await flush();
     const types = asked.map((r) => r["type"]);
@@ -195,8 +198,34 @@ describe("the page flow", () => {
     expect(document.getElementById("names")!.textContent).toContain("Look up names online");
   });
 
+  it("keeps the names at once when MusicBrainz lists exactly one exact release", async () => {
+    const { bridge, asked } = engine(true, undefined, [candidates[0]!]);
+    await start(bridge);
+    await flush();
+    expect(asked.find((r) => r["type"] === "choose_names")).toMatchObject({ drive: "G", index: 1 });
+    expect(document.getElementById("names")!.textContent).toContain("One");
+    expect(document.getElementById("names")!.textContent).not.toContain("Use this release");
+  });
+
+  it("does not choose by itself when there are several releases or the one is approximate", async () => {
+    for (const list of [
+      [candidates[0]!, { ...candidates[0]!, index: 2, release_id: "r2" }],
+      [{ ...candidates[0]!, approximate: true }],
+    ]) {
+      page();
+      const { bridge, asked } = engine(true, undefined, list);
+      await start(bridge);
+      await flush();
+      expect(asked.some((r) => r["type"] === "choose_names")).toBe(false);
+      expect(document.getElementById("names")!.textContent).toContain("Use this release");
+    }
+  });
+
   it("choosing a release asks the engine to keep it and shows the names", async () => {
-    const { bridge, asked } = engine(true);
+    const { bridge, asked } = engine(true, undefined, [
+      candidates[0]!,
+      { ...candidates[0]!, index: 2, release_id: "r2" },
+    ]);
     await start(bridge);
     await flush();
     click("Use this release");
