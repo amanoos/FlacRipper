@@ -1,6 +1,6 @@
 //! The few settings the desktop app keeps between runs: where the output goes and the contact
-//! MusicBrainz asks every program to give. They live in one per-user file,
-//! `%APPDATA%\FlacRipper\settings.json`.
+//! MusicBrainz asks every program to give. They live in one file, `settings.json`, beside the
+//! program (see `portable`), so the folder can be moved or deleted as a whole.
 //!
 //! The contact is written here and nowhere else: never in a rip log, a summary, an album file or
 //! anything next to the output. The file is read strictly (unknown keys and wrong types are
@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use musicbrainz_fetch::Contact;
 use serde_json::{json, Value};
+
+use crate::portable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -33,25 +35,34 @@ pub struct SettingsStore {
     default_out_dir: String,
 }
 
-/// `%APPDATA%\FlacRipper\settings.json`, or `FLACRIPPER_SETTINGS` when set (tests, portable use).
+/// `settings.json` in the folder the program runs from, or `FLACRIPPER_SETTINGS` when set (kept
+/// for tests and for the hardware checks that must not touch the real file).
 pub fn default_path() -> PathBuf {
     if let Some(p) = std::env::var_os("FLACRIPPER_SETTINGS") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("FlacRipper").join("settings.json")
+    portable::settings_path_in(&portable::app_dir())
 }
 
-/// `Music\FlacRipper` in the user's profile, the folder used until the user chooses another.
+/// `Rips` in the folder the program runs from, the output folder used until the user chooses
+/// another. Always a full path, which the settings require.
 pub fn default_out_dir() -> String {
-    let profile = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    profile
-        .join("Music")
-        .join("FlacRipper")
+    default_out_dir_in(&portable::app_dir())
+}
+
+fn default_out_dir_in(app_dir: &Path) -> String {
+    let dir = portable::rips_dir_in(app_dir);
+    let full = if dir.is_absolute() {
+        dir
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&dir))
+            .unwrap_or(dir)
+    };
+    // `.\Rips` reads better as `Rips` under the current folder.
+    full.components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect::<PathBuf>()
         .to_string_lossy()
         .into_owned()
 }
@@ -190,6 +201,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("FlacRipper").join("settings.json");
         (SettingsStore::new(path, OUT.to_string()), dir)
+    }
+
+    #[test]
+    fn the_default_output_folder_is_rips_beside_the_program_and_is_a_full_path() {
+        let d = default_out_dir_in(Path::new("D:\\Portable\\FlacRipper"));
+        assert_eq!(d, "D:\\Portable\\FlacRipper\\Rips");
+        assert!(check_out_dir(&d).is_ok());
+        let relative = default_out_dir_in(Path::new("."));
+        assert!(Path::new(&relative).is_absolute(), "{relative}");
+        assert!(relative.ends_with("Rips"), "{relative}");
+        assert!(check_out_dir(&relative).is_ok());
     }
 
     #[test]

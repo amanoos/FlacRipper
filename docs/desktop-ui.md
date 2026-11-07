@@ -27,16 +27,29 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1    # the portable z
 ## Rules the app keeps
 - Read-only toward the drive; no eject; no administrator rights.
 - The network is used only after the person has seen the requests and pressed the button that sends them: one MusicBrainz lookup (Names screen) and one Cover Art Archive lookup (before a rip with a cover). The engine refuses the messages without `confirmed:true`; the page sends it only after showing the plan.
-- The contact is stored only in `%APPDATA%\FlacRipper\settings.json` and shown only on the Settings screen. It is not in any log, summary, album file or output folder.
+- The contact is stored only in `settings.json` beside the program (see "Portable layout" below) and shown only on the Settings screen. It is not in any log, summary, album file or output folder.
 - Existing output is never replaced; the rip stops and says so.
 - The page loads nothing from the network (Content-Security-Policy with no remote source), builds no markup from text, and cannot navigate away from its own address or open windows.
 - Statuses and the disc's state come from the engine in fixed words; the page shows them as received.
 
 ## Checking the host without a person
-`flacripper --smoke` opens the window, waits for the page to list the drives and read the disc, prints what the page shows and exits. `flacripper --smoke-rip` also presses Start (cover off, no network) and prints progress until the result is on screen. `FLACRIPPER_SMOKE_OUT=<file>` also appends the output to a file (the release build has no console). `FLACRIPPER_SETTINGS=<file>` points the settings somewhere else, so a test never touches a real profile.
+`flacripper --smoke` opens the window, waits for the page to list the drives and read the disc, prints what the page shows and exits. `flacripper --smoke-rip` also presses Start (cover off, no network) and prints progress until the result is on screen. `FLACRIPPER_SMOKE_OUT=<file>` also appends the output to a file (the release build has no console). `FLACRIPPER_SETTINGS=<file>` and `FLACRIPPER_HISTORY=<file>` point those files somewhere else, so a test never touches the real ones; a normal run needs neither and nothing on the command line.
 
 ## When it cannot start
-The release build has no console. If the window or the WebView2 runtime cannot start, the reason is written to `%LOCALAPPDATA%\FlacRipper\error.txt` and opened in Notepad, with what to install.
+The release build has no console. If the window or the WebView2 runtime cannot start, the reason is written to `error.txt` beside the program (the temporary folder if that is read-only) and opened in Notepad, with what to install.
 
 ## The look
 "Vinyl and light": dark by default, light when the system asks, an amber-to-coral accent, numbered step cards, and a record graphic that shows the album cover on its label once there is one. The record turns only while a rip is running, and the ring around it fills with the engine's real progress. Motion is switched off for people who ask for reduced motion, and colour never carries a verdict about a rip. The cover is decoration: the engine hands the page the picture stored for the disc in the chosen drive (`get_cover`) and the page shows it only if it is an inline PNG or JPEG.
+
+## Portable layout (2026-11-06)
+The program keeps every file it makes in the folder that holds `flacripper.exe` (found from the executable's own path, not the process's current directory, so a shortcut's "start in" cannot move the files). Nothing is written to `%APPDATA%`, `%LOCALAPPDATA%` or the registry, and nothing is passed on the command line.
+
+| File | What | When it appears |
+|---|---|---|
+| `settings.json` | output folder and the MusicBrainz contact | the first time a setting is saved |
+| `history.json` | per-drive speed numbers for the time estimate | after a clean, finished rip |
+| `WebView2Data\` | the window's cache and profile | when the window starts |
+| `error.txt` | why the window could not start (temp folder if this one is read-only) | only on a start-up failure |
+| `Rips\` | the default output folder, until the person chooses another | when a rip is started with the default |
+
+Earlier versions used `%APPDATA%\FlacRipper\settings.json` and `history.json`; those are not read or migrated (the contact is never copied silently), so a folder starts with the defaults. Moving the folder keeps its settings, but a chosen output folder is stored as a full path and stays where it was. The folder must be writable; in a read-only place saving a setting reports the error and nothing else is lost.

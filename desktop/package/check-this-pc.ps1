@@ -3,8 +3,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File check-this-pc.ps1
 #
-# It changes nothing on the PC: the program runs with its settings and output pointed at a
-# temporary folder, which is removed afterwards. A CD in the drive is optional.
+# It changes nothing on the PC: the program runs from a copy in a temporary folder, which is
+# removed afterwards. A CD in the drive is optional.
 $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe = Join-Path $here 'flacripper.exe'
@@ -38,17 +38,20 @@ if (-not (Test-Path $exe)) {
     exit 1
 }
 
+# The program keeps its files beside itself, so it is run from a copy in a temporary folder: this
+# folder stays untouched, and the check shows that it needs nothing but its own folder.
 $temp = Join-Path $env:TEMP "flacripper-check-$PID"
 New-Item -ItemType Directory -Path $temp | Out-Null
 $smoke = Join-Path $temp 'smoke.txt'
-$env:FLACRIPPER_SETTINGS = Join-Path $temp 'settings.json'
+$copy = Join-Path $temp 'flacripper.exe'
+Copy-Item $exe $copy
 $env:FLACRIPPER_SMOKE_OUT = $smoke
-$errorFile = Join-Path $env:LOCALAPPDATA 'FlacRipper\error.txt'
+$errorFile = Join-Path $temp 'error.txt'
 $errorBefore = Test-Path $errorFile
-$p = Start-Process -FilePath $exe -ArgumentList '--smoke' -PassThru
+$p = Start-Process -FilePath $copy -ArgumentList '--smoke' -PassThru
 $done = $p.WaitForExit(60000)
 if (-not $done) { $p.Kill() }
-Remove-Item Env:FLACRIPPER_SETTINGS, Env:FLACRIPPER_SMOKE_OUT
+Remove-Item Env:FLACRIPPER_SMOKE_OUT
 
 Add-Line "flacripper.exe finished on its own within 60 s: $done  (exit code: $(if ($done) { $p.ExitCode } else { 'killed' }))"
 $seen = if (Test-Path $smoke) { (Get-Content $smoke -Raw).Trim() } else { '' }
@@ -56,6 +59,7 @@ Add-Line "What the window's page showed: $(if ($seen) { $seen } else { '(nothing
 $errorNow = Test-Path $errorFile
 Add-Line "Start-up error file written: $(if ($errorNow -and -not $errorBefore) { 'YES, see ' + $errorFile } else { 'no' })"
 Add-Line "Settings file created by just starting it: $(Test-Path (Join-Path $temp 'settings.json'))"
+Add-Line "Files it made outside its own folder: $(if (Test-Path (Join-Path $env:LOCALAPPDATA 'FlacRipper')) { 'a FlacRipper folder exists under LOCALAPPDATA (an older version made it)' } else { 'none found under LOCALAPPDATA' })"
 
 $ok = $done -and $p.ExitCode -eq 0 -and $seen -match 'title\W{1,8}FlacRipper'
 Add-Line ""

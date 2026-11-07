@@ -238,15 +238,12 @@ pub fn drive_key(vendor: &str, product: &str, revision: &str) -> String {
     )
 }
 
-/// `%APPDATA%\FlacRipper\history.json`, next to the settings (or `FLACRIPPER_HISTORY` when set).
+/// `history.json` beside the program and its settings (or `FLACRIPPER_HISTORY` when set).
 pub fn default_history_path() -> PathBuf {
     if let Some(p) = std::env::var_os("FLACRIPPER_HISTORY") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("FlacRipper").join("history.json")
+    crate::portable::history_path_in(&crate::portable::app_dir())
 }
 
 /// The history file: for each drive, its last few clean rips' speeds. Numbers and the drive's

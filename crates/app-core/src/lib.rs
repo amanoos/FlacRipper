@@ -18,6 +18,7 @@ pub mod live_eta;
 pub mod metadata_cmd;
 pub mod musicbrainz_cmd;
 pub mod names;
+pub mod portable;
 pub mod probe;
 pub mod read_test;
 pub mod report_cmd;

@@ -36,9 +36,17 @@ What "secure" means
   match does not mean a rip is bad. The result screen says so too.
 
 Where things go
-  Your rips:     the output folder in Settings (default: Music\FlacRipper in your profile)
-  Your settings: %APPDATA%\FlacRipper\settings.json (the output folder and your contact)
-  Error reports: %LOCALAPPDATA%\FlacRipper\error.txt, only if the program cannot start
+  The program is portable: unzip it into any folder and run flacripper.exe there. It keeps its
+  files in the folder that holds flacripper.exe (not in your profile or the registry), and needs
+  nothing on the command line.
+  Your rips:     the output folder in Settings (default: the Rips folder in this folder)
+  Your settings: settings.json in this folder (the output folder and your contact), made the
+                 first time you save a setting
+  Speed history: history.json in this folder (numbers only), used for the time estimate
+  Window cache:  the WebView2Data folder in this folder
+  Error reports: error.txt in this folder, only if the program cannot start
+  To move it, copy the whole folder. Your contact is in settings.json: delete that file before
+  you give this folder to anyone else.
 
 Network use
   None unless you confirm it. When you do, it talks only to musicbrainz.org (disc lookup) and
@@ -47,7 +55,7 @@ Network use
   music. MusicBrainz data is used for personal, non-commercial purposes only.
 
 Removing it
-  Delete this folder, and %APPDATA%\FlacRipper if you want your settings gone too.
+  Delete this folder. Nothing is kept anywhere else (your rips stay wherever you saved them).
 
 Known limits of this version
   - The program is not code-signed, so Windows may warn the first time you run it.

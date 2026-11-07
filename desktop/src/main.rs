@@ -84,7 +84,11 @@ fn main() {
 
     let ipc_proxy = proxy.clone();
     let backend = Arc::new(DriveBackend::standard());
-    let webview = WebViewBuilder::new()
+    // The web view keeps its cache and profile beside the program, not in the user's profile.
+    let mut web_context = wry::WebContext::new(Some(app_core::portable::web_view_data_in(
+        &app_core::portable::app_dir(),
+    )));
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_custom_protocol("app".to_string(), |_id, request| {
             respond(request.uri().path())
         })

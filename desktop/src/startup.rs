@@ -20,12 +20,13 @@ pub fn error_text(what: &str, detail: &str, webview: bool) -> String {
     text
 }
 
-/// Where the error text is written: under the per-user local data folder when there is one,
-/// otherwise the temporary folder.
-pub fn error_file_in(local_app_data: Option<PathBuf>, temp: &Path) -> PathBuf {
-    match local_app_data {
-        Some(base) => base.join("FlacRipper").join("error.txt"),
-        None => temp.join("FlacRipper-error.txt"),
+/// Where the error text is written: `error.txt` beside the program, so a portable folder keeps
+/// everything it makes; the temporary folder when that folder cannot be written to.
+pub fn error_file_in(app_dir: &Path, app_dir_writable: bool, temp: &Path) -> PathBuf {
+    if app_dir_writable {
+        app_core::portable::error_path_in(app_dir)
+    } else {
+        temp.join("FlacRipper-error.txt")
     }
 }
 
@@ -33,16 +34,18 @@ pub fn error_file_in(local_app_data: Option<PathBuf>, temp: &Path) -> PathBuf {
 pub fn fail(what: &str, detail: &str, webview: bool) -> ! {
     let text = error_text(what, detail, webview);
     eprintln!("{text}");
-    let path = error_file_in(
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
-        &std::env::temp_dir(),
-    );
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::write(&path, &text).is_ok() {
-        let _ = std::process::Command::new("notepad").arg(&path).spawn();
-    }
+    let dir = app_core::portable::app_dir();
+    let beside = error_file_in(&dir, true, &std::env::temp_dir());
+    let path = if std::fs::write(&beside, &text).is_ok() {
+        beside
+    } else {
+        let fallback = error_file_in(&dir, false, &std::env::temp_dir());
+        if std::fs::write(&fallback, &text).is_err() {
+            std::process::exit(1);
+        }
+        fallback
+    };
+    let _ = std::process::Command::new("notepad").arg(&path).spawn();
     std::process::exit(1);
 }
 
@@ -67,12 +70,13 @@ mod tests {
     }
 
     #[test]
-    fn the_file_goes_under_local_app_data_or_the_temp_folder() {
+    fn the_file_goes_beside_the_program_or_to_the_temp_folder_when_that_cannot_be_written() {
         let temp = Path::new("T:\\temp");
-        let p = error_file_in(Some(PathBuf::from("C:\\Users\\me\\AppData\\Local")), temp);
-        assert!(p.ends_with("FlacRipper\\error.txt") || p.ends_with("FlacRipper/error.txt"));
-        assert!(p.starts_with("C:\\Users\\me\\AppData\\Local"));
-        let p = error_file_in(None, temp);
+        let app = Path::new("E:\\Portable\\FlacRipper");
+        let p = error_file_in(app, true, temp);
+        assert_eq!(p.parent(), Some(app));
+        assert_eq!(p.file_name().unwrap(), "error.txt");
+        let p = error_file_in(app, false, temp);
         assert!(p.starts_with(temp));
         assert!(p.to_string_lossy().contains("FlacRipper-error.txt"));
     }
