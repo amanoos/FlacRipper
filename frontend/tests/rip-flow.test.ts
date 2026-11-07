@@ -248,6 +248,25 @@ describe("the rip flow", () => {
     expect(result.textContent).toContain("does not mean the rip is defective");
   });
 
+  it("shows the activity report under the result when the engine sends one", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [] });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    const row = {
+      audio_seconds: 100, read_seconds: 20, encode_seconds: 5, total_seconds: 25, retries: 0,
+      speed_tenths: 50, pcm_bytes: 17_640_000, flac_bytes: 8_820_000, ratio_permille: 500,
+    };
+    push(bridge, { ...finished, activity: { tracks: [{ number: 1, ...row }], total: row } });
+    await flush();
+    const result = document.getElementById("result")!;
+    expect(result.textContent).toContain("Rip activity");
+    expect(result.textContent).toContain("5.0x");
+    expect(result.textContent).toContain("50.0%");
+  });
+
   it("cannot start a second rip while one runs, and can again when it ends", async () => {
     const { bridge } = engine({ planRequests: [], planNotes: [] });
     await start(bridge);

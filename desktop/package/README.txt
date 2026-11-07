@@ -34,7 +34,9 @@ How to use it
      see it before ripping. It asks first, the same way; the rip then uses that cover as it is.
   5. Press "Rip this disc". If it would still need to fetch the cover it asks first, the same way.
   6. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
-     what happened to every track and where the files are.
+     what happened to every track and where the files are, and an activity report: per track
+     the reading time, read speed, FLAC and check time, re-reads, and how small the FLAC file
+     is next to the audio, with a total row.
 
 What "secure" means
   Every sector was read at least twice, with the drive's cache flushed between the reads, and

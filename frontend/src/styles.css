@@ -301,3 +301,8 @@ summary { cursor: pointer; color: var(--muted); }
 
 .name-search { margin-top: 1rem; }
 .name-search input[type="text"] { width: 100%; box-sizing: border-box; margin: 0.25rem 0 0.5rem; }
+
+table.activity { width: 100%; font-size: 0.9em; }
+table.activity td, table.activity th { text-align: right; white-space: nowrap; }
+table.activity td:first-child, table.activity th:first-child { text-align: left; }
+table.activity tfoot td { font-weight: bold; }

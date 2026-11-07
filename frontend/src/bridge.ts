@@ -152,6 +152,27 @@ export interface FinishedTrack {
   file: string;
 }
 
+/** What one track (or all of them) took, worked out by the engine. */
+export interface ActivityRow {
+  audio_seconds: number;
+  read_seconds: number;
+  encode_seconds: number;
+  total_seconds: number;
+  retries: number;
+  /** Tenths of a CD multiple (82 is 8.2x); null when there was no reading time. */
+  speed_tenths: number | null;
+  pcm_bytes: number;
+  /** The FLAC file's size; null when it could not be measured. */
+  flac_bytes: number | null;
+  /** The FLAC size as thousandths of the audio's size; null when unknown. */
+  ratio_permille: number | null;
+}
+
+export interface ActivityReport {
+  tracks: Array<ActivityRow & { number: number }>;
+  total: ActivityRow;
+}
+
 /** The end of a rip that produced a disc summary. Every word of the state comes from the engine. */
 export interface FinishedEvent {
   event: "finished";
@@ -170,6 +191,8 @@ export interface FinishedEvent {
   offset_validated: boolean;
   took_seconds: number;
   note: string;
+  /** What each finished track took; absent from an engine that does not measure it. */
+  activity?: ActivityReport;
 }
 
 export interface StoppedEvent {

@@ -23,6 +23,7 @@ pub mod probe;
 pub mod profile;
 pub mod read_test;
 pub mod report_cmd;
+pub mod rip_activity;
 pub mod rip_cmd;
 pub mod settings;
 pub mod subchannel_cmd;

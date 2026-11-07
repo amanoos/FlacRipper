@@ -66,3 +66,21 @@ export class TimingPanel {
     this.line.textContent = parts.join(" · ");
   }
 }
+
+/** A size: "812 KB", "41.3 MB", "1.20 GB" (powers of 1000, as file managers show them). */
+export function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "-";
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+}
+
+/** A read speed in tenths of a CD multiple: 82 is "8.2x". Unknown is a dash. */
+export function formatSpeed(tenths: number | null): string {
+  return tenths === null || !Number.isFinite(tenths) ? "-" : `${(tenths / 10).toFixed(1)}x`;
+}
+
+/** How big the FLAC file is next to the audio it holds, in thousandths: 580 is "58.0%". */
+export function formatRatio(permille: number | null): string {
+  return permille === null || !Number.isFinite(permille) ? "-" : `${(permille / 10).toFixed(1)}%`;
+}

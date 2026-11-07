@@ -3,6 +3,7 @@
 // and the disc's state arrive from the engine already worded, and are shown as they came. All text
 // goes in as text, never as markup.
 
+import { renderActivity } from "./activity";
 import { isInlinePicture } from "./art";
 import { TimingPanel, formatDuration } from "./timing";
 import type {
@@ -260,6 +261,8 @@ export function renderResult(
     parts.push(el("p", `Folder: ${result.album_dir}`), button("Open folder", onOpenFolder, true));
   }
   if (result.summary_path) parts.push(el("p", `Disc summary: ${result.summary_path}`, { class: "note" }));
+  const activity = renderActivity(result.activity);
+  if (activity) parts.push(activity);
   parts.push(details);
   const main = el("div", undefined, { class: "result-main" });
   main.append(...parts);

@@ -435,6 +435,16 @@ pub fn event_json(event: &Event) -> String {
 
 /// The last event of a rip that ran: the disc state and what was written, or why it stopped.
 pub fn end_json(out: &AutoOutcome, took_seconds: u32) -> String {
+    end_json_with(out, took_seconds, &[])
+}
+
+/// Like [`end_json`], with the activity report: what each finished track took and how much
+/// smaller its FLAC file is than the audio it holds.
+pub fn end_json_with(
+    out: &AutoOutcome,
+    took_seconds: u32,
+    timings: &[crate::rip_activity::TrackTiming],
+) -> String {
     match (&out.summary, &out.summary_path) {
         (Some(summary), path) => json!({
             "v": PROTOCOL_VERSION,
@@ -460,6 +470,11 @@ pub fn end_json(out: &AutoOutcome, took_seconds: u32) -> String {
             "offset_validated": summary.offset_validated,
             "took_seconds": took_seconds,
             "note": summary.note,
+            "activity": crate::rip_activity::report_json(
+                timings,
+                path.as_ref().and_then(|p| p.parent()),
+                &summary.tracks.iter().map(|t| (t.number, t.file.clone())).collect::<Vec<_>>(),
+            ),
         })
         .to_string(),
         (None, _) => stopped_json(
@@ -1318,10 +1333,12 @@ impl Backend for DriveBackend {
         self.runner.start(move |cancel| {
             let started = std::time::Instant::now();
             let clock: crate::live_eta::Clock = Arc::new(move || started.elapsed().as_secs_f64());
+            let clock_for_activity = clock.clone();
             let tracker = EtaTracker::new(live, clock);
             let to_page = emit.clone();
             let page: EventSink = Arc::new(move |e: &Event| to_page(event_json(e)));
-            let sink: EventSink = throttled(tracker.sink(page));
+            let activity = crate::rip_activity::Activity::new(clock_for_activity);
+            let sink: EventSink = activity.sink(throttled(tracker.sink(page)));
             let end = match auto_cmd::run_auto_with(drive, args, sink, &cancel, false) {
                 Ok(out) => {
                     if let Some(dir) = out.summary_path.as_ref().and_then(|p| p.parent()) {
@@ -1347,7 +1364,7 @@ impl Backend for DriveBackend {
                             ))));
                         }
                     }
-                    end_json(&out, tracker.elapsed().round() as u32)
+                    end_json_with(&out, tracker.elapsed().round() as u32, &activity.timings())
                 }
                 Err(f) => stopped_json("failed", &f.to_string()),
             };
@@ -2440,6 +2457,22 @@ mod tests {
             summary_path: None,
             end_message: None,
         };
+        let v: Value = serde_json::from_str(&end_json(&out, 11)).unwrap();
+        assert_eq!(v["activity"]["tracks"], json!([]), "nothing was timed");
+        let timing = crate::rip_activity::TrackTiming {
+            number: 1,
+            sectors: 750,
+            read_seconds: 4.0,
+            encode_seconds: 1.0,
+            retries: 0,
+        };
+        let v: Value = serde_json::from_str(&end_json_with(&out, 11, &[timing])).unwrap();
+        assert_eq!(v["activity"]["tracks"][0]["number"], 1);
+        assert_eq!(v["activity"]["tracks"][0]["speed_tenths"], 25);
+        assert!(
+            v["activity"]["tracks"][0]["flac_bytes"].is_null(),
+            "a partial file has no FLAC size"
+        );
         let v: Value = serde_json::from_str(&end_json(&out, 11)).unwrap();
         assert_eq!(v["run_status"], "cancelled");
         assert!(v["run_text"]
