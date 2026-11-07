@@ -1407,8 +1407,11 @@ impl Backend for DriveBackend {
             std::path::Path::new(&settings.out_dir),
             &contact,
             &mut |url, c| {
-                musicbrainz_fetch::fetch_lookup(url, c, &musicbrainz_fetch::FetchLimits::default())
-                    .map_err(|e| e.to_string())
+                names::unknown_disc_is_no_releases(musicbrainz_fetch::fetch_lookup(
+                    url,
+                    c,
+                    &musicbrainz_fetch::FetchLimits::default(),
+                ))
             },
         )?;
         Ok(found.candidates.iter().map(CandidateView::from).collect())

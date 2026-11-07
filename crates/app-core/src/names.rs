@@ -60,6 +60,23 @@ fn saved_answer(out_dir: &Path, disc: &Disc) -> PathBuf {
     out_dir.join(format!("musicbrainz-{}.json", disc.id))
 }
 
+/// The answer standing in for "MusicBrainz does not know this disc ID".
+const NO_RELEASES: &str = r#"{"releases":[]}"#;
+
+/// The disc-ID lookup's answer from a fetch. MusicBrainz answers HTTP 404 for a disc ID it has
+/// no release for; that is an answer (no releases), not a failure, so the person can go on to
+/// search by album name. Every other error stays an error.
+pub fn unknown_disc_is_no_releases(
+    fetched: Result<String, musicbrainz_fetch::FetchError>,
+) -> Result<String, String> {
+    match fetched {
+        Err(musicbrainz_fetch::FetchError::Status { status: 404, .. }) => {
+            Ok(NO_RELEASES.to_string())
+        }
+        other => other.map_err(|e| e.to_string()),
+    }
+}
+
 /// What a lookup came to: the candidates, and whether a request was sent to get them.
 pub struct Lookup {
     pub candidates: Vec<Candidate>,
@@ -81,9 +98,13 @@ pub fn lookup(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let text = fetch(&lookup_url(&disc.id), contact)
                 .map_err(|e| format!("could not ask MusicBrainz: {e}"))?;
-            fs::create_dir_all(out_dir)
-                .and_then(|()| fs::write(&saved, &text))
-                .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+            // A disc MusicBrainz does not know is not saved: it may be added later, and the
+            // next lookup should ask again.
+            if text != NO_RELEASES {
+                fs::create_dir_all(out_dir)
+                    .and_then(|()| fs::write(&saved, &text))
+                    .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+            }
             (text, true)
         }
         Err(e) => return Err(format!("cannot read {}: {e}", saved.display())),
@@ -384,6 +405,33 @@ mod tests {
         assert!(!got.request_sent);
         assert_eq!(got.candidates.len(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_404_for_the_disc_id_is_no_releases_not_an_error_and_is_not_saved() {
+        let dir = scratch();
+        let got = lookup(&disc(), &dir, &contact(), &mut |_, _| {
+            unknown_disc_is_no_releases(Err(musicbrainz_fetch::FetchError::Status {
+                status: 404,
+                message: r#"{"error":"Not Found"}"#.into(),
+            }))
+        })
+        .unwrap();
+        assert!(got.candidates.is_empty());
+        assert!(got.request_sent);
+        assert!(
+            !dir.exists(),
+            "an unknown disc is asked about again next time"
+        );
+        for status in [500u16, 503, 403] {
+            let err = unknown_disc_is_no_releases(Err(musicbrainz_fetch::FetchError::Status {
+                status,
+                message: String::new(),
+            }))
+            .err()
+            .unwrap();
+            assert!(err.contains(&status.to_string()), "{err}");
+        }
     }
 
     #[test]
