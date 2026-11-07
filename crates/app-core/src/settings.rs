@@ -23,6 +23,19 @@ pub struct Settings {
     pub contact: Option<String>,
 }
 
+impl Settings {
+    /// The contact that goes in the User-Agent of a request: the one saved here as an override,
+    /// otherwise the built-in project page. MusicBrainz needs no registration. A saved contact
+    /// that is unusable is an error, never silently replaced.
+    pub fn effective_contact(&self) -> Result<Contact, String> {
+        match &self.contact {
+            None => Ok(Contact::project()),
+            Some(saved) => Contact::new(saved)
+                .map_err(|e| format!("the saved contact is not usable: {e}. Nothing was sent.")),
+        }
+    }
+}
+
 /// A change to the settings. `None` leaves a field as it is; an empty contact clears it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Update {
@@ -201,6 +214,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("FlacRipper").join("settings.json");
         (SettingsStore::new(path, OUT.to_string()), dir)
+    }
+
+    #[test]
+    fn with_no_saved_contact_the_projects_page_is_used_and_a_saved_one_overrides_it() {
+        let none = Settings {
+            out_dir: OUT.to_string(),
+            contact: None,
+        };
+        assert_eq!(none.effective_contact().unwrap(), Contact::project());
+        let own = Settings {
+            contact: Some(CONTACT.to_string()),
+            ..none.clone()
+        };
+        assert_eq!(own.effective_contact().unwrap().as_str(), CONTACT);
+        let bad = Settings {
+            contact: Some("just a name".to_string()),
+            ..none
+        };
+        assert!(bad.effective_contact().unwrap_err().contains("not usable"));
     }
 
     #[test]

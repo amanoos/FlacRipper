@@ -43,6 +43,14 @@ describe("renderPlan", () => {
     expect(confirmed).toBe(1);
   });
 
+  it("says the program identifies itself, needing no account or key from the person", () => {
+    const el = document.createElement("div");
+    renderPlan(el, plan, () => {}, () => {});
+    expect(el.textContent).toContain("identify itself");
+    expect(el.textContent).toContain("No account or key is needed");
+    expect(el.textContent).not.toContain("enter yours");
+  });
+
   it("does not offer to send when no contact is set, and says why", () => {
     const el = document.createElement("div");
     renderPlan(el, { ...plan, contact_set: false }, () => {}, () => {});
@@ -142,9 +150,11 @@ describe("renderSettings", () => {
     expect(saved).toEqual([{ out_dir: "D:\\Rips", contact: "Me, https://example.org" }]);
   });
 
-  it("explains where the contact is kept and what it is for", () => {
+  it("explains that the contact is optional, what is used without it, and where it is kept", () => {
     const el = document.createElement("div");
     renderSettings(el, settings, () => {});
+    expect(el.textContent).toContain("optional");
+    expect(el.textContent).toContain("project's web page");
     expect(el.textContent).toContain("settings file");
     expect(el.textContent).toContain("MusicBrainz");
   });

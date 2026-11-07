@@ -222,16 +222,15 @@ enum Cmd {
         cover: PathBuf,
     },
     /// Fetch the front cover of the release named in a metadata file from the Cover Art Archive
-    /// (one announced lookup; its redirects to archive.org are followed; needs --contact or
-    /// FLACRIPPER_CONTACT) and save it as a picture file for `rip --cover`.
+    /// (one announced lookup; its redirects to archive.org are followed; uses --contact or
+    /// FLACRIPPER_CONTACT if given, else the project web page) and save it as a picture file for `rip --cover`.
     #[command(name = "cover-fetch")]
     CoverFetch {
         /// The metadata file, which must name musicbrainz_release_id
         #[arg(long)]
         metadata: PathBuf,
         /// Who the Archive may contact about this program: your name and a web address or
-        /// e-mail. Sent in the requests only; never written to a file. Default:
-        /// FLACRIPPER_CONTACT
+        /// e-mail. Sent in the requests only; never written to a file. Default: FLACRIPPER_CONTACT, else the project web page.
         #[arg(long)]
         contact: Option<String>,
         /// Which size to ask for
@@ -268,7 +267,7 @@ enum Cmd {
         /// Replace existing output instead of stopping
         #[arg(long)]
         overwrite: bool,
-        /// Allow the MusicBrainz and Cover Art Archive requests (each announced; needs --contact)
+        /// Allow the MusicBrainz and Cover Art Archive requests (each announced; the contact is --contact or FLACRIPPER_CONTACT if given, else the project web page)
         #[arg(long)]
         online: bool,
         /// Who the services may contact about this program: your name and a web address or
@@ -357,8 +356,8 @@ enum Cmd {
         drive: char,
     },
     /// List the MusicBrainz releases for the disc and write the chosen one as a metadata file to
-    /// review. With --drive it asks MusicBrainz (one request, announced first, needs --contact or
-    /// FLACRIPPER_CONTACT); with --response it reads a saved answer and uses no network.
+    /// review. With --drive it asks MusicBrainz (one request, announced first, uses --contact or
+    /// FLACRIPPER_CONTACT if given, else the project web page); with --response it reads a saved answer and uses no network.
     #[command(name = "musicbrainz-lookup")]
     MusicbrainzLookup {
         /// Drive letter of the optical drive, for example G:

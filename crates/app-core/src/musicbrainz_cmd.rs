@@ -99,15 +99,15 @@ pub struct LookupArgs {
     pub overwrite: bool,
 }
 
+/// The contact in the request: the one given, else the built-in project page (MusicBrainz needs
+/// no registration, only a User-Agent it can use to reach the maintainers). A contact that is
+/// given but unusable is refused, never replaced.
 fn contact_of(args: &LookupArgs) -> Result<Contact, Failure> {
-    let given = args.contact.as_deref().ok_or_else(|| {
-        Failure::Usage(
-            "MusicBrainz asks every program to identify itself. Give --contact \"<your name and \
-             a web address or e-mail>\" or set FLACRIPPER_CONTACT. Nothing was sent."
-                .to_string(),
-        )
-    })?;
-    Contact::new(given).map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was sent.")))
+    match args.contact.as_deref() {
+        None => Ok(Contact::project()),
+        Some(given) => Contact::new(given)
+            .map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was sent."))),
+    }
 }
 
 /// The raw answer is saved beside the output file, named after the disc ID.
@@ -471,9 +471,20 @@ mod tests {
     }
 
     #[test]
-    fn without_a_usable_contact_nothing_is_sent() {
+    fn without_a_given_contact_the_projects_page_is_used() {
+        let dir = scratch("projectcontact");
+        let a = LookupArgs {
+            contact: None,
+            ..args(dir.join("album.json"))
+        };
+        assert_eq!(contact_of(&a).unwrap(), Contact::project());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_an_unusable_given_contact_nothing_is_sent() {
         let dir = scratch("nocontact");
-        for contact in [None, Some("".to_string()), Some("just a name".to_string())] {
+        for contact in [Some("".to_string()), Some("just a name".to_string())] {
             let a = LookupArgs {
                 contact,
                 ..args(dir.join("album.json"))

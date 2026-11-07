@@ -27,7 +27,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1    # the portable z
 ## Rules the app keeps
 - Read-only toward the drive; no eject; no administrator rights.
 - The network is used only after the person has seen the requests and pressed the button that sends them: one MusicBrainz lookup (Names screen) and one Cover Art Archive lookup (before a rip with a cover). The engine refuses the messages without `confirmed:true`; the page sends it only after showing the plan.
-- The contact is stored only in `settings.json` beside the program (see "Portable layout" below) and shown only on the Settings screen. It is not in any log, summary, album file or output folder.
+- No contact has to be entered: MusicBrainz and the Cover Art Archive need no account or key, and every request identifies the program with the built-in project page (`https://github.com/amanoos/FlacRipper`) in its User-Agent (decided 2026-11-06; MusicBrainz asks for a way to reach the application's maintainers, not each user). A contact entered in Settings is an optional override. It is stored only in `settings.json` beside the program (see "Portable layout" below) and shown only on the Settings screen. It is not in any log, summary, album file or output folder.
 - Existing output is never replaced; the rip stops and says so.
 - The page loads nothing from the network (Content-Security-Policy with no remote source), builds no markup from text, and cannot navigate away from its own address or open windows.
 - Statuses and the disc's state come from the engine in fixed words; the page shows them as received.

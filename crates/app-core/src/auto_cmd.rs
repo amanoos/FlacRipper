@@ -114,16 +114,14 @@ fn name_of(path: &Path) -> String {
     )
 }
 
+/// The contact for the requests: the one given with `--contact` or `FLACRIPPER_CONTACT`, else the
+/// built-in project page. A contact that is given but unusable is refused, never replaced.
 fn contact_for(args: &AutoArgs) -> Result<Contact, Failure> {
-    let given = args.contact.as_deref().ok_or_else(|| {
-        Failure::Usage(
-            "--online needs --contact \"<your name and a web address or e-mail>\" or \
-             FLACRIPPER_CONTACT. Nothing was read or sent."
-                .to_string(),
-        )
-    })?;
-    Contact::new(given)
-        .map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was read or sent.")))
+    match args.contact.as_deref() {
+        None => Ok(Contact::project()),
+        Some(given) => Contact::new(given)
+            .map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was read or sent."))),
+    }
 }
 
 fn done(detail: String, files: Vec<String>) -> StepOutcome {
@@ -994,14 +992,21 @@ mod tests {
     }
 
     #[test]
-    fn online_without_a_contact_fails_before_the_drive_is_touched() {
+    fn without_a_contact_the_projects_page_is_used_and_a_bad_one_still_fails_before_the_drive() {
         let dir = scratch();
-        let spy = Spy::default();
-        let a = AutoArgs {
+        let none = AutoArgs {
             online: true,
+            contact: None,
             ..args(&dir)
         };
-        match run_with(a, ports(&spy, &dir, Fakes::default())) {
+        assert_eq!(contact_for(&none).unwrap(), Contact::project());
+        let spy = Spy::default();
+        let bad = AutoArgs {
+            online: true,
+            contact: Some("just a name".to_string()),
+            ..args(&dir)
+        };
+        match run_with(bad, ports(&spy, &dir, Fakes::default())) {
             Err(Failure::Usage(m)) => assert!(m.contains("--contact"), "{m}"),
             _ => panic!("expected a usage error"),
         }

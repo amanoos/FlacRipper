@@ -40,7 +40,7 @@ export function renderPlan(
     parts.push(
       el(
         "p",
-        "Your contact (from Settings) goes in the request header, because MusicBrainz asks every program to identify itself.",
+        "MusicBrainz asks every program to identify itself, so the program's name and a contact web address (the project's page, or the contact you saved in Settings) go in the request header. No account or key is needed.",
         { class: "note" },
       ),
       button("Send these requests", onConfirm, true),
@@ -139,11 +139,11 @@ export function renderSettings(
   form.append(
     el("label", "Output folder", { for: "setting-out-dir" }),
     folder,
-    el("label", "Contact for MusicBrainz", { for: "setting-contact" }),
+    el("label", "Contact for MusicBrainz (optional)", { for: "setting-contact" }),
     contact,
     el(
       "p",
-      "MusicBrainz asks every program to identify itself. The contact is saved in your per-user settings file only, never in a rip log, a summary or the output folder, and is sent only in lookups you confirm.",
+      "MusicBrainz asks every program to identify itself; no account or key is needed. Leave this empty and the project's web page is used. A contact you enter replaces it, is saved in the settings file beside the program only, never in a rip log, a summary or the output folder, and is sent only in lookups you confirm.",
       { class: "note" },
     ),
     el("button", "Save settings", { type: "submit" }),

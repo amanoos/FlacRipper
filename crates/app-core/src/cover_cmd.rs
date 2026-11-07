@@ -84,15 +84,14 @@ pub struct FetchArgs {
     pub overwrite: bool,
 }
 
+/// The contact in the request: the one given, else the built-in project page. A contact that is
+/// given but unusable is refused, never replaced.
 fn contact_of(args: &FetchArgs) -> Result<Contact, Failure> {
-    let given = args.contact.as_deref().ok_or_else(|| {
-        Failure::Usage(
-            "give --contact \"<your name and a web address or e-mail>\" or set \
-             FLACRIPPER_CONTACT. Nothing was sent."
-                .to_string(),
-        )
-    })?;
-    Contact::new(given).map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was sent.")))
+    match args.contact.as_deref() {
+        None => Ok(Contact::project()),
+        Some(given) => Contact::new(given)
+            .map_err(|e| Failure::Usage(format!("--contact: {e}. Nothing was sent."))),
+    }
 }
 
 /// The lookup with the network supplied, so tests need none.
@@ -280,11 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_without_a_contact_a_release_or_with_an_existing_target() {
+    fn nothing_is_sent_with_a_bad_contact_without_a_release_or_with_an_existing_target() {
         let dir = scratch("refuse");
         let mut a = args(&dir, Some(RELEASE));
         a.contact = None;
-        assert!(fetch(&a, &mut never).is_err());
+        assert_eq!(contact_of(&a).unwrap(), Contact::project());
         a.contact = Some("just a name".to_string());
         assert!(fetch(&a, &mut never).is_err());
         let a = args(&dir, None);

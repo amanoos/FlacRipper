@@ -476,19 +476,18 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             {
                 return reply_err(Some(id), &e);
             }
-            let contact_set = match backend.settings() {
-                Ok(s) => s.contact.is_some(),
-                Err(e) => return reply_err(Some(id), &e),
-            };
+            // A contact is always available: the one saved in Settings, else the built-in
+            // project page. MusicBrainz needs no registration. The field stays for the page.
             reply_ok(
                 id,
                 json!({
                     "requests": [{
                         "host": "musicbrainz.org",
                         "purpose": "one lookup by disc ID: sends the disc's table of contents, \
-                                    and your contact in the request header",
+                                    and this program's name and contact web address in the \
+                                    request header",
                     }],
-                    "contact_set": contact_set,
+                    "contact_set": true,
                 }),
             )
         }
@@ -794,13 +793,9 @@ impl Backend for DriveBackend {
             requests.push((
                 "coverartarchive.org".to_string(),
                 "one front-cover lookup for the chosen release (it may redirect to archive.org); \
-                 your contact goes in the request header"
+                 this program's name and contact web address go in the request header"
                     .to_string(),
             ));
-            if settings.contact.is_none() {
-                notes
-                    .push("The cover needs your contact: set it under Settings first.".to_string());
-            }
         } else if cover {
             notes.push(
                 "No cover will be fetched: no names were chosen, and the cover comes from the \
@@ -842,13 +837,7 @@ impl Backend for DriveBackend {
         let uses_names = album.is_file();
         let cover = options.cover && uses_names;
         let contact = if cover {
-            let given = settings.contact.clone().ok_or_else(|| {
-                "set your contact in Settings first: the cover lookup needs it. Nothing was sent."
-                    .to_string()
-            })?;
-            musicbrainz_fetch::Contact::new(&given)
-                .map_err(|e| format!("the saved contact is not usable: {e}. Nothing was sent."))?;
-            Some(given)
+            Some(settings.effective_contact()?.as_str().to_string())
         } else {
             None
         };
@@ -942,13 +931,7 @@ impl Backend for DriveBackend {
 
     fn lookup_names(&self, letter: char) -> Result<Vec<CandidateView>, String> {
         let settings = self.store.load()?;
-        let given = settings.contact.ok_or_else(|| {
-            "set your contact in Settings first: MusicBrainz asks every program to give one. \
-             Nothing was sent."
-                .to_string()
-        })?;
-        let contact = musicbrainz_fetch::Contact::new(&given)
-            .map_err(|e| format!("the saved contact is not usable: {e}. Nothing was sent."))?;
+        let contact = settings.effective_contact()?;
         let disc = self.disc_of(letter)?;
         let found = names::lookup(
             &disc,
@@ -1109,9 +1092,6 @@ mod tests {
         }
         fn lookup_names(&self, _letter: char) -> Result<Vec<CandidateView>, String> {
             self.lookups.set(self.lookups.get() + 1);
-            if self.settings.borrow().contact.is_none() {
-                return Err("set your contact in Settings first".into());
-            }
             Ok(vec![CandidateView {
                 index: 1,
                 approximate: false,
@@ -1312,7 +1292,14 @@ mod tests {
         let requests = r["result"]["requests"].as_array().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["host"], "musicbrainz.org");
-        assert_eq!(r["result"]["contact_set"], false);
+        assert_eq!(
+            r["result"]["contact_set"], true,
+            "a contact is always available: the built-in project page"
+        );
+        assert!(
+            !r.to_string().contains("github.com"),
+            "the plan names the kind of contact, not the address"
+        );
         assert_eq!(fake.lookups.get(), 0, "planning must not look anything up");
         fake.set_settings(Update {
             out_dir: None,
@@ -1367,10 +1354,9 @@ mod tests {
     }
 
     #[test]
-    fn a_lookup_without_a_contact_says_so() {
+    fn a_confirmed_lookup_needs_no_contact_to_be_set_by_the_person() {
         let r = reply(r#"{"v":1,"id":1,"type":"lookup","drive":"G","confirmed":true}"#);
-        assert_eq!(r["ok"], false);
-        assert!(r["error"].as_str().unwrap().contains("contact"));
+        assert_eq!(r["ok"], true, "{r}");
     }
 
     #[test]

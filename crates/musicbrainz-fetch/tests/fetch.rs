@@ -12,6 +12,23 @@ use musicbrainz_fetch::{
     fetch_lookup, fetch_text, Contact, ContactError, FetchError, FetchLimits, LOOKUP_PREFIX,
 };
 
+#[test]
+fn the_built_in_contact_is_the_projects_web_page_and_names_no_person() {
+    let c = Contact::project();
+    assert_eq!(c.as_str(), "https://github.com/amanoos/FlacRipper");
+    assert_eq!(
+        Contact::new(musicbrainz_fetch::PROJECT_CONTACT),
+        Ok(c.clone())
+    );
+    assert!(!c.as_str().contains('@'), "no e-mail address");
+    let agent = c.user_agent();
+    assert!(
+        agent.starts_with("flacripper-discovery/")
+            && agent.ends_with("( https://github.com/amanoos/FlacRipper )"),
+        "{agent}"
+    );
+}
+
 fn contact() -> Contact {
     Contact::new("Test User, https://example.org/test").unwrap()
 }

@@ -30,7 +30,17 @@ pub enum ContactError {
     NoWayToReach,
 }
 
+/// The contact used when nobody gives another: the project's public page. MusicBrainz asks for
+/// a way to reach the application's maintainers, not each person who runs it, and needs no
+/// registration or key. It is a web address only; no name and no e-mail address.
+pub const PROJECT_CONTACT: &str = "https://github.com/amanoos/FlacRipper";
+
 impl Contact {
+    /// The built-in contact ([`PROJECT_CONTACT`]).
+    pub fn project() -> Self {
+        Self(PROJECT_CONTACT.to_string())
+    }
+
     pub fn new(text: &str) -> Result<Self, ContactError> {
         let text = text.trim();
         if text.is_empty() {

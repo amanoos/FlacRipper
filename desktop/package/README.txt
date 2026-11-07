@@ -22,9 +22,8 @@ What it needs
 How to use it
   1. Put an audio CD in the drive and start flacripper.exe.
   2. The window shows the drive and the disc's table of contents.
-  3. To get the album and track names, open Settings first and enter a contact (your name and a
-     web address or e-mail). MusicBrainz asks every program to give one. Then press "Look up
-     names online". The window shows exactly what would be sent and asks first; nothing is sent
+  3. To get the album and track names, press "Look up names online". No account, key or setup
+     is needed. The window shows exactly what would be sent and asks first; nothing is sent
      until you agree. Choose the release that matches your disc.
   4. Press "Rip this disc". If it would fetch the cover it asks first, the same way.
   5. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
@@ -40,19 +39,23 @@ Where things go
   files in the folder that holds flacripper.exe (not in your profile or the registry), and needs
   nothing on the command line.
   Your rips:     the output folder in Settings (default: the Rips folder in this folder)
-  Your settings: settings.json in this folder (the output folder and your contact), made the
-                 first time you save a setting
+  Your settings: settings.json in this folder (the output folder and, if you enter one, your
+                 own contact), made the first time you save a setting
   Speed history: history.json in this folder (numbers only), used for the time estimate
   Window cache:  the WebView2Data folder in this folder
   Error reports: error.txt in this folder, only if the program cannot start
-  To move it, copy the whole folder. Your contact is in settings.json: delete that file before
-  you give this folder to anyone else.
+  To move it, copy the whole folder. If you entered your own contact it is in settings.json:
+  delete that file before you give this folder to anyone else.
 
 Network use
   None unless you confirm it. When you do, it talks only to musicbrainz.org (disc lookup) and
-  coverartarchive.org (cover, which may redirect to archive.org). Your contact is sent only in
-  those requests and is stored only in the settings file, never in a rip log or next to your
-  music. MusicBrainz data is used for personal, non-commercial purposes only.
+  coverartarchive.org (cover, which may redirect to archive.org). Neither service needs an
+  account or a key. MusicBrainz asks every program to identify itself, so each request carries
+  the program's name and version and the address of this project's page
+  (https://github.com/amanoos/FlacRipper) in its User-Agent, and nothing else about you. In
+  Settings you can enter a contact of your own to be sent instead; it is stored only in the
+  settings file, never in a rip log or next to your music. MusicBrainz data is used for
+  personal, non-commercial purposes only.
 
 Removing it
   Delete this folder. Nothing is kept anywhere else (your rips stay wherever you saved them).

@@ -10,7 +10,7 @@ Status: working end to end on the reference drive (HP HLDS DVDROM DUD1N, firmwar
 - **Writes FLAC** with tags, an optional front cover, an optional CUE sheet and an ISRC/catalogue number when the disc carries them. Every file is decoded again and compared before it is kept.
 - **Says only what it knows.** Every fact in a log carries its evidence state and its source. Nothing is called "verified" or "accurate" from encoding, repeat reads or a database alone. A match in the CUETools or AccurateRip database is shown as a database match at a named offset, nothing more.
 - **Stays read-only toward the drive.** The transport has an opcode allowlist: no write, erase, format, eject or firmware command can even be built. It runs as a normal user (no administrator rights).
-- **Keeps the network opt-in.** Nothing touches the network unless you ask, each request is announced first, and the MusicBrainz contact you supply is never written to a file, log or output folder.
+- **Keeps the network opt-in.** Nothing touches the network unless you ask, each request is announced first, and the only identification sent is the program's name and this project's web page (MusicBrainz and the Cover Art Archive need no account or key). A contact you enter yourself replaces that, and is never written to a log, a summary or an output folder.
 
 ## Two ways to use it
 
