@@ -94,6 +94,20 @@ export interface ChosenView {
   note: string;
 }
 
+/** What a separate cover lookup would send, shown before anything is sent. */
+export interface CoverPlanView {
+  requests: PlannedRequest[];
+  have_cover: boolean;
+  notes: string[];
+}
+
+/** What a separate cover lookup came to: `saved`, `already_saved` or `none`, in the engine's words. */
+export interface CoverFetchView {
+  state: "saved" | "already_saved" | "none";
+  detail: string;
+  data_url: string | null;
+}
+
 /** How long a rip is expected to take, for a clean disc, worked out by the engine. */
 export interface EstimateView {
   sectors: number;

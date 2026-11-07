@@ -340,77 +340,122 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
         let Some(metadata) = ctx.metadata.clone() else {
             return StepOutcome::Skipped("no metadata, so no release to ask about".to_string());
         };
-        for png in [false, true] {
-            let existing = cover_path(&ctx.disc_folder(), &ctx.tag, png);
-            if existing.exists() && !ctx.args.overwrite {
-                ctx.cover = Some(existing.clone());
-                return StepOutcome::Skipped(format!(
-                    "{} already exists and is used as it is",
-                    existing.display()
-                ));
-            }
-        }
-        let out = cover_path(&ctx.disc_folder(), &ctx.tag, false);
-        let args = FetchArgs {
-            metadata,
-            contact: ctx.args.contact.clone(),
-            size: Size::P500,
-            out: out.clone(),
-            overwrite: ctx.args.overwrite,
-        };
-        let mut sent = false;
-        let result = {
-            let ask = &mut ctx.ports.cover_fetch;
-            cover_cmd::fetch(&args, &mut |url, contact| {
-                sent = true;
-                ask(url, contact)
-            })
-        };
-        if sent {
+        let folder = ctx.disc_folder();
+        let result = fetch_cover_file(
+            &metadata,
+            &folder,
+            &ctx.tag,
+            ctx.args.contact.clone(),
+            ctx.args.overwrite,
+            &mut *ctx.ports.cover_fetch,
+        );
+        if result.sent {
             ctx.requests.push(RequestEntry {
                 host: "coverartarchive.org".to_string(),
                 purpose: "one front-cover lookup (its redirects to archive.org are followed)"
                     .to_string(),
             });
         }
-        match result {
-            // A release without a MusicBrainz ID in the file is not an error for the run.
-            Err(Failure::Usage(m)) if m.contains("musicbrainz_release_id") => {
-                StepOutcome::Skipped("the metadata has no MusicBrainz release ID".to_string())
-            }
-            Err(e) => StepOutcome::Failed(e.to_string()),
-            Ok(_) if !out.exists() => {
-                StepOutcome::Skipped("the Cover Art Archive has no front cover".to_string())
-            }
-            Ok(_) => {
-                // The picture keeps the extension of what it is.
-                let mut final_path = out.clone();
-                if fs::read(&out).is_ok_and(|b| is_png(&b)) {
-                    let png = cover_path(&ctx.disc_folder(), &ctx.tag, true);
-                    if fs::rename(&out, &png).is_ok() {
-                        final_path = png;
-                    }
-                }
-                ctx.cover = Some(final_path.clone());
-                let progressive = fs::read(&final_path)
-                    .ok()
-                    .and_then(|b| cover_art::check_image(&b).ok())
-                    .is_some_and(|i| i.progressive);
-                done(
-                    format!(
-                        "saved {}; it is someone's artwork for the release you chose, not a \
-                         check of your disc{}",
-                        final_path.display(),
-                        if progressive {
-                            format!("; note: {}", cover_art::PROGRESSIVE_JPEG_NOTE)
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    vec![name_of(&final_path)],
-                )
-            }
+        if let Some(path) = result.path {
+            ctx.cover = Some(path);
         }
+        result.outcome
+    }
+}
+
+/// What getting the front cover for a disc came to.
+pub struct CoverFile {
+    /// The step's words: `Done` (saved), `Skipped` (already there, or the Cover Art Archive has
+    /// none, or the release has no ID) or `Failed`.
+    pub outcome: StepOutcome,
+    /// Whether a request was sent to the Cover Art Archive.
+    pub sent: bool,
+    /// The picture's file when there is one now (saved just now or already there).
+    pub path: Option<PathBuf>,
+}
+
+/// Fetch the front cover of the release named in `metadata` into the disc's folder, unless one is
+/// already there (then it is used as it is, and no request is sent). The same code serves the
+/// rip's cover step and the window's separate cover lookup, so both say the same things and leave
+/// the same file.
+pub fn fetch_cover_file(
+    metadata: &Path,
+    folder: &Path,
+    tag: &str,
+    contact: Option<String>,
+    overwrite: bool,
+    ask: &mut dyn FnMut(&str, &Contact) -> Result<Outcome, String>,
+) -> CoverFile {
+    for png in [false, true] {
+        let existing = cover_path(folder, tag, png);
+        if existing.exists() && !overwrite {
+            return CoverFile {
+                outcome: StepOutcome::Skipped(format!(
+                    "{} already exists and is used as it is",
+                    existing.display()
+                )),
+                sent: false,
+                path: Some(existing),
+            };
+        }
+    }
+    let out = cover_path(folder, tag, false);
+    let args = FetchArgs {
+        metadata: metadata.to_path_buf(),
+        contact,
+        size: Size::P500,
+        out: out.clone(),
+        overwrite,
+    };
+    let mut sent = false;
+    let result = cover_cmd::fetch(&args, &mut |url, contact| {
+        sent = true;
+        ask(url, contact)
+    });
+    let (outcome, path) = match result {
+        // A release without a MusicBrainz ID in the file is not an error for the run.
+        Err(Failure::Usage(m)) if m.contains("musicbrainz_release_id") => (
+            StepOutcome::Skipped("the metadata has no MusicBrainz release ID".to_string()),
+            None,
+        ),
+        Err(e) => (StepOutcome::Failed(e.to_string()), None),
+        Ok(_) if !out.exists() => (
+            StepOutcome::Skipped("the Cover Art Archive has no front cover".to_string()),
+            None,
+        ),
+        Ok(_) => {
+            // The picture keeps the extension of what it is.
+            let mut final_path = out.clone();
+            if fs::read(&out).is_ok_and(|b| is_png(&b)) {
+                let png = cover_path(folder, tag, true);
+                if fs::rename(&out, &png).is_ok() {
+                    final_path = png;
+                }
+            }
+            let progressive = fs::read(&final_path)
+                .ok()
+                .and_then(|b| cover_art::check_image(&b).ok())
+                .is_some_and(|i| i.progressive);
+            let outcome = done(
+                format!(
+                    "saved {}; it is someone's artwork for the release you chose, not a check of \
+                     your disc{}",
+                    final_path.display(),
+                    if progressive {
+                        format!("; note: {}", cover_art::PROGRESSIVE_JPEG_NOTE)
+                    } else {
+                        String::new()
+                    }
+                ),
+                vec![name_of(&final_path)],
+            );
+            (outcome, Some(final_path))
+        }
+    };
+    CoverFile {
+        outcome,
+        sent,
+        path,
     }
 }
 
@@ -1135,6 +1180,53 @@ mod tests {
         assert_eq!(spy2.mb_requests.get(), 0);
         assert!(album_path(&dir, &tag()).exists());
         assert_eq!(spy2.rips.get(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cover_already_in_the_folder_is_used_and_nothing_is_asked() {
+        let dir = scratch();
+        let t = tag();
+        fs::write(cover_path(&dir, &t, false), b"picture").unwrap();
+        let asked = Cell::new(0);
+        let got = fetch_cover_file(
+            &dir.join("album.json"), // never read: the cover is already there
+            &dir,
+            &t,
+            None,
+            false,
+            &mut |_, _| {
+                asked.set(asked.get() + 1);
+                Err("no network in this test".to_string())
+            },
+        );
+        assert_eq!(asked.get(), 0);
+        assert!(!got.sent);
+        assert_eq!(got.path, Some(cover_path(&dir, &t, false)));
+        assert!(
+            matches!(got.outcome, StepOutcome::Skipped(ref m) if m.contains("already exists")),
+            "the step says it was already there"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overwrite_looks_the_cover_up_again_even_when_one_is_there() {
+        let dir = scratch();
+        let t = tag();
+        fs::write(cover_path(&dir, &t, false), b"picture").unwrap();
+        let got = fetch_cover_file(
+            &dir.join("missing-album.json"),
+            &dir,
+            &t,
+            None,
+            true,
+            &mut |_, _| Err("no network in this test".to_string()),
+        );
+        // The metadata cannot be read, so it fails before any request; the point is that the
+        // existing file did not short-circuit the lookup.
+        assert!(matches!(got.outcome, StepOutcome::Failed(_)));
+        assert!(got.path.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

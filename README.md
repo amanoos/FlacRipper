@@ -37,8 +37,9 @@ There are two programs, built from the same engine:
 
 1. Put an audio CD in the drive and start `flacripper.exe`. It shows the drive and the table of contents.
 2. Press **Look up names online** to get the album and track names. No account, key or setup is needed. The window shows exactly what would be sent and asks first; nothing is sent until you agree. Choose the release that matches your disc.
-3. Press **Rip this disc**. If it would fetch the cover it asks first, the same way. You can switch the cover, the CUE sheet and the sub-channel scan (pre-gaps and ISRCs) on or off.
-4. Watch the progress; **Cancel** stops at the next safe point and marks anything unfinished as partial. The result screen lists every track, where the files are, and what was and was not checked.
+3. Once names are chosen, press **Get the cover now** to fetch the front cover on its own and see it before ripping (it asks first, the same way). The rip then uses that cover as it is and sends no second request.
+4. Press **Rip this disc**. If it would still need to fetch the cover it asks first, the same way. You can switch the cover, the CUE sheet and the sub-channel scan (pre-gaps and ISRCs) on or off.
+5. Watch the progress; **Cancel** stops at the next safe point and marks anything unfinished as partial. The result screen lists every track, where the files are, and what was and was not checked.
 
 ### The command line
 

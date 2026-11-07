@@ -25,8 +25,10 @@ How to use it
   3. To get the album and track names, press "Look up names online". No account, key or setup
      is needed. The window shows exactly what would be sent and asks first; nothing is sent
      until you agree. Choose the release that matches your disc.
-  4. Press "Rip this disc". If it would fetch the cover it asks first, the same way.
-  5. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
+  4. Once names are chosen, press "Get the cover now" to fetch the front cover on its own and
+     see it before ripping. It asks first, the same way; the rip then uses that cover as it is.
+  5. Press "Rip this disc". If it would still need to fetch the cover it asks first, the same way.
+  6. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
      what happened to every track and where the files are.
 
 What "secure" means

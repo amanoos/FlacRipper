@@ -194,11 +194,44 @@ pub struct RipPlanView {
     pub notes: Vec<String>,
 }
 
+/// What a separate cover lookup would send, shown before it is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverPlanView {
+    /// The request that would be sent: host and purpose. Empty when none would be.
+    pub requests: Vec<(String, String)>,
+    /// A cover for this disc is already saved (no request is needed).
+    pub have_cover: bool,
+    pub notes: Vec<String>,
+}
+
+/// What a separate cover lookup came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverFetchView {
+    /// `saved` (the Cover Art Archive answered and the picture was saved), `already_saved` (one was
+    /// there; nothing was sent) or `none` (the Cover Art Archive has no front cover for the release).
+    pub state: &'static str,
+    pub detail: String,
+    /// The picture, as a `data:` URL, when there is one to show.
+    pub data_url: Option<String>,
+}
+
+/// The one request a cover lookup sends, in words the page shows before asking.
+const COVER_REQUEST_HOST: &str = "coverartarchive.org";
+const COVER_REQUEST_PURPOSE: &str =
+    "one front-cover lookup for the chosen release (it may redirect to archive.org); \
+     this program's name and contact web address go in the request header";
+
 /// Where answers come from: the real drives, or a fake in a test.
 pub trait Backend {
     /// The cover picture stored for the disc in this drive, as a `data:` URL, or none. Decoration
     /// only; a cover that belongs to another disc is never returned.
     fn cover(&self, letter: char) -> Result<Option<String>, String>;
+    /// What a cover lookup would send, without sending it.
+    fn plan_cover(&self, letter: char) -> Result<CoverPlanView, String>;
+    /// Get the front cover of the chosen release now, apart from any rip, and save it in the
+    /// disc's folder; a later rip then uses it as it is. The dispatcher calls this only after the
+    /// page confirmed the request.
+    fn fetch_cover(&self, letter: char) -> Result<CoverFetchView, String>;
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String>;
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
@@ -699,6 +732,59 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             }
             reply_ok(id, json!({ "cancelled": backend.cancel_job() }))
         }
+        "plan_cover" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "plan_cover needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            match backend.plan_cover(letter) {
+                Ok(p) => reply_ok(
+                    id,
+                    json!({
+                        "requests": p.requests.iter()
+                            .map(|(h, why)| json!({"host": h, "purpose": why}))
+                            .collect::<Vec<_>>(),
+                        "have_cover": p.have_cover,
+                        "notes": p.notes,
+                    }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "fetch_cover" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "confirmed"]) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "fetch_cover needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            // The request goes out only after the person has seen it.
+            if object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "fetch_cover needs confirmed:true after the person has seen the request",
+                );
+            }
+            match backend.fetch_cover(letter) {
+                Ok(v) => reply_ok(
+                    id,
+                    json!({ "state": v.state, "detail": v.detail, "data_url": v.data_url }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
         "get_cover" => {
             if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
                 return reply_err(Some(id), &e);
@@ -936,6 +1022,78 @@ impl Backend for DriveBackend {
         Ok(crate::cover_view::cover_data_url(&folder, &tag))
     }
 
+    fn plan_cover(&self, letter: char) -> Result<CoverPlanView, String> {
+        let settings = self.store.load()?;
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        let tag = self.tag_of(letter)?;
+        if !names::album_path(out_dir, &tag).is_file() {
+            return Ok(CoverPlanView {
+                requests: vec![],
+                have_cover: false,
+                notes: vec![
+                    "No names were chosen yet: the cover comes from the chosen MusicBrainz \
+                     release, so choose names first."
+                        .to_string(),
+                ],
+            });
+        }
+        let folder = names::disc_dir(out_dir, &tag, None);
+        if crate::cover_view::cover_data_url(&folder, &tag).is_some() {
+            return Ok(CoverPlanView {
+                requests: vec![],
+                have_cover: true,
+                notes: vec![
+                    "A cover is already saved for this disc; no request is needed.".to_string(),
+                ],
+            });
+        }
+        Ok(CoverPlanView {
+            requests: vec![(
+                COVER_REQUEST_HOST.to_string(),
+                COVER_REQUEST_PURPOSE.to_string(),
+            )],
+            have_cover: false,
+            notes: vec![],
+        })
+    }
+
+    fn fetch_cover(&self, letter: char) -> Result<CoverFetchView, String> {
+        use cover_art_fetch::{fetch_front, Limits};
+        let settings = self.store.load()?;
+        let contact = settings.effective_contact()?;
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        let tag = self.tag_of(letter)?;
+        let album = names::album_path(out_dir, &tag);
+        if !album.is_file() {
+            return Err(
+                "No names were chosen yet: the cover comes from the chosen MusicBrainz release"
+                    .to_string(),
+            );
+        }
+        let folder = names::disc_dir(out_dir, &tag, Some(&album));
+        let got = auto_cmd::fetch_cover_file(
+            &album,
+            &folder,
+            &tag,
+            Some(contact.as_str().to_string()),
+            false,
+            &mut |url, c| fetch_front(url, c, &Limits::default()).map_err(|e| e.to_string()),
+        );
+        let (state, detail) = match got.outcome {
+            workflow::StepOutcome::Done { detail, .. } => ("saved", detail),
+            workflow::StepOutcome::Skipped(why) if got.path.is_some() => ("already_saved", why),
+            workflow::StepOutcome::Skipped(why) => ("none", why),
+            workflow::StepOutcome::Failed(why) | workflow::StepOutcome::NeedsChoice(why) => {
+                return Err(why)
+            }
+        };
+        Ok(CoverFetchView {
+            state,
+            detail,
+            data_url: crate::cover_view::cover_data_url(&folder, &tag),
+        })
+    }
+
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String> {
         let settings = self.store.load()?;
         let disc = self.disc_of(letter)?;
@@ -950,12 +1108,21 @@ impl Backend for DriveBackend {
         let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
-        if cover && uses_names {
-            requests.push((
-                "coverartarchive.org".to_string(),
-                "one front-cover lookup for the chosen release (it may redirect to archive.org); \
-                 this program's name and contact web address go in the request header"
+        let have_cover = uses_names
+            && crate::cover_view::cover_data_url(
+                &names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None),
+                &tag,
+            )
+            .is_some();
+        if cover && have_cover {
+            notes.push(
+                "The cover already saved for this disc is used; no cover request is sent."
                     .to_string(),
+            );
+        } else if cover && uses_names {
+            requests.push((
+                COVER_REQUEST_HOST.to_string(),
+                COVER_REQUEST_PURPOSE.to_string(),
             ));
         } else if cover {
             notes.push(
@@ -1235,6 +1402,8 @@ mod tests {
         /// How many times the profile was asked for, and how many times it was rebuilt.
         profile_asks: Cell<u32>,
         rebuilds: Cell<u32>,
+        /// How many cover lookups were made (each would be one request).
+        cover_fetches: Cell<u32>,
     }
 
     fn fake_profile(
@@ -1264,6 +1433,7 @@ mod tests {
             Fake {
                 profile_asks: Cell::new(0),
                 rebuilds: Cell::new(0),
+                cover_fetches: Cell::new(0),
                 profiles: RefCell::new(Profiles {
                     schema_version: profile::PROFILE_SCHEMA.into(),
                     drives: vec![
@@ -1285,6 +1455,27 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn plan_cover(&self, _letter: char) -> Result<CoverPlanView, String> {
+            let have = self.cover.borrow().is_some();
+            Ok(CoverPlanView {
+                requests: if have {
+                    vec![]
+                } else {
+                    vec![("coverartarchive.org".into(), "one cover lookup".into())]
+                },
+                have_cover: have,
+                notes: vec![],
+            })
+        }
+        fn fetch_cover(&self, _letter: char) -> Result<CoverFetchView, String> {
+            self.cover_fetches.set(self.cover_fetches.get() + 1);
+            *self.cover.borrow_mut() = Some("data:image/png;base64,AAAA".to_string());
+            Ok(CoverFetchView {
+                state: "saved",
+                detail: "saved cover.jpg".into(),
+                data_url: self.cover.borrow().clone(),
+            })
+        }
         fn cover(&self, letter: char) -> Result<Option<String>, String> {
             Ok(if letter == 'G' {
                 self.cover.borrow().clone()
@@ -2030,6 +2221,46 @@ mod tests {
         ] {
             assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
         }
+    }
+
+    #[test]
+    fn a_cover_lookup_is_refused_unless_confirmed_and_sends_nothing_when_planned() {
+        let fake = Fake::new();
+        let plan = reply_with(&fake, r#"{"v":1,"id":1,"type":"plan_cover","drive":"G"}"#);
+        assert_eq!(plan["ok"], true);
+        assert_eq!(plan["result"]["requests"][0]["host"], "coverartarchive.org");
+        assert_eq!(plan["result"]["have_cover"], false);
+        assert_eq!(fake.cover_fetches.get(), 0, "planning sends nothing");
+        for text in [
+            r#"{"v":1,"id":2,"type":"fetch_cover","drive":"G"}"#,
+            r#"{"v":1,"id":2,"type":"fetch_cover","drive":"G","confirmed":false}"#,
+            r#"{"v":1,"id":2,"type":"fetch_cover","drive":"G","confirmed":"yes"}"#,
+            r#"{"v":1,"id":2,"type":"fetch_cover","confirmed":true}"#,
+            r#"{"v":1,"id":2,"type":"fetch_cover","drive":"G","confirmed":true,"url":"http://x"}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        assert_eq!(
+            fake.cover_fetches.get(),
+            0,
+            "no refused request reached the backend"
+        );
+    }
+
+    #[test]
+    fn a_confirmed_cover_lookup_hands_back_the_picture_and_a_later_plan_needs_no_request() {
+        let fake = Fake::new();
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"fetch_cover","drive":"G","confirmed":true}"#,
+        );
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["result"]["state"], "saved");
+        assert_eq!(r["result"]["data_url"], "data:image/png;base64,AAAA");
+        assert_eq!(fake.cover_fetches.get(), 1);
+        let plan = reply_with(&fake, r#"{"v":1,"id":2,"type":"plan_cover","drive":"G"}"#);
+        assert_eq!(plan["result"]["have_cover"], true);
+        assert_eq!(plan["result"]["requests"], json!([]));
     }
 
     #[test]

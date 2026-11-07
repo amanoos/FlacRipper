@@ -16,7 +16,27 @@ interface Setup {
   startError?: string;
   cover?: string | null;
   estimate?: Record<string, unknown> | null;
+  /** What the engine says a separate cover lookup would send. */
+  coverPlan?: { requests: Array<{ host: string; purpose: string }>; have_cover: boolean; notes: string[] };
+  /** What the engine answers to a confirmed cover lookup (an error text makes it fail). */
+  coverFetch?: { state: string; detail: string; data_url: string | null } | { error: string };
 }
+
+const candidate = {
+  index: 1,
+  approximate: false,
+  release_id: "r1",
+  title: "Album",
+  artist: "Band",
+  date: "2020",
+  country: "XW",
+  barcode: null,
+  labels: [],
+  format: "CD",
+  disc: 1,
+  disc_total: 1,
+  track_count: 1,
+};
 
 /** A fake engine that also pushes the events of a running rip. */
 function engine(setup: Setup) {
@@ -39,16 +59,43 @@ function engine(setup: Setup) {
           uses_names: true,
           notes: setup.planNotes,
         },
+        plan_lookup: {
+          requests: [{ host: "musicbrainz.org", purpose: "one disc lookup" }],
+          contact_set: true,
+        },
+        lookup: { candidates: [candidate] },
+        choose_names: {
+          album_path: "D:\\Rips\\album-x.json",
+          title: "Album",
+          artist: "Band",
+          date: "2020",
+          tracks: [{ number: 1, title: "One" }],
+          note: "a draft",
+        },
+        plan_cover:
+          setup.coverPlan ??
+          (asked.some((r) => r["type"] === "choose_names")
+            ? {
+                requests: [{ host: "coverartarchive.org", purpose: "one front-cover lookup" }],
+                have_cover: false,
+                notes: [],
+              }
+            : { requests: [], have_cover: false, notes: ["No names were chosen yet."] }),
         start: { started: true },
         get_cover: { data_url: setup.cover ?? null },
         cancel: { cancelled: true },
         open_folder: { opened: "D:\\Rips\\Band\\Album" },
       };
       const type = req["type"] as string;
+      const fetched = setup.coverFetch;
       const reply =
         type === "start" && setup.startError
           ? { v: 1, id: req["id"], ok: false, error: setup.startError }
-          : ok(table[type]);
+          : type === "fetch_cover"
+            ? fetched && "error" in fetched
+              ? { v: 1, id: req["id"], ok: false, error: fetched.error }
+              : ok(fetched ?? { state: "saved", detail: "saved cover.jpg", data_url: setup.cover ?? null })
+            : ok(table[type]);
       queueMicrotask(() => bridge.receive(JSON.stringify(reply)));
     },
   });
@@ -119,7 +166,7 @@ const finished = {
 beforeEach(() => {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
-    <div id="names"></div><div id="settings"></div><div id="profile"></div><p id="status"></p>
+    <div id="names"></div><div id="cover-lookup"></div><div id="settings"></div><div id="profile"></div><p id="status"></p>
     <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 });
 
@@ -326,6 +373,113 @@ describe("the rip flow", () => {
     push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
     await flush();
     expect(asked.filter((r) => r["type"] === "get_cover").length).toBe(before + 1);
+  });
+
+  // ---- the cover, asked for on its own before any rip ----
+
+  /** Looks the names up and chooses the release, as the person would. */
+  async function chooseNames() {
+    click("Look up names online");
+    await flush();
+    click("Send these requests");
+    await flush();
+    click("Use this release");
+    await flush();
+  }
+
+  it("offers to get the cover once names are chosen, and sends nothing until the request was seen and confirmed", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    expect(document.getElementById("cover-lookup")!.textContent).not.toContain("Get the cover");
+    await chooseNames();
+    click("Get the cover now");
+    await flush();
+    const types = asked.map((r) => r["type"]);
+    expect(types).toContain("plan_cover");
+    expect(types).not.toContain("fetch_cover");
+    expect(document.getElementById("cover-lookup")!.textContent).toContain("coverartarchive.org");
+
+    click("Send this request");
+    await flush();
+    const fetch = asked.find((r) => r["type"] === "fetch_cover")!;
+    expect(fetch).toMatchObject({ drive: "G", confirmed: true });
+  });
+
+  it("shows the cover that came back right away, before any rip, and puts it on the disc label", async () => {
+    const { bridge, asked } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    await chooseNames();
+    click("Get the cover now");
+    await flush();
+    click("Send this request");
+    await flush();
+    const img = document.querySelector("#cover-lookup img.cover-lookup-image") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(PNG);
+    expect(document.getElementById("cover-lookup")!.textContent).toContain(
+      "Cover received from the Cover Art Archive",
+    );
+    expect(document.querySelector("#art image.label-image")!.getAttribute("href")).toBe(PNG);
+    expect(asked.map((r) => r["type"])).not.toContain("start");
+  });
+
+  it("shows a cover that is already saved as soon as the disc is read, without any request", async () => {
+    const { bridge, asked } = engine({
+      planRequests: [],
+      planNotes: [],
+      cover: PNG,
+      coverPlan: { requests: [], have_cover: true, notes: ["A cover is already saved for this disc."] },
+    });
+    await start(bridge);
+    await flush();
+    expect(asked.map((r) => r["type"])).not.toContain("fetch_cover");
+    const img = document.querySelector("#cover-lookup img.cover-lookup-image") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(PNG);
+    expect(document.getElementById("cover-lookup")!.textContent).toContain("already saved");
+  });
+
+  it("says so, and shows no picture, when the Cover Art Archive has no cover for the release", async () => {
+    const { bridge } = engine({
+      planRequests: [],
+      planNotes: [],
+      coverFetch: { state: "none", detail: "the Cover Art Archive has no front cover", data_url: null },
+    });
+    await start(bridge);
+    await flush();
+    await chooseNames();
+    click("Get the cover now");
+    await flush();
+    click("Send this request");
+    await flush();
+    const box = document.getElementById("cover-lookup")!;
+    expect(box.querySelector("img")).toBeNull();
+    expect(box.textContent).toContain("no front cover");
+    expect(box.textContent).not.toContain("Cover received");
+  });
+
+  it("cancelling the cover request sends nothing, and a failed lookup says why", async () => {
+    const first = engine({ planRequests: [], planNotes: [] });
+    await start(first.bridge);
+    await flush();
+    await chooseNames();
+    click("Get the cover now");
+    await flush();
+    click("Cancel");
+    await flush();
+    expect(first.asked.map((r) => r["type"])).not.toContain("fetch_cover");
+    expect(document.getElementById("cover-lookup")!.textContent).toContain("Get the cover now");
+
+    const second = engine({ planRequests: [], planNotes: [], coverFetch: { error: "offline" } });
+    await start(second.bridge);
+    await flush();
+    await chooseNames();
+    click("Get the cover now");
+    await flush();
+    click("Send this request");
+    await flush();
+    expect(document.getElementById("status")!.textContent).toContain("offline");
+    expect(document.querySelector("#cover-lookup img")).toBeNull();
   });
 
   it("shows the picture that came back as soon as the cover step is done, with a plain line saying so", async () => {

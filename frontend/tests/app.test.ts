@@ -147,9 +147,10 @@ describe("the page flow", () => {
     await flush();
     const types = asked.map((r) => r["type"]);
     expect(types).toEqual([
-      "list_drives", "read_disc", "get_cover", "plan_rip", "get_profiles", "get_settings",
+      "list_drives", "read_disc", "get_cover", "plan_cover", "plan_rip", "get_profiles", "get_settings",
     ]);
     expect(types).not.toContain("lookup");
+    expect(types).not.toContain("fetch_cover");
     expect(document.getElementById("names")!.textContent).toContain("online");
   });
 

@@ -145,3 +145,7 @@ Shown: the running release window answers WM_GETICON with a non-empty small icon
 ## Cover shown when the lookup succeeds (2026-11-07)
 
 Shown: page tests with a fake engine (the picture appears in the progress panel when the cover step reports done and the engine hands over a picture; nothing when the step is skipped or failed or when there is no picture). Not shown: the panel in the real window (layout and size), and a live Cover Art Archive request through the window.
+
+## Separate cover lookup (2026-11-07)
+
+Shown: engine tests (the protocol refuses fetch_cover without confirmed:true, plan_cover sends nothing, a saved cover means no request, the shared cover code uses a cover already in the folder without asking); page tests with a fake engine (offer after names, plan shown first, request only after Send, picture and label shown at once, already-saved cover shown without a request, no-cover and failure wording, cancel sends nothing); the real window starts and reads the disc with the new page. Not shown: a live Cover Art Archive request through the window (needs the owner's approval of the request), the panel and its layout in the real window, a rip that reuses a cover fetched this way.

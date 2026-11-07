@@ -8,6 +8,8 @@ import {
   Bridge,
   type CandidateView,
   type ChosenView,
+  type CoverFetchView,
+  type CoverPlanView,
   type DiscView,
   type DriveView,
   type PlanView,
@@ -18,6 +20,7 @@ import {
 } from "./bridge";
 import { DiscArt, overallFraction } from "./screens/art";
 import { estimateSentence } from "./screens/timing";
+import { renderCoverOffer, renderCoverPlan, renderCoverResult } from "./screens/cover";
 import { renderDisc, renderDrives } from "./screens/disc";
 import { renderProfiles } from "./screens/profile";
 import {
@@ -54,6 +57,15 @@ export async function start(bridge: Bridge): Promise<void> {
   const drivesBox = byId("drives");
   const discBox = byId("disc");
   const namesBox = byId("names");
+  // The cover lookup sits under the names. A page without the element gets one made for it.
+  const coverBox =
+    document.getElementById("cover-lookup") ??
+    (() => {
+      const made = document.createElement("div");
+      made.id = "cover-lookup";
+      namesBox.insertAdjacentElement("afterend", made);
+      return made;
+    })();
   const settingsBox = byId("settings");
   const profileBox = byId("profile");
   const ripBox = byId("rip");
@@ -118,9 +130,81 @@ export async function start(bridge: Bridge): Promise<void> {
     try {
       const chosen = await bridge.request<ChosenView>("choose_names", { drive: letter, index });
       renderChosen(namesBox, chosen);
+      offerCover(letter);
       say("Names kept as a draft for the rip.");
     } catch (e) {
       say(message(e));
+    }
+  }
+
+  // ---- the cover, asked for on its own: seen before any rip, sent only after confirmation ----
+
+  function offerCover(letter: string): void {
+    renderCoverOffer(coverBox, () => void showCoverPlan(letter));
+  }
+
+  /**
+   * When a disc is read: sends nothing. If names are already chosen the offer appears at once,
+   * and a cover saved earlier is shown without any request.
+   */
+  async function probeCover(letter: string): Promise<void> {
+    try {
+      const plan = await bridge.request<CoverPlanView>("plan_cover", { drive: letter });
+      if (plan.have_cover) {
+        await showSavedCover(letter, plan);
+      } else if (plan.requests.length > 0) {
+        offerCover(letter);
+      }
+    } catch {
+      // The offer simply does not appear; the rip and its own cover option still work.
+    }
+  }
+
+  async function showSavedCover(letter: string, plan: CoverPlanView): Promise<void> {
+    await refreshCover(letter);
+    renderCoverResult(
+      coverBox,
+      { state: "already_saved", detail: plan.notes.join(" "), data_url: coverUrl },
+      () => offerCover(letter),
+    );
+  }
+
+  async function showCoverPlan(letter: string): Promise<void> {
+    try {
+      const plan = await bridge.request<CoverPlanView>("plan_cover", { drive: letter });
+      if (plan.have_cover) {
+        await showSavedCover(letter, plan);
+        return;
+      }
+      renderCoverPlan(
+        coverBox,
+        plan,
+        () => void fetchCover(letter),
+        () => offerCover(letter),
+      );
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function fetchCover(letter: string): Promise<void> {
+    say("Asking the Cover Art Archive ...");
+    try {
+      const result = await bridge.request<CoverFetchView>("fetch_cover", {
+        drive: letter,
+        confirmed: true,
+      });
+      coverUrl = result.data_url;
+      art.setCover(result.data_url);
+      renderCoverResult(coverBox, result, () => offerCover(letter));
+      say(
+        result.state === "none"
+          ? "The Cover Art Archive has no front cover for this release."
+          : "The cover is here.",
+      );
+    } catch (e) {
+      say(message(e));
+      offerCover(letter);
     }
   }
 
@@ -264,6 +348,7 @@ export async function start(bridge: Bridge): Promise<void> {
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
     namesBox.replaceChildren();
+    coverBox.replaceChildren();
     ripBox.replaceChildren();
     estimateBox.textContent = "";
     coverUrl = null;
@@ -272,6 +357,7 @@ export async function start(bridge: Bridge): Promise<void> {
       const disc = await bridge.request<DiscView>("read_disc", { drive: letter });
       audioTracks = disc.tracks.filter((t) => t.is_audio).length;
       void refreshCover(letter);
+      if (disc.state !== "data") void probeCover(letter);
       renderDisc(discBox, disc);
       say(`Read the disc in ${letter}:.`);
       if (disc.state !== "data") offerLookup(letter);

@@ -193,7 +193,15 @@ form button[type="submit"] { margin-top: 14px; }
   border-radius: 10px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
-.cover-panel p { margin: 0; }
+.cover-panel p { margin: 0 0 6px; }
+.cover-panel .cover-lookup-image {
+  width: 200px;
+  height: 200px;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+@media (max-width: 520px) { .cover-panel { flex-direction: column; align-items: flex-start; } }
 button.profile-rebuild { display: block; margin-top: 26px; }
 
 .drive-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
