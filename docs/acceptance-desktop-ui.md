@@ -74,7 +74,7 @@ Spec: `SPEC-desktop-ui.md`. Filled in task by task; criteria not yet reachable s
 ## Not demonstrated, and known gaps (U5)
 - **No clean machine.** The check was a fresh folder and a fresh settings profile on the development machine, which has Node, Rust and the WebView2 runtime installed. Success criterion 2 (starts on a clean Windows 11 machine with nothing installed but the app) is **not demonstrated**, and a clean Windows 10 machine was not tried.
 - **The missing-runtime path was not exercised.** The start-up error text and file are tested, but no machine without WebView2 was available to show that the window really fails there and that Notepad opens the message.
-- The package is **not code-signed**; Windows may show a SmartScreen warning. No icon or version resource is embedded in the executables (that needs a resource tool, a further dependency).
+- The package is **not code-signed**; Windows may show a SmartScreen warning. `flacripper.exe` carries the record icon as a resource (since 2026-11-07); no version resource is embedded.
 - Settings polish was limited to what U3 built (output folder and contact as text fields with validation messages). There is no folder-picker dialog (it needs native dialog code); the output folder is typed.
 - No installer; the package is a folder and a zip, as the spec's first version said.
 - The CD-Text and metadata-file sources of names and an explicit overwrite choice, listed as planned in the protocol doc, are not built.
@@ -140,7 +140,7 @@ Request: when the application runs the first time it builds a profile of the CD 
 
 ## Window icon (2026-11-07)
 
-Shown: the running release window answers WM_GETICON with a non-empty small icon (title bar) and big icon (task bar, Alt+Tab); an enlarged render of the pixels was looked at (record, warm label, spindle hole, readable at 16, 32 and 48 px). Not shown: the icon in a screenshot of the real title bar and task bar; the .exe file icon in Explorer (not set, needs a resource embedded at build time).
+Shown: the running release window answers WM_GETICON with a non-empty small icon (title bar) and big icon (task bar, Alt+Tab); an enlarged render of the pixels was looked at (record, warm label, spindle hole, readable at 16, 32 and 48 px). Not shown: the icon in a screenshot of the real title bar and task bar; the .exe file icon: since 2026-11-07 it is embedded (`winresource`), and the icon Windows extracts from the release `flacripper.exe` was looked at (the record, 32 px); not looked at in a real pinned task bar button or the Start menu.
 
 ## Cover shown when the lookup succeeds (2026-11-07)
 

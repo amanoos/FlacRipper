@@ -15,3 +15,6 @@ wry = "0.57.1"
 [[bin]]
 name = "flacripper"
 path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1.34"

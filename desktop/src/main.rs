@@ -10,6 +10,7 @@
 
 mod assets;
 mod icon;
+mod icon_pixels;
 mod startup;
 
 use std::borrow::Cow;
