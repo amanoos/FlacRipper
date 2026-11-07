@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod icon;
 mod startup;
 
 use std::borrow::Cow;
@@ -19,6 +20,7 @@ use app_core::ipc::{handle_with, DriveBackend, Emit};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::WindowBuilder;
 use wry::http::{header, Response, StatusCode};
 use wry::WebViewBuilder;
@@ -79,6 +81,8 @@ fn main() {
     let window = WindowBuilder::new()
         .with_title(format!("FlacRipper {}", env!("CARGO_PKG_VERSION")))
         .with_inner_size(LogicalSize::new(900.0, 720.0))
+        .with_window_icon(icon::window_icon())
+        .with_taskbar_icon(icon::window_icon())
         .build(&event_loop)
         .unwrap_or_else(|e| startup::fail("The window", &e.to_string(), false));
 

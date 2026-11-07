@@ -41,6 +41,9 @@ The release build has no console. If the window or the WebView2 runtime cannot s
 ## The look
 "Vinyl and light": dark by default, light when the system asks, an amber-to-coral accent, numbered step cards, and a record graphic that shows the album cover on its label once there is one. The record turns only while a rip is running, and the ring around it fills with the engine's real progress. Motion is switched off for people who ask for reduced motion, and colour never carries a verdict about a rip. The cover is decoration: the engine hands the page the picture stored for the disc in the chosen drive (`get_cover`) and the page shows it only if it is an inline PNG or JPEG.
 
+## The window icon
+A vinyl record with an amber-to-coral label, in the same colours as the page, drawn in code (`desktop/src/icon.rs`, no image file and no extra library) and given to Windows as both the window icon (title bar) and the task bar icon (also Alt+Tab). The icon of the `.exe` file itself in Explorer, a shortcut or the Start menu is a separate resource embedded at build time and is not set yet.
+
 ## Portable layout (2026-11-06)
 The program keeps every file it makes in the folder that holds `flacripper.exe` (found from the executable's own path, not the process's current directory, so a shortcut's "start in" cannot move the files). Nothing is written to `%APPDATA%`, `%LOCALAPPDATA%` or the registry, and nothing is passed on the command line.
 
