@@ -34,3 +34,5 @@ Cover images are usually copyrighted artwork uploaded by MusicBrainz editors. Th
 
 ## Not done
 No back covers, booklets or other image types, no thumbnail files, no cover written by `rip` itself, no embedding into FLAC files that already exist, no search by text when a release ID is missing.
+
+A progressive JPEG is flagged (in `cover-check`, `cover-fetch`, the rip text, the window's cover step and the log note) because some players, Sony Walkmans among them, show only baseline JPEGs. It is embedded unchanged; nothing is converted.

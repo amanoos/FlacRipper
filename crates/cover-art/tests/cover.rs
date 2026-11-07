@@ -31,6 +31,43 @@ fn jpeg(width: u16, height: u16) -> Vec<u8> {
     b
 }
 
+/// The same picture header, but coded as a progressive JPEG (start-of-frame type 2).
+fn progressive_jpeg(width: u16, height: u16) -> Vec<u8> {
+    let mut b = jpeg(width, height);
+    b[3] = 0xC2;
+    b
+}
+
+#[test]
+fn a_baseline_jpeg_and_a_png_are_not_progressive_and_a_progressive_jpeg_is() {
+    assert!(!check_image(&jpeg(500, 480)).unwrap().progressive);
+    assert!(!check_image(&png(500, 500)).unwrap().progressive);
+    assert!(
+        check_image(&progressive_jpeg(500, 480))
+            .unwrap()
+            .progressive
+    );
+}
+
+#[test]
+fn a_comment_or_app_segment_before_the_frame_does_not_hide_the_frame_type() {
+    // SOI, an APP0 segment of 4 bytes, then the progressive frame header.
+    let mut b = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+    b.extend_from_slice(&progressive_jpeg(300, 300)[2..]);
+    assert!(check_image(&b).unwrap().progressive);
+    let mut c = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+    c.extend_from_slice(&jpeg(300, 300)[2..]);
+    assert!(!check_image(&c).unwrap().progressive);
+}
+
+#[test]
+fn the_progressive_note_names_the_risk_without_calling_the_picture_bad() {
+    let note = cover_art::PROGRESSIVE_JPEG_NOTE;
+    assert!(note.contains("progressive"));
+    assert!(note.contains("baseline"));
+    assert!(!note.to_lowercase().contains("corrupt"));
+}
+
 #[test]
 fn the_front_url_names_the_release_and_the_size() {
     let base = format!("https://coverartarchive.org/release/{RELEASE}/front");

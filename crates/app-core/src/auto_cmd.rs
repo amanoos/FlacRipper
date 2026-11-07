@@ -372,11 +372,20 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
                     }
                 }
                 ctx.cover = Some(final_path.clone());
+                let progressive = fs::read(&final_path)
+                    .ok()
+                    .and_then(|b| cover_art::check_image(&b).ok())
+                    .is_some_and(|i| i.progressive);
                 done(
                     format!(
                         "saved {}; it is someone's artwork for the release you chose, not a \
-                         check of your disc",
-                        final_path.display()
+                         check of your disc{}",
+                        final_path.display(),
+                        if progressive {
+                            format!("; note: {}", cover_art::PROGRESSIVE_JPEG_NOTE)
+                        } else {
+                            String::new()
+                        }
                     ),
                     vec![name_of(&final_path)],
                 )
@@ -1248,6 +1257,59 @@ mod tests {
         assert!(out.text.contains("handled by the caller"), "{}", out.text);
         assert!(!album_path(&dir, &tag()).exists());
         assert_eq!(spy.rips.get(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_progressive_jpeg_cover_is_saved_and_its_step_says_some_players_may_not_show_it() {
+        let dir = scratch();
+        let meta = dir.join("m.json");
+        fs::write(
+            &meta,
+            r#"{"title":"Album","artist":"Band",
+            "musicbrainz_release_id":"ad96923b-54ba-353a-9c22-7703743dbfaf",
+            "tracks":[{"number":1,"title":"One"}]}"#,
+        )
+        .unwrap();
+        let mut jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x11, 8, 0x01, 0xF4, 0x01, 0xF4,
+        ];
+        jpeg.extend_from_slice(&[3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 0xFF, 0xD9]);
+        let spy = Spy::default();
+        let fakes = Fakes {
+            cover: Some(Outcome::Image {
+                bytes: jpeg.clone(),
+                final_url: "https://archive.org/x.jpg".to_string(),
+                hops: 1,
+            }),
+            ..Fakes::default()
+        };
+        let a = AutoArgs {
+            online: true,
+            contact: None,
+            metadata: Some(meta),
+            no_subchannel: true,
+            ..args(&dir)
+        };
+        let out = run_with(a, ports(&spy, &dir, fakes)).unwrap();
+        let cover_step = out
+            .summary
+            .expect("tracks were ripped")
+            .steps
+            .into_iter()
+            .find(|s| s.name == "cover")
+            .expect("a cover step");
+        assert_eq!(cover_step.outcome, "done", "{}", out.text);
+        assert!(
+            cover_step.detail.contains("progressive JPEG"),
+            "{}",
+            cover_step.detail
+        );
+        assert!(
+            cover_step.detail.contains("someone's artwork"),
+            "{}",
+            cover_step.detail
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

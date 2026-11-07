@@ -112,6 +112,49 @@ pub struct ImageInfo {
     pub height: u32,
     pub color_depth: u32,
     pub bytes: usize,
+    /// A JPEG coded progressively (start-of-frame type 2). Some players show only baseline JPEGs.
+    pub progressive: bool,
+}
+
+/// What to say about a progressive JPEG. It is a warning about some players, not a verdict on the
+/// picture: the file is valid and the tool embeds it as it is.
+pub const PROGRESSIVE_JPEG_NOTE: &str = "this is a progressive JPEG; some players (Sony Walkman \
+     models among them) show only baseline JPEGs, so the artwork may not appear on them";
+
+/// Whether `bytes` are a JPEG whose frame header is progressive. Walks the segments up to the
+/// frame header; anything it cannot read is "not progressive" (the picture was already checked).
+fn is_progressive_jpeg(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    let mut i = 2;
+    while i + 3 < bytes.len() {
+        if bytes[i] != 0xFF {
+            return false;
+        }
+        let marker = bytes[i + 1];
+        match marker {
+            0xFF => {
+                i += 1; // fill byte
+                continue;
+            }
+            0x01 | 0xD0..=0xD7 => {
+                i += 2; // markers without a length
+                continue;
+            }
+            0xC2 | 0xC6 | 0xCA | 0xCE => return true,
+            0xC0 | 0xC1 | 0xC3 | 0xC5 | 0xC7 | 0xC9 | 0xCB | 0xCD | 0xCF | 0xDA | 0xD9 => {
+                return false;
+            }
+            _ => {}
+        }
+        let len = usize::from(bytes[i + 2]) << 8 | usize::from(bytes[i + 3]);
+        if len < 2 {
+            return false;
+        }
+        i += 2 + len;
+    }
+    false
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -148,5 +191,6 @@ pub fn check_image(bytes: &[u8]) -> Result<ImageInfo, ImageError> {
         height: picture.height,
         color_depth: picture.color_depth,
         bytes: bytes.len(),
+        progressive: is_progressive_jpeg(bytes),
     })
 }

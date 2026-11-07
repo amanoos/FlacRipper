@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use cover_art::{check_image, front_url, ImageInfo, Size};
+use cover_art::{check_image, front_url, ImageInfo, Size, PROGRESSIVE_JPEG_NOTE};
 use cover_art_fetch::{fetch_front, Limits, Outcome};
 use metadata::sha256_hex;
 use musicbrainz_fetch::Contact;
@@ -52,9 +52,26 @@ pub fn record(cover: &CoverImage) -> CoverRecord {
         bytes: cover.info.bytes as u64,
         embedded: true,
         source: "user_supplied_file".to_string(),
-        note: "decoration only: the picture says nothing about the rip or the disc, and the log \
-               cannot know where the file came from"
-            .to_string(),
+        note: {
+            let mut note = "decoration only: the picture says nothing about the rip or the disc, \
+                            and the log cannot know where the file came from"
+                .to_string();
+            if cover.info.progressive {
+                note.push_str("; ");
+                note.push_str(PROGRESSIVE_JPEG_NOTE);
+            }
+            note
+        },
+    }
+}
+
+/// The sentence added to a check or a fetch when the picture is a progressive JPEG; empty
+/// otherwise. The picture is still embedded exactly as it is.
+fn progressive_line(info: &ImageInfo) -> String {
+    if info.progressive {
+        format!("Note: {PROGRESSIVE_JPEG_NOTE}. It will still be embedded as it is.\n")
+    } else {
+        String::new()
     }
 }
 
@@ -64,13 +81,14 @@ pub fn run_check(path: &Path) -> Result<String, Failure> {
     let cover = load(path)?;
     Ok(format!(
         "{}: {} {}x{}, {} bytes, SHA-256 {}\nrip --cover would store it as the front cover of every \
-         FLAC file. No network request was made.\n",
+         FLAC file. No network request was made.\n{}",
         cover.file,
         cover.info.media_type,
         cover.info.width,
         cover.info.height,
         cover.info.bytes,
-        cover.sha256
+        cover.sha256,
+        progressive_line(&cover.info)
     ))
 }
 
@@ -157,13 +175,14 @@ pub fn fetch(
     Ok(format!(
         "Saved {} ({} {}x{}, {} bytes) from {final_url}.\nLook at it: the Archive's picture is \
          someone's artwork for a release you chose, not a check of your disc. Then \
-         `discovery rip ... --flac --cover {}`.\n",
+         `discovery rip ... --flac --cover {}`.\n{}",
         args.out.display(),
         info.media_type,
         info.width,
         info.height,
         info.bytes,
-        args.out.display()
+        args.out.display(),
+        progressive_line(&info)
     ))
 }
 
@@ -236,6 +255,70 @@ mod tests {
         fs::write(dir.join("c.jpg"), b"not a picture").unwrap();
         assert!(run_check(&dir.join("c.jpg")).is_err());
         assert!(run_check(&dir.join("missing.png")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn jpeg(width: u16, height: u16, progressive: bool) -> Vec<u8> {
+        let mut b = vec![
+            0xFF,
+            0xD8,
+            0xFF,
+            if progressive { 0xC2 } else { 0xC0 },
+            0x00,
+            0x11,
+            8,
+        ];
+        b.extend_from_slice(&height.to_be_bytes());
+        b.extend_from_slice(&width.to_be_bytes());
+        b.extend_from_slice(&[3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+        b.extend_from_slice(&[0xFF, 0xD9]);
+        b
+    }
+
+    #[test]
+    fn a_progressive_jpeg_is_flagged_in_the_check_and_the_record_and_a_baseline_one_is_not() {
+        let dir = scratch("jpegflags");
+        fs::write(dir.join("p.jpg"), jpeg(500, 500, true)).unwrap();
+        fs::write(dir.join("b.jpg"), jpeg(500, 500, false)).unwrap();
+        let text = run_check(&dir.join("p.jpg")).unwrap();
+        assert!(text.contains("progressive JPEG"), "{text}");
+        assert!(text.contains("still be embedded"), "{text}");
+        let r = record(&load(&dir.join("p.jpg")).unwrap());
+        assert!(r.note.contains("progressive JPEG"), "{}", r.note);
+        assert!(
+            r.note.contains("decoration"),
+            "the log must still call it decoration"
+        );
+        assert!(r.embedded, "the picture is embedded as it is");
+        let text = run_check(&dir.join("b.jpg")).unwrap();
+        assert!(!text.contains("progressive"), "{text}");
+        let r = record(&load(&dir.join("b.jpg")).unwrap());
+        assert!(!r.note.contains("progressive"), "{}", r.note);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fetched_progressive_jpeg_is_saved_and_the_warning_is_in_the_text() {
+        let dir = scratch("fetchjpegflags");
+        let a = FetchArgs {
+            out: dir.join("cover.jpg"),
+            ..args(&dir, Some(RELEASE))
+        };
+        let image = jpeg(500, 500, true);
+        let text = fetch(&a, &mut |_, _| {
+            Ok(Outcome::Image {
+                bytes: image.clone(),
+                final_url: "https://archive.org/x.jpg".to_string(),
+                hops: 1,
+            })
+        })
+        .unwrap();
+        assert!(text.contains("progressive JPEG"), "{text}");
+        assert_eq!(
+            fs::read(dir.join("cover.jpg")).unwrap(),
+            image,
+            "saved unchanged"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

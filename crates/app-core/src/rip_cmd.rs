@@ -1224,6 +1224,9 @@ pub fn render_outcome(outcome: &RipOutcome) -> String {
 ",
             c.file, c.media_type, c.width, c.height
         ));
+        if c.note.contains(cover_art::PROGRESSIVE_JPEG_NOTE) {
+            text.push_str(&format!("Note: {}.\n", cover_art::PROGRESSIVE_JPEG_NOTE));
+        }
     }
     if let (true, Some(v)) = (
         log.offset.validated_for_physical_drive,
