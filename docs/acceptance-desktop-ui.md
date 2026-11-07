@@ -141,3 +141,7 @@ Request: when the application runs the first time it builds a profile of the CD 
 ## Window icon (2026-11-07)
 
 Shown: the running release window answers WM_GETICON with a non-empty small icon (title bar) and big icon (task bar, Alt+Tab); an enlarged render of the pixels was looked at (record, warm label, spindle hole, readable at 16, 32 and 48 px). Not shown: the icon in a screenshot of the real title bar and task bar; the .exe file icon in Explorer (not set, needs a resource embedded at build time).
+
+## Cover shown when the lookup succeeds (2026-11-07)
+
+Shown: page tests with a fake engine (the picture appears in the progress panel when the cover step reports done and the engine hands over a picture; nothing when the step is skipped or failed or when there is no picture). Not shown: the panel in the real window (layout and size), and a live Cover Art Archive request through the window.

@@ -250,7 +250,8 @@ export async function start(bridge: Bridge): Promise<void> {
         progress?.setOverall(fraction);
       }
       if (event.event === "step" && event.name === "cover" && event.state === "done" && selected) {
-        void refreshCover(selected);
+        const view = progress;
+        void refreshCover(selected).then(() => view?.showCover(coverUrl));
       }
       progress?.handle(event);
     }

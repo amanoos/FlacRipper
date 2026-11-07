@@ -328,6 +328,49 @@ describe("the rip flow", () => {
     expect(asked.filter((r) => r["type"] === "get_cover").length).toBe(before + 1);
   });
 
+  it("shows the picture that came back as soon as the cover step is done, with a plain line saying so", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    expect(document.querySelector("#progress img.cover-received")).toBeNull();
+    push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
+    await flush();
+    const img = document.querySelector("#progress img.cover-received") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(PNG);
+    expect(img.getAttribute("alt")).toBe("Front cover received from the Cover Art Archive");
+    expect(document.querySelector("#progress .cover-panel")!.textContent).toContain(
+      "Cover received from the Cover Art Archive",
+    );
+  });
+
+  it("shows no received-cover panel when the cover step was skipped or failed", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], cover: PNG });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { event: "step", name: "cover", state: "skipped", detail: "no front cover" });
+    push(bridge, { event: "step", name: "cover", state: "failed", detail: "offline" });
+    await flush();
+    expect(document.querySelector("#progress .cover-panel")).toBeNull();
+  });
+
+  it("shows no received-cover panel when the engine has no picture to hand over", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], cover: null });
+    await start(bridge);
+    await flush();
+    (document.getElementById("opt-cover") as HTMLInputElement).checked = false;
+    submitRip();
+    await flush();
+    push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
+    await flush();
+    expect(document.querySelector("#progress .cover-panel")).toBeNull();
+  });
+
   // ---- how long it will take ----
 
   const ESTIMATE = {

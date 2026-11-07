@@ -114,6 +114,7 @@ export class ProgressView {
   private readonly stepLine = el("p", "", { class: "note", role: "status" });
   private readonly overall = el("p", "Overall: 0%", { class: "overall" });
   private readonly timing: TimingPanel;
+  private readonly coverBox = el("div", undefined, { class: "cover-box" });
 
   constructor(into: HTMLElement, onCancel: () => void) {
     const timingBox = el("div", undefined, { class: "timing-box" });
@@ -122,6 +123,7 @@ export class ProgressView {
       el("h3", "Ripping"),
       this.overall,
       timingBox,
+      this.coverBox,
       this.list,
       this.stepLine,
       button("Cancel the rip", onCancel),
@@ -132,6 +134,26 @@ export class ProgressView {
   setOverall(fraction: number): void {
     const f = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
     this.overall.textContent = `Overall: ${Math.floor(f * 100)}%`;
+  }
+
+  /**
+   * The front cover that came back from the lookup, shown with a plain line saying so. Called only
+   * after the engine's cover step finished and handed over a picture; anything that is not an
+   * inline picture shows nothing.
+   */
+  showCover(url: string | null): void {
+    if (!isInlinePicture(url)) {
+      this.coverBox.replaceChildren();
+      return;
+    }
+    const img = el("img", undefined, {
+      class: "cover-received",
+      alt: "Front cover received from the Cover Art Archive",
+    });
+    img.setAttribute("src", url);
+    const panel = el("div", undefined, { class: "cover-panel" });
+    panel.append(img, el("p", "Cover received from the Cover Art Archive.", { class: "note" }));
+    this.coverBox.replaceChildren(panel);
   }
 
   handle(event: JobEvent): void {
