@@ -45,6 +45,10 @@ Where things go
                  and summary all go in that folder.
   Your settings: settings.json in this folder (the output folder and, if you enter one, your
                  own contact), made the first time you save a setting
+  Your drives:   drives.json in this folder, built the first time you start the program: for
+                 each optical drive, what it says about itself and whether it can be used. You
+                 can set a read offset for a drive under "Your drives"; it is applied when you
+                 rip with that drive. Use "Build the profile again" after a new drive is fitted.
   Speed history: history.json in this folder (numbers only), used for the time estimate
   Window cache:  the WebView2Data folder in this folder
   Error reports: error.txt in this folder, only if the program cannot start

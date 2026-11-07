@@ -20,6 +20,7 @@ pub mod musicbrainz_cmd;
 pub mod names;
 pub mod portable;
 pub mod probe;
+pub mod profile;
 pub mod read_test;
 pub mod report_cmd;
 pub mod rip_cmd;

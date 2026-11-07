@@ -11,6 +11,7 @@ import {
   type DiscView,
   type DriveView,
   type PlanView,
+  type ProfilesView,
   type RipOptions,
   type RipPlanView,
   type SettingsView,
@@ -18,6 +19,7 @@ import {
 import { DiscArt, overallFraction } from "./screens/art";
 import { estimateSentence } from "./screens/timing";
 import { renderDisc, renderDrives } from "./screens/disc";
+import { renderProfiles } from "./screens/profile";
 import {
   ProgressView,
   renderResult,
@@ -53,6 +55,7 @@ export async function start(bridge: Bridge): Promise<void> {
   const discBox = byId("disc");
   const namesBox = byId("names");
   const settingsBox = byId("settings");
+  const profileBox = byId("profile");
   const ripBox = byId("rip");
   const progressBox = byId("progress");
   const resultBox = byId("result");
@@ -321,8 +324,46 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- the drive profile ----
+  // The engine builds it the first time the program runs; the page only asks for it and shows it.
+
+  function showProfiles(view: ProfilesView): void {
+    renderProfiles(profileBox, view.drives, {
+      onSetOffset: (key, samples) => void changeOffset(key, samples),
+      onBadOffset: () => say("Enter a whole number of samples, or leave the field empty."),
+      onRebuild: () => void rebuildProfiles(),
+    });
+  }
+
+  async function loadProfiles(): Promise<void> {
+    try {
+      showProfiles(await bridge.request<ProfilesView>("get_profiles"));
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function rebuildProfiles(): Promise<void> {
+    try {
+      showProfiles(await bridge.request<ProfilesView>("rebuild_profiles"));
+      say("The drive profile was built again.");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function changeOffset(key: string, samples: number | null): Promise<void> {
+    try {
+      showProfiles(await bridge.request<ProfilesView>("set_offset", { key, samples }));
+      say(samples === null ? "The offset was cleared." : "The offset was saved.");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
   byId("refresh").addEventListener("click", () => void refresh());
   await refresh();
+  await loadProfiles();
   await showSettings();
 }
 

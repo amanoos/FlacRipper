@@ -29,6 +29,9 @@ function engine(setup: Setup) {
       const table: Record<string, unknown> = {
         list_drives: { drives: [{ letter: "G", vendor: "ACME", product: "CD", revision: "1" }] },
         read_disc: disc,
+        get_profiles: { drives: [profile] },
+        rebuild_profiles: { drives: [profile] },
+        set_offset: { drives: [{ ...profile, offset: 6 }] },
         get_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
         plan_rip: {
           estimate: setup.estimate ?? null,
@@ -71,6 +74,22 @@ const submitRip = () =>
 const push = (bridge: Bridge, event: Record<string, unknown>) =>
   bridge.receive(JSON.stringify({ v: 1, ...event }));
 
+const profile = {
+  key: "ACME|CD|1",
+  vendor: "ACME",
+  product: "CD",
+  revision: "1",
+  letter: "G",
+  profiled_utc: "2026-11-06T20:00:00Z",
+  usable: true,
+  reasons: [],
+  advertised: { cd_da_commands: true, c2_pointers: false, stream_accurate: false, cd_text: null, profiles: ["CD-ROM"] },
+  disc_check: { status: "pending", detail: "no disc has been in this drive since the profile was made" },
+  offset: null,
+  offset_validated: false,
+  offset_note: "no offset applied (the drive's native alignment)",
+};
+
 const finished = {
   event: "finished",
   took_seconds: 702,
@@ -100,7 +119,7 @@ const finished = {
 beforeEach(() => {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
-    <div id="names"></div><div id="settings"></div><p id="status"></p>
+    <div id="names"></div><div id="settings"></div><div id="profile"></div><p id="status"></p>
     <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 });
 

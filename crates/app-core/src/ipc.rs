@@ -7,8 +7,9 @@
 //! cannot.
 //!
 //! Protocol version 1: `list_drives`, `read_disc`, `get_settings`, `set_settings`, `plan_lookup`,
-//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder` and `get_cover`; and the events a
-//! running job pushes to the page. See `docs/ipc-protocol.md`.
+//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder`, `get_cover`,
+//! `get_profiles`, `rebuild_profiles` and `set_offset`; and the events a running job pushes to the
+//! page. See `docs/ipc-protocol.md`.
 
 use drive_discovery::Toc;
 use musicbrainz::Candidate;
@@ -23,6 +24,7 @@ use crate::events::{Event, EventSink};
 use crate::jobs::{throttled, JobRunner};
 use crate::live_eta::{EtaTracker, LiveEta};
 use crate::names;
+use crate::profile::{self, DiscCheck, ProfileStore, Profiles};
 use crate::settings::{Settings, SettingsStore, Update};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -215,6 +217,52 @@ pub trait Backend {
     fn list_drives(&self) -> Vec<DriveView>;
     /// The disc in the drive, or why there is none to describe (no disc, not ready, ...).
     fn read_disc(&self, letter: char) -> Result<DiscView, String>;
+    /// The profile of the optical drives. The first time (nothing saved yet) it is built from
+    /// what each drive reports about itself and saved; later it is read, a drive that is new is
+    /// added, and a drive waiting for its disc check gets it when a disc is in it.
+    fn profiles(&self) -> Result<Profiles, String>;
+    /// Build every drive's profile again, keeping each drive's offset and finished disc check.
+    fn rebuild_profiles(&self) -> Result<Profiles, String>;
+    /// Set (or clear, with `None`) the read offset used when ripping with this drive.
+    fn set_drive_offset(&self, key: &str, samples: Option<i32>) -> Result<Profiles, String>;
+}
+
+/// The profiles as the page gets them: every fact as the profile holds it, and the offset in
+/// plain words (whether a recorded measurement validates it comes from the same rule the rip uses).
+fn profiles_json(p: &Profiles) -> Value {
+    let drives: Vec<Value> = p
+        .drives
+        .iter()
+        .map(|d| {
+            let identity = (d.vendor.clone(), d.product.clone(), d.revision.clone());
+            let (_, validated, note) = auto_cmd::resolve_offset(d.offset, Some(&identity));
+            json!({
+                "key": d.key,
+                "vendor": d.vendor,
+                "product": d.product,
+                "revision": d.revision,
+                "letter": d.last_letter,
+                "profiled_utc": d.profiled_utc,
+                "usable": d.usable,
+                "reasons": d.reasons,
+                "advertised": {
+                    "cd_da_commands": d.advertised.cd_da_commands,
+                    "c2_pointers": d.advertised.c2_pointers,
+                    "stream_accurate": d.advertised.stream_accurate,
+                    "cd_text": d.advertised.cd_text,
+                    "profiles": d.advertised.profiles,
+                },
+                "disc_check": {
+                    "status": d.disc_check.status,
+                    "detail": d.disc_check.detail,
+                },
+                "offset": d.offset,
+                "offset_validated": validated,
+                "offset_note": note,
+            })
+        })
+        .collect();
+    json!({ "drives": drives })
 }
 
 fn drive_json(d: &DriveView) -> Value {
@@ -677,6 +725,47 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 Err(e) => reply_err(Some(id), &e),
             }
         }
+        "get_profiles" | "rebuild_profiles" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            let result = if kind == "get_profiles" {
+                backend.profiles()
+            } else {
+                backend.rebuild_profiles()
+            };
+            match result {
+                Ok(p) => reply_ok(id, profiles_json(&p)),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "set_offset" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "key", "samples"]) {
+                return reply_err(Some(id), &e);
+            }
+            let Some(key) = object.get("key").and_then(Value::as_str) else {
+                return reply_err(Some(id), "set_offset needs the drive's key as text");
+            };
+            let samples = match object.get("samples") {
+                Some(Value::Null) => None,
+                Some(v) => match v.as_i64().and_then(|n| i32::try_from(n).ok()) {
+                    Some(n) => Some(n),
+                    None => {
+                        return reply_err(Some(id), "samples must be a whole number or null");
+                    }
+                },
+                None => {
+                    return reply_err(
+                        Some(id),
+                        "set_offset needs samples: a whole number, or null for the drive's native alignment",
+                    );
+                }
+            };
+            match backend.set_drive_offset(key, samples) {
+                Ok(p) => reply_ok(id, profiles_json(&p)),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
         _ => reply_err(Some(id), "unknown request type"),
     }
 }
@@ -689,8 +778,17 @@ pub struct DriveBackend {
     runner: JobRunner,
     /// What earlier rips on each drive measured, for the estimate.
     history: History,
+    /// The profile of the optical drives (`drives.json`), built the first time the program runs.
+    profile_store: ProfileStore,
     /// The folder of the last finished rip, for the "open folder" button.
     last_dir: Arc<Mutex<Option<PathBuf>>>,
+}
+
+fn now_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    drive_characterization::format_utc(secs)
 }
 
 impl DriveBackend {
@@ -698,6 +796,23 @@ impl DriveBackend {
     pub fn with_history(mut self, history: History) -> Self {
         self.history = history;
         self
+    }
+
+    /// The same, with the drive profile kept in this file.
+    pub fn with_profile_store(mut self, store: ProfileStore) -> Self {
+        self.profile_store = store;
+        self
+    }
+
+    /// The read offset the person set for the drive with this letter, from its profile. A profile
+    /// that cannot be read does not stop a rip: the native alignment is used.
+    fn profile_offset(&self, letter: char) -> Option<i32> {
+        let key = self.drive_key(letter)?;
+        self.profile_store
+            .load()
+            .ok()
+            .flatten()
+            .and_then(|p| p.find(&key).and_then(|d| d.offset))
     }
 
     /// The drive's model and firmware as a history key, if it can be asked.
@@ -728,7 +843,54 @@ impl DriveBackend {
             store,
             runner: JobRunner::new(),
             history: History::standard(),
+            profile_store: ProfileStore::standard(),
             last_dir: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Every optical drive's profile, built now from what the drive reports about itself.
+    fn probe_all(&self) -> Vec<profile::DriveProfile> {
+        let now = now_utc();
+        mmc_transport::optical_drive_letters()
+            .into_iter()
+            .map(|letter| profile::probe_drive(letter, &now))
+            .collect()
+    }
+
+    /// Give each usable drive that is waiting for its disc check one, if a disc is in it now.
+    fn check_discs(&self, profiles: &mut Profiles) {
+        let letters = mmc_transport::optical_drive_letters();
+        for d in &mut profiles.drives {
+            let Some(letter) = d.last_letter.chars().next() else {
+                continue;
+            };
+            if d.disc_check.status != "pending"
+                || !d.usable
+                || !letters.contains(&letter)
+                || self.drive_key(letter).as_deref() != Some(d.key.as_str())
+            {
+                continue;
+            }
+            if let Ok(disc) = self.disc_of(letter) {
+                d.disc_check = DiscCheck {
+                    status: "toc_read".to_string(),
+                    detail: format!(
+                        "a disc was in the drive and its table of contents was read ({} audio \
+                         track{})",
+                        disc.audio_tracks.len(),
+                        if disc.audio_tracks.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        }
+                    ),
+                    checked_utc: Some(now_utc()),
+                };
+                // The check is a convenience: failing to record it must not break the window.
+                let _ = self
+                    .profile_store
+                    .record_disc_check(&d.key, d.disc_check.clone());
+            }
         }
     }
 
@@ -852,7 +1014,9 @@ impl Backend for DriveBackend {
             no_subchannel: !options.subchannel,
             no_cue: !options.cue,
             dry_run: false,
-            offset: None,
+            // The offset the person set for this drive in its profile; none means the drive's
+            // native alignment. `auto` says whether a recorded measurement validates it.
+            offset: self.profile_offset(options.drive),
             max_reads: 8,
             flac_level: options.flac_level,
             accuraterip_entry: None,
@@ -988,8 +1152,69 @@ impl Backend for DriveBackend {
             .toc
             .value
             .ok_or_else(|| format!("no table of contents: {}", info.toc.source))?;
-        let (_, _, note) = crate::auto_cmd::resolve_offset(None, identity.as_ref());
+        let (_, _, note) =
+            crate::auto_cmd::resolve_offset(self.profile_offset(letter), identity.as_ref());
         Ok(DiscView::from_toc(&toc, note))
+    }
+
+    fn profiles(&self) -> Result<Profiles, String> {
+        let mut profiles = match self.profile_store.load()? {
+            // The first run: nothing is saved, so build the profile of every drive now.
+            None => {
+                let built = profile::merge(None, self.probe_all());
+                self.profile_store.save(&built)?;
+                built
+            }
+            Some(saved) => {
+                // A drive that is new since the profile was made gets its own profile; a drive
+                // that changed its letter keeps its profile and the new letter.
+                let now = now_utc();
+                let mut fresh = Vec::new();
+                let mut moved: Vec<(String, char)> = Vec::new();
+                for letter in mmc_transport::optical_drive_letters() {
+                    if let Some(key) = self.drive_key(letter) {
+                        match saved.find(&key) {
+                            Some(d) if d.last_letter != letter.to_string() => {
+                                moved.push((key, letter));
+                            }
+                            Some(_) => {}
+                            None => fresh.push(profile::probe_drive(letter, &now)),
+                        }
+                    }
+                }
+                if fresh.is_empty() && moved.is_empty() {
+                    saved
+                } else {
+                    let mut merged = profile::merge(Some(&saved), fresh);
+                    for (key, letter) in moved {
+                        if let Some(d) = merged.drives.iter_mut().find(|d| d.key == key) {
+                            d.last_letter = letter.to_string();
+                        }
+                    }
+                    self.profile_store.save(&merged)?;
+                    merged
+                }
+            }
+        };
+        self.check_discs(&mut profiles);
+        Ok(profiles)
+    }
+
+    fn rebuild_profiles(&self) -> Result<Profiles, String> {
+        let old = self.profile_store.load()?;
+        let rebuilt = profile::merge(old.as_ref(), self.probe_all());
+        self.profile_store.save(&rebuilt)?;
+        let mut profiles = rebuilt;
+        self.check_discs(&mut profiles);
+        Ok(profiles)
+    }
+
+    fn set_drive_offset(&self, key: &str, samples: Option<i32>) -> Result<Profiles, String> {
+        // The profile is made on the first start; if it is somehow missing, make it first.
+        if self.profile_store.load()?.is_none() {
+            self.profiles()?;
+        }
+        self.profile_store.set_offset(key, samples)
     }
 }
 
@@ -1006,11 +1231,46 @@ mod tests {
         started: RefCell<Vec<JobOptions>>,
         cancels: Cell<u32>,
         cover: RefCell<Option<String>>,
+        profiles: RefCell<Profiles>,
+        /// How many times the profile was asked for, and how many times it was rebuilt.
+        profile_asks: Cell<u32>,
+        rebuilds: Cell<u32>,
+    }
+
+    fn fake_profile(
+        vendor: &str,
+        product: &str,
+        revision: &str,
+        letter: char,
+    ) -> profile::DriveProfile {
+        profile::build(profile::Facts {
+            letter,
+            identity: Some((vendor.into(), product.into(), revision.into())),
+            optical: true,
+            open_error: None,
+            advertised: profile::Advertised {
+                cd_da_commands: Some(true),
+                c2_pointers: Some(true),
+                stream_accurate: Some(false),
+                cd_text: Some(true),
+                profiles: vec!["CD-ROM".into()],
+            },
+            now_utc: "2026-11-06T20:00:00Z".into(),
+        })
     }
 
     impl Fake {
         fn new() -> Fake {
             Fake {
+                profile_asks: Cell::new(0),
+                rebuilds: Cell::new(0),
+                profiles: RefCell::new(Profiles {
+                    schema_version: profile::PROFILE_SCHEMA.into(),
+                    drives: vec![
+                        fake_profile("ACME", "CD 9000", "1.0", 'G'),
+                        fake_profile("hp HLDS", "DVDROM DUD1N", "MDM2", 'H'),
+                    ],
+                }),
                 lookups: Cell::new(0),
                 chosen: Cell::new(None),
                 started: RefCell::new(Vec::new()),
@@ -1117,6 +1377,27 @@ mod tests {
                 tracks: vec![(1, "One".into())],
             })
         }
+        fn profiles(&self) -> Result<Profiles, String> {
+            self.profile_asks.set(self.profile_asks.get() + 1);
+            Ok(self.profiles.borrow().clone())
+        }
+        fn rebuild_profiles(&self) -> Result<Profiles, String> {
+            self.rebuilds.set(self.rebuilds.get() + 1);
+            Ok(self.profiles.borrow().clone())
+        }
+        fn set_drive_offset(&self, key: &str, samples: Option<i32>) -> Result<Profiles, String> {
+            if samples.is_some_and(|n| n.abs() > profile::MAX_OFFSET_SAMPLES) {
+                return Err("an offset of that size is out of range".into());
+            }
+            let mut p = self.profiles.borrow_mut();
+            let d = p
+                .drives
+                .iter_mut()
+                .find(|d| d.key == key)
+                .ok_or_else(|| format!("no drive {key:?} in the profile"))?;
+            d.offset = samples;
+            Ok(p.clone())
+        }
         fn list_drives(&self) -> Vec<DriveView> {
             vec![DriveView {
                 letter: 'G',
@@ -1150,6 +1431,100 @@ mod tests {
 
     fn reply_with(fake: &Fake, text: &str) -> Value {
         serde_json::from_str(&handle(fake, text)).expect("a reply is always JSON")
+    }
+
+    fn dud1n_key() -> String {
+        estimate::drive_key("hp HLDS", "DVDROM DUD1N", "MDM2")
+    }
+
+    #[test]
+    fn get_profiles_returns_every_drive_with_what_it_advertised_and_no_extra_facts() {
+        let fake = Fake::new();
+        let r = reply_with(&fake, r#"{"v":1,"id":3,"type":"get_profiles"}"#);
+        assert_eq!(r["ok"], true, "{r}");
+        let drives = r["result"]["drives"].as_array().unwrap();
+        assert_eq!(drives.len(), 2);
+        let d = &drives[0];
+        assert_eq!(d["vendor"], "ACME");
+        assert_eq!(d["letter"], "G");
+        assert_eq!(d["usable"], true);
+        assert_eq!(d["reasons"].as_array().unwrap().len(), 0);
+        assert_eq!(d["advertised"]["cd_da_commands"], true);
+        assert_eq!(d["advertised"]["stream_accurate"], false);
+        assert_eq!(d["disc_check"]["status"], "pending");
+        assert_eq!(d["offset"], Value::Null);
+        assert_eq!(d["offset_validated"], false);
+        assert!(d["offset_note"]
+            .as_str()
+            .unwrap()
+            .contains("native alignment"));
+        assert_eq!(fake.profile_asks.get(), 1);
+        assert_eq!(fake.rebuilds.get(), 0, "asking must not rebuild");
+    }
+
+    #[test]
+    fn rebuild_profiles_asks_the_engine_to_rebuild() {
+        let fake = Fake::new();
+        let r = reply_with(&fake, r#"{"v":1,"id":3,"type":"rebuild_profiles"}"#);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(fake.rebuilds.get(), 1);
+    }
+
+    #[test]
+    fn an_offset_is_set_and_cleared_and_the_reply_says_whether_a_measurement_validates_it() {
+        let fake = Fake::new();
+        let key = dud1n_key();
+        let set = |samples: &str| {
+            reply_with(
+                &fake,
+                &format!(
+                    r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":{samples}}}"#
+                ),
+            )
+        };
+        let r = set("6");
+        assert_eq!(r["ok"], true, "{r}");
+        let d = &r["result"]["drives"][1];
+        assert_eq!(d["offset"], 6);
+        assert_eq!(
+            d["offset_validated"], true,
+            "the DUD1N's +6 has a recorded measurement"
+        );
+        let r = set("3");
+        assert_eq!(r["result"]["drives"][1]["offset"], 3);
+        assert_eq!(r["result"]["drives"][1]["offset_validated"], false);
+        assert!(r["result"]["drives"][1]["offset_note"]
+            .as_str()
+            .unwrap()
+            .contains("not validated"));
+        let r = set("null");
+        assert_eq!(r["result"]["drives"][1]["offset"], Value::Null);
+    }
+
+    #[test]
+    fn a_bad_offset_request_is_refused_and_changes_nothing() {
+        let fake = Fake::new();
+        let key = dud1n_key();
+        for text in [
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}"}}"#),
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":1.5}}"#),
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":"6"}}"#),
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":99999999999}}"#),
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":6,"extra":1}}"#),
+            r#"{"v":1,"id":4,"type":"set_offset","samples":6}"#.to_string(),
+            r#"{"v":1,"id":4,"type":"set_offset","key":7,"samples":6}"#.to_string(),
+            format!(r#"{{"v":1,"id":4,"type":"set_offset","key":"{key}","samples":99999}}"#),
+            r#"{"v":1,"id":4,"type":"set_offset","key":"no such drive","samples":6}"#.to_string(),
+            r#"{"v":1,"id":4,"type":"get_profiles","extra":1}"#.to_string(),
+        ] {
+            assert_eq!(reply_with(&fake, &text)["ok"], false, "{text}");
+        }
+        assert!(fake
+            .profiles
+            .borrow()
+            .drives
+            .iter()
+            .all(|d| d.offset.is_none()));
     }
 
     #[test]

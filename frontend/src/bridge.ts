@@ -30,6 +30,34 @@ export interface SettingsView {
   contact: string | null;
 }
 
+/** One drive's profile, as the engine reports it: what the drive advertises, never tested here. */
+export interface ProfileView {
+  key: string;
+  vendor: string;
+  product: string;
+  revision: string;
+  letter: string;
+  profiled_utc: string;
+  usable: boolean;
+  reasons: string[];
+  advertised: {
+    cd_da_commands: boolean | null;
+    c2_pointers: boolean | null;
+    stream_accurate: boolean | null;
+    cd_text: boolean | null;
+    profiles: string[];
+  };
+  disc_check: { status: string; detail: string };
+  /** The read offset the person set, in samples; null is the drive's native alignment. */
+  offset: number | null;
+  offset_validated: boolean;
+  offset_note: string;
+}
+
+export interface ProfilesView {
+  drives: ProfileView[];
+}
+
 export interface PlannedRequest {
   host: string;
   purpose: string;

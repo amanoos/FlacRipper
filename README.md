@@ -108,6 +108,7 @@ cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast
 | File | What it is |
 |---|---|
 | `settings.json` | the output folder and, if you enter one, your own contact; made when you first save a setting |
+| `drives.json` | the profile of your optical drives, built the first time the program starts (what each drive reports about itself, and an optional read offset you set) |
 | `history.json` | per-drive speed numbers for the time estimate (numbers only) |
 | `WebView2Data\` | the window's cache |
 | `error.txt` | why the window could not start, only if it could not |
@@ -141,7 +142,7 @@ None unless you confirm it. When you do, the program talks only to `musicbrainz.
 - `docs/acceptance-<module>.md`: what was run, on what, and what was not shown.
 - `docs/prd-17-decisions.md`: what the evidence says about the PRD's open drive questions (offset, cache, C2, Accurate Stream, and so on).
 - `docs/rip-log-schema.md`, `docs/drive-capability-report-schema.md`, `docs/disc-summary-schema.md`, `docs/ipc-protocol.md`: the file formats and the window's protocol.
-- `docs/workflow.md`, `docs/desktop-ui.md`, `docs/cue-sheet.md`, `docs/cover-art.md`, `docs/eta.md`: how the main parts behave.
+- `docs/workflow.md`, `docs/desktop-ui.md`, `docs/drive-profile.md`, `docs/cue-sheet.md`, `docs/cover-art.md`, `docs/eta.md`: how the main parts behave.
 
 ## Limits worth knowing
 

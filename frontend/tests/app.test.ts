@@ -10,6 +10,22 @@ const disc = {
   offset_note: "no offset applied",
 };
 
+const profile = {
+  key: "ACME|CD|1",
+  vendor: "ACME",
+  product: "CD",
+  revision: "1",
+  letter: "G",
+  profiled_utc: "2026-11-06T20:00:00Z",
+  usable: true,
+  reasons: [],
+  advertised: { cd_da_commands: true, c2_pointers: false, stream_accurate: false, cd_text: null, profiles: ["CD-ROM"] },
+  disc_check: { status: "pending", detail: "no disc has been in this drive since the profile was made" },
+  offset: null,
+  offset_validated: false,
+  offset_note: "no offset applied (the drive's native alignment)",
+};
+
 const candidates = [
   {
     index: 1, approximate: false, release_id: "r1", title: "Album", artist: "Band",
@@ -31,6 +47,9 @@ function engine(contactSet: boolean) {
         read_disc: disc,
         get_cover: { data_url: null },
         plan_rip: { estimate: null, requests: [], uses_names: false, notes: [] },
+        get_profiles: { drives: [profile] },
+        rebuild_profiles: { drives: [profile] },
+        set_offset: { drives: [{ ...profile, offset: 6 }] },
         get_settings: { out_dir: "D:\\Rips", contact: contactSet ? "Me, https://example.org" : null },
         set_settings: { out_dir: "D:\\Rips", contact: "Me, https://example.org" },
         plan_lookup: {
@@ -55,7 +74,7 @@ function engine(contactSet: boolean) {
 function page() {
   document.body.innerHTML = `
     <div id="drives"></div><button id="refresh"></button><div id="disc"></div>
-    <div id="names"></div><div id="settings"></div><p id="status"></p>
+    <div id="names"></div><div id="settings"></div><div id="profile"></div><p id="status"></p>
     <div id="rip"></div><p id="estimate"></p><div id="progress"></div><div id="result"></div><div id="art"></div>`;
 }
 
@@ -73,12 +92,63 @@ const click = (text: string) => {
 describe("the page flow", () => {
   beforeEach(page);
 
+  it("asks the engine for the drive profile at start-up and shows it", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    expect(asked.filter((r) => r["type"] === "get_profiles")).toHaveLength(1);
+    const box = document.getElementById("profile")!;
+    expect(box.textContent).toContain("ACME CD 1 (G:)");
+    expect(box.textContent).toContain("advertised, not tested");
+  });
+
+  it("sends the drive's key and the typed offset, then shows the engine's answer", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    const box = document.getElementById("profile")!;
+    (box.querySelector("input") as HTMLInputElement).value = "6";
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    const set = asked.find((r) => r["type"] === "set_offset");
+    expect(set).toMatchObject({ key: "ACME|CD|1", samples: 6 });
+    expect((box.querySelector("input") as HTMLInputElement).value).toBe("6");
+    expect(document.getElementById("status")!.textContent).toContain("offset was saved");
+  });
+
+  it("sends nothing for an offset that is not a whole number and says why", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    const box = document.getElementById("profile")!;
+    (box.querySelector("input") as HTMLInputElement).value = "six";
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(asked.some((r) => r["type"] === "set_offset")).toBe(false);
+    expect(document.getElementById("status")!.textContent).toContain("whole number");
+  });
+
+  it("builds the profile again only when asked", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    expect(asked.some((r) => r["type"] === "rebuild_profiles")).toBe(false);
+    const rebuild = [...document.getElementById("profile")!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Build the profile again"),
+    )!;
+    rebuild.click();
+    await flush();
+    expect(asked.filter((r) => r["type"] === "rebuild_profiles")).toHaveLength(1);
+  });
+
   it("reads the drive, the disc and the settings, and sends nothing online by itself", async () => {
     const { bridge, asked } = engine(true);
     await start(bridge);
     await flush();
     const types = asked.map((r) => r["type"]);
-    expect(types).toEqual(["list_drives", "read_disc", "get_cover", "plan_rip", "get_settings"]);
+    expect(types).toEqual([
+      "list_drives", "read_disc", "get_cover", "plan_rip", "get_profiles", "get_settings",
+    ]);
     expect(types).not.toContain("lookup");
     expect(document.getElementById("names")!.textContent).toContain("online");
   });

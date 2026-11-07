@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const HISTORY_FILE: &str = "history.json";
 pub const ERROR_FILE: &str = "error.txt";
+/// The profile of the optical drives, built the first time the program runs.
+pub const DRIVES_FILE: &str = "drives.json";
 /// The web view's cache and profile, kept beside the program instead of in the user's profile.
 pub const WEB_VIEW_DATA_DIR: &str = "WebView2Data";
 /// The default output folder, beside the program.
@@ -35,6 +37,10 @@ pub fn settings_path_in(dir: &Path) -> PathBuf {
 
 pub fn history_path_in(dir: &Path) -> PathBuf {
     dir.join(HISTORY_FILE)
+}
+
+pub fn drives_path_in(dir: &Path) -> PathBuf {
+    dir.join(DRIVES_FILE)
 }
 
 pub fn error_path_in(dir: &Path) -> PathBuf {

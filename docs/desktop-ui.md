@@ -47,6 +47,7 @@ The program keeps every file it makes in the folder that holds `flacripper.exe` 
 | File | What | When it appears |
 |---|---|---|
 | `settings.json` | output folder and the MusicBrainz contact | the first time a setting is saved |
+| `drives.json` | the profile of the optical drives (see `docs/drive-profile.md`) | the first time the program starts |
 | `history.json` | per-drive speed numbers for the time estimate | after a clean, finished rip |
 | `WebView2Data\` | the window's cache and profile | when the window starts |
 | `error.txt` | why the window could not start (temp folder if this one is read-only) | only on a start-up failure |
