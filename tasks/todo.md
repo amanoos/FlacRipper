@@ -303,7 +303,7 @@ Decisions (user, 2026-11-03: "Approve as drafted"): Question 1 `sha1` crate (one
 - [x] **U3: names screen** (M)
 - [x] **U4: rip screen, cancel, result** (L)
 - [x] **U5 (clean-machine test not demonstrated): settings, packaging, clean-machine test, docs, acceptance** (M)
-- [ ] **Checkpoints 15 (after U1), 16 (after U2), 17 (after U4)**
+- [x] **Checkpoints 15 (after U1), 16 (after U2), 17 (after U4)** Closed 2026-11-06 at the owner's request; the window's cancel was tried on the drive (see `docs/acceptance-desktop-ui.md`) and two wording faults were fixed. Accepted as not demonstrated: clean-PC run and missing-WebView2 path, reduced motion, focus/contrast tooling, late-track cancel, live cover lookup through the app.
 
 ## Deliverable E: `eta` (spec: `SPEC-eta.md`, approved 2026-11-04 as drafted: estimate from this drive's history with a measured typical fallback, history file `%APPDATA%\FlacRipper\history.json` with numbers only, no damage prediction, `discovery eta` command)
 - [x] **E0: measure** (S) — time clean rips on the DUD1N: read speed per pass, encode time, shape across the disc.

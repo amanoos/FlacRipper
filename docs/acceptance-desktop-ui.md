@@ -117,3 +117,11 @@ Requested by the owner while waiting for AccurateRip's reply (look: vinyl-and-li
 - **Reduced motion** is implemented in the stylesheet but was not observed (the browser pane cannot emulate it).
 - Keyboard focus rings and contrast were checked by eye only, not with an accessibility tool.
 - Nothing here changes any status wording: colour and motion carry no verdict, the state and statuses are shown exactly as the engine words them.
+
+## Cancel through the real window on the DUD1N (2026-11-06)
+Beethoven/Mutter disc, output folder `reports\ui-try`, then `reports\ui-try3`. The owner pressed Start (cover, CUE sheet and sub-channel scan on) and then Cancel a few seconds into track 1.
+- Folder after the cancel: no finished FLAC, a 0-byte `track01.pcm.partial`, a rip log "Run: cancelled (cancelled by the user); this log and the output file are partial", a disc summary with the rip step "run cancelled, exit code 130", no network requests, `contact: null` in settings. The pre-existing files (scan, history, saved MusicBrainz answer) were untouched. The cancelled run added nothing to the timing history.
+- The window returned to a usable state with Open folder and the summary path shown.
+- **Two wording faults found and fixed (commit 61ec5e9):** the page said nothing about the run having been cancelled, and the FLAC check column said FAILED for a check that never ran. The engine now sends `run_status`, `run_text` and a per-track `flac_check` in fixed words; the page only shows them. Tests in `crates/workflow/tests/summary.rs`, `crates/app-core/src/ipc.rs`, `frontend/tests/rip.test.ts`. Rebuilt app tried by the owner: "Cancelled by you. The rip stopped before it finished; unfinished files are marked partial." and "not run (the rip was cancelled)", no FAILED.
+
+**Checkpoints 15, 16 and 17 closed 2026-11-06 at the owner's request. Accepted as not demonstrated:** a run on a clean PC (no spare PC; the missing-WebView2 path with it), reduced-motion behaviour, focus-ring and contrast checks with tooling, a long (non-cancelled) rip through the window beyond the E5 runs, the live cover lookup through the app, and a cancel late in a track or during encoding. The cancel was exercised once, early in track 1; "Open folder" was not separately confirmed by the owner.

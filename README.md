@@ -2,7 +2,7 @@
 
 A secure CD-to-FLAC ripper for Windows, written in Rust. It reads audio CDs through the drive's own SCSI interface (Windows SPTI), reads every sector at least twice with the drive's cache flushed between the reads, encodes to FLAC, decodes the file back to prove it holds exactly what was read, and writes a log that says what was and was not checked. It is a personal, non-commercial project built for one reference drive.
 
-Status: working end to end on the reference drive (HP HLDS DVDROM DUD1N, firmware MDM2, Windows 11). Every module except the desktop window has been reviewed against its spec, and the window's review is still open; what was and was not shown on real hardware is recorded per module in `docs/acceptance-*.md`.
+Status: working end to end on the reference drive (HP HLDS DVDROM DUD1N, firmware MDM2, Windows 11). Every module has been reviewed against its spec, with the gaps each review accepted; what was and was not shown on real hardware is recorded per module in `docs/acceptance-*.md`.
 
 ## What it does
 
