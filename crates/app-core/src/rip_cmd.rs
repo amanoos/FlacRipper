@@ -66,6 +66,12 @@ pub struct RipArgs {
     pub cd_text: bool,
     /// Keep the plain `trackNN.flac` names even with metadata.
     pub flat_layout: bool,
+    /// The folder of this one disc. The PCM, the rip logs, the saved database answers and an
+    /// unnamed disc's FLAC files go here instead of `out_dir`; named FLAC files and the CUE sheet
+    /// keep their place under `out_dir` (which is this folder when it was made from the same
+    /// names). `None` writes everything to `out_dir`, as `rip` always has. It must lie under
+    /// `out_dir`, because the logs record file names relative to it.
+    pub disc_dir: Option<PathBuf>,
     /// With `--all`: write a CUE sheet beside the FLAC files after the last track.
     pub cue: bool,
     /// A JPEG or PNG to store as the front cover of every FLAC file (needs `flac`).
@@ -224,12 +230,19 @@ fn plan_track(toc: &Toc, leadout: u32, args: &RipArgs) -> Result<TrackPlan, Fail
     })
 }
 
+impl RipArgs {
+    /// Where the PCM, the logs and the saved answers go: the disc's own folder when it has one.
+    fn work_dir(&self) -> &Path {
+        self.disc_dir.as_deref().unwrap_or(&self.out_dir)
+    }
+}
+
 /// Refuse to replace existing output unless `--overwrite` was given.
 fn check_outputs(args: &RipArgs, flac_target: &Path) -> Result<(), Failure> {
     if args.overwrite {
         return Ok(());
     }
-    let p = paths(&args.out_dir, args.track);
+    let p = paths(args.work_dir(), args.track);
     let mut outputs: Vec<&Path> = vec![&p.pcm, &p.json, &p.markdown];
     if args.flac.is_some() {
         outputs.push(flac_target);
@@ -318,9 +331,9 @@ pub fn rip_track<T: Transport + ?Sized>(
         }
         (None, false) => (None, "file", None),
     };
-    let mut p = paths(&args.out_dir, args.track);
+    let mut p = paths(args.work_dir(), args.track);
     p.flac = flac_path;
-    fs::create_dir_all(&args.out_dir).map_err(|e| device(&e))?;
+    fs::create_dir_all(args.work_dir()).map_err(|e| device(&e))?;
     let partial = open_new(&p.partial, true)
         .map_err(|e| Failure::Device(format!("cannot create {}: {e}", p.partial.display())))?;
 
@@ -1008,7 +1021,7 @@ fn flac_target(args: &RipArgs, resolved: Option<&Resolved>) -> Result<PathBuf, F
                 .map_err(|e| Failure::Usage(e.to_string()))?;
             Ok(args.out_dir.join(relative))
         }
-        _ => Ok(args.out_dir.join(metadata::flat_flac_name(args.track))),
+        _ => Ok(args.work_dir().join(metadata::flat_flac_name(args.track))),
     }
 }
 
@@ -1108,7 +1121,7 @@ fn ask_ctdb(toc: &Toc, args: &RipArgs, context: &RipContext) -> Result<CtdbLooku
             return skipped(format!("CTDB lookup skipped: {e}"));
         }
     };
-    let saved = args.out_dir.join(format!("ctdb-{id}.xml"));
+    let saved = args.work_dir().join(format!("ctdb-{id}.xml"));
     if saved.exists() && !args.overwrite {
         return Err(Failure::Usage(format!(
             "{} already exists; use --overwrite to replace it",
@@ -1137,7 +1150,7 @@ fn ask_ctdb(toc: &Toc, args: &RipArgs, context: &RipContext) -> Result<CtdbLooku
         }
     };
     let mut note = None;
-    let saved = match fs::create_dir_all(&args.out_dir)
+    let saved = match fs::create_dir_all(args.work_dir())
         .and_then(|()| open_new(&saved, args.overwrite))
         .and_then(|mut f| f.write_all(text.as_bytes()))
     {
@@ -1546,6 +1559,7 @@ mod tests {
             metadata: None,
             cd_text: false,
             flat_layout: false,
+            disc_dir: None,
             cue: false,
             cover: None,
             subchannel: None,
@@ -1581,6 +1595,57 @@ mod tests {
             .unwrap()
             .contains("Track 2: secure"));
         assert_eq!(outcome.log.output.bytes, 1000 * 2352);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disc_folder_takes_the_pcm_the_logs_and_the_unnamed_flac_and_the_output_folder_gets_none() {
+        let dir = scratch_dir();
+        let folder = dir.join("Unknown Album - tag000000001");
+        let disc = SimDisc::new(audio_disc());
+        let a = RipArgs {
+            disc_dir: Some(folder.clone()),
+            ..with_flac(&dir, 2, false)
+        };
+        let outcome = rip(&disc, &CancelToken::new(), &a).unwrap();
+        assert_eq!(outcome.exit_code, 0);
+        for name in [
+            "track02.pcm",
+            "track02.rip.json",
+            "track02.rip.md",
+            "track02.flac",
+        ] {
+            assert!(
+                folder.join(name).is_file(),
+                "{name} belongs in the disc folder"
+            );
+            assert!(
+                !dir.join(name).exists(),
+                "{name} must not be in the output folder"
+            );
+        }
+        assert_eq!(
+            validate_rip_log_json(&log_json(&folder, "track02.rip.json")),
+            Ok(())
+        );
+        let logged = outcome.log.flac.as_ref().unwrap().file.clone();
+        assert_eq!(logged, "Unknown Album - tag000000001/track02.flac");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_disc_in_its_own_folder_does_not_collide_with_the_first() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(audio_disc());
+        for name in ["Unknown Album - aaa", "Unknown Album - bbb"] {
+            let a = RipArgs {
+                disc_dir: Some(dir.join(name)),
+                ..args(&dir, 2)
+            };
+            let outcome = rip(&disc, &CancelToken::new(), &a).unwrap();
+            assert_eq!(outcome.exit_code, 0, "{name}");
+            assert!(dir.join(name).join("track02.rip.json").is_file());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

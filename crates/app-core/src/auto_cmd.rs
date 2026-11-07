@@ -105,7 +105,7 @@ struct Ctx<'a> {
 
 // The files that belong to one disc carry the disc's tag (`names::disc_tag`), so a folder can hold
 // many discs and a disc never picks up another's names, cover or scan.
-use crate::names::{album_path, cover_path, disc_tag, scan_path};
+use crate::names::{album_path, cover_path, disc_dir, disc_tag, scan_path};
 
 fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -116,6 +116,26 @@ fn name_of(path: &Path) -> String {
 
 /// The contact for the requests: the one given with `--contact` or `FLACRIPPER_CONTACT`, else the
 /// built-in project page. A contact that is given but unusable is refused, never replaced.
+impl Ctx<'_> {
+    /// The folder of this disc (see `names::disc_dir`), or `None` when the names come from the
+    /// disc's CD-Text, which is read only while ripping, so the folder is not known beforehand.
+    fn disc_dir(&self) -> Option<PathBuf> {
+        if self.args.cd_text && self.metadata.is_none() {
+            return None;
+        }
+        Some(disc_dir(
+            &self.args.out,
+            &self.tag,
+            self.metadata.as_deref(),
+        ))
+    }
+
+    /// Where the files made for this disc go: its folder, else the output folder.
+    fn disc_folder(&self) -> PathBuf {
+        self.disc_dir().unwrap_or_else(|| self.args.out.clone())
+    }
+}
+
 fn contact_for(args: &AutoArgs) -> Result<Contact, Failure> {
     match args.contact.as_deref() {
         None => Ok(Contact::project()),
@@ -321,7 +341,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
             return StepOutcome::Skipped("no metadata, so no release to ask about".to_string());
         };
         for png in [false, true] {
-            let existing = cover_path(&ctx.args.out, &ctx.tag, png);
+            let existing = cover_path(&ctx.disc_folder(), &ctx.tag, png);
             if existing.exists() && !ctx.args.overwrite {
                 ctx.cover = Some(existing.clone());
                 return StepOutcome::Skipped(format!(
@@ -330,7 +350,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
                 ));
             }
         }
-        let out = cover_path(&ctx.args.out, &ctx.tag, false);
+        let out = cover_path(&ctx.disc_folder(), &ctx.tag, false);
         let args = FetchArgs {
             metadata,
             contact: ctx.args.contact.clone(),
@@ -366,7 +386,7 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
                 // The picture keeps the extension of what it is.
                 let mut final_path = out.clone();
                 if fs::read(&out).is_ok_and(|b| is_png(&b)) {
-                    let png = cover_path(&ctx.args.out, &ctx.tag, true);
+                    let png = cover_path(&ctx.disc_folder(), &ctx.tag, true);
                     if fs::rename(&out, &png).is_ok() {
                         final_path = png;
                     }
@@ -408,7 +428,7 @@ impl<'a> Step<Ctx<'a>> for ScanStep {
         let Some(toc) = ctx.toc.clone() else {
             return StepOutcome::Skipped("no table of contents".to_string());
         };
-        let path = scan_path(&ctx.args.out, &ctx.tag);
+        let path = scan_path(&ctx.disc_folder(), &ctx.tag);
         if path.exists() && !ctx.args.overwrite {
             return match crate::subchannel_cmd::load_scan(&path, &toc) {
                 Ok(_) => {
@@ -475,6 +495,7 @@ impl<'a> Step<Ctx<'a>> for RipStep {
             metadata: ctx.metadata.clone(),
             cd_text: ctx.args.cd_text && ctx.metadata.is_none(),
             flat_layout: false,
+            disc_dir: ctx.disc_dir(),
             cue: has_names && !ctx.args.no_cue,
             cover: ctx.cover.clone(),
             subchannel: ctx.scan.clone(),
@@ -519,6 +540,24 @@ fn steps<'a>() -> Vec<Box<dyn Step<Ctx<'a>>>> {
 /// send. Only the table of contents has been read.
 pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     let audio = toc.audio_tracks().count();
+    let tag = disc_tag(toc);
+    // Where everything made for this disc goes: known once the names are, else a folder named by
+    // the disc's id; with names still to be looked up, only its shape can be said.
+    let names_known = args.metadata.is_some() || album_path(&args.out, &tag).exists();
+    let folder = if args.cd_text && args.metadata.is_none() {
+        args.out.display().to_string()
+    } else if names_known || !args.online || args.no_lookup {
+        disc_dir(&args.out, &tag, args.metadata.as_deref())
+            .display()
+            .to_string()
+    } else {
+        format!(
+            "{}{sep}<artist>{sep}<year> - <album> (made once the names are chosen)",
+            args.out.display(),
+            sep = std::path::MAIN_SEPARATOR
+        )
+    };
+    let in_folder = |file: String| format!("{folder}{}{file}", std::path::MAIN_SEPARATOR);
     let mut t = format!(
         "Plan for a disc with {audio} audio tracks (nothing but the table of contents was read):\n"
     );
@@ -538,7 +577,7 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     } else if args.online {
         t.push_str(&format!(
             "3. cover: ONE lookup at coverartarchive.org (redirects to archive.org); writes {}\n",
-            cover_path(&args.out, &disc_tag(toc), false).display()
+            in_folder(format!("cover-{tag}.jpg"))
         ));
     } else {
         t.push_str("3. cover: skipped, needs --online\n");
@@ -548,20 +587,20 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     } else {
         t.push_str(&format!(
             "4. subchannel: read the Q sub-channel (about 200 reads); writes {}\n",
-            scan_path(&args.out, &disc_tag(toc)).display()
+            in_folder(format!("subchannel-scan-{tag}.json"))
         ));
     }
     t.push_str(&format!(
-        "5. rip: every audio track, secure, to FLAC level {} under {}{}\n",
+        "5. rip: every audio track, secure, to FLAC level {} into {}{}\n",
         args.flac_level,
-        args.out.display(),
+        folder,
         if args.no_cue {
             ""
         } else {
             ", with a CUE sheet when names are known"
         }
     ));
-    t.push_str("then: a disc summary (disc-summary.json and .md) in the album folder.\n");
+    t.push_str("then: a disc summary (disc-summary.json and .md) in that folder.\n");
     t
 }
 
@@ -906,8 +945,9 @@ mod tests {
         cover: Option<Outcome>,
     }
 
-    fn good_rip(out: &Path) -> RipSummary {
-        let dir = out.join("Band").join("2020 - Album");
+    /// A finished rip. Like the real one, it puts the disc's files in the folder it was given.
+    fn good_rip(out: &Path, disc_dir: Option<PathBuf>) -> RipSummary {
+        let dir = disc_dir.unwrap_or_else(|| out.join("Band").join("2020 - Album"));
         fs::create_dir_all(&dir).unwrap();
         RipSummary {
             exit_code: 0,
@@ -968,7 +1008,9 @@ mod tests {
             rip: Box::new(move |a| {
                 spy.rips.set(spy.rips.get() + 1);
                 *spy.rip_args.borrow_mut() = Some(a.clone());
-                rip_result.take().unwrap_or_else(|| Ok(good_rip(out)))
+                rip_result
+                    .take()
+                    .unwrap_or_else(|| Ok(good_rip(out, a.disc_dir.clone())))
             }),
             events: crate::events::discard_sink(),
             generated_utc: "2026-11-04T10:00:00Z".to_string(),
@@ -1044,24 +1086,18 @@ mod tests {
         let rip = spy.rip_args.borrow().clone().unwrap();
         assert_eq!(rip.metadata.as_deref(), Some(meta.as_path()));
         assert!(rip.cue && rip.flac.is_some());
+        let unnamed = dir.join(format!("Unknown Album - {}", tag()));
         assert_eq!(
             rip.subchannel.as_deref(),
-            Some(scan_path(&dir, &tag()).as_path())
+            Some(scan_path(&unnamed, &tag()).as_path())
         );
         assert_eq!(rip.offset, None, "no offset unless --offset is given");
 
-        let summary = dir
-            .join("Band")
-            .join("2020 - Album")
-            .join("disc-summary.json");
+        let summary = unnamed.join("disc-summary.json");
         let parsed = parse_summary(&fs::read_to_string(&summary).unwrap()).unwrap();
         assert!(!parsed.offset_validated);
         assert!(parsed.requests.is_empty());
-        assert!(dir
-            .join("Band")
-            .join("2020 - Album")
-            .join("disc-summary.md")
-            .exists());
+        assert!(unnamed.join("disc-summary.md").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1122,7 +1158,7 @@ mod tests {
         assert_eq!(out.exit_code, 0, "{}", out.text);
         assert_eq!(spy.mb_requests.get(), 1);
         assert_eq!(spy.cover_requests.get(), 1);
-        let dirp = dir.join("Band").join("2020 - Album");
+        let dirp = disc_dir(&dir, &tag(), None);
         let json = fs::read_to_string(dirp.join("disc-summary.json")).unwrap();
         let md = fs::read_to_string(dirp.join("disc-summary.md")).unwrap();
         for text in [&json, &md] {
@@ -1132,11 +1168,13 @@ mod tests {
             assert!(!text.contains("Test User"), "the contact leaked");
         }
         // Nothing the run wrote in --out holds the contact either.
-        for entry in fs::read_dir(&dir).unwrap() {
-            let p = entry.unwrap().path();
-            if p.is_file() {
-                let body = fs::read_to_string(&p).unwrap_or_default();
-                assert!(!body.contains("Test User"), "{}", p.display());
+        for folder in [&dir, &dirp] {
+            for entry in fs::read_dir(folder).unwrap() {
+                let p = entry.unwrap().path();
+                if p.is_file() {
+                    let body = fs::read_to_string(&p).unwrap_or_default();
+                    assert!(!body.contains("Test User"), "{}", p.display());
+                }
             }
         }
         let _ = fs::remove_dir_all(&dir);
@@ -1194,7 +1232,7 @@ mod tests {
         let meta = dir.join("m.json");
         fs::write(&meta, "{}").unwrap();
         let spy = Spy::default();
-        let mut bad = good_rip(&dir);
+        let mut bad = good_rip(&dir, None);
         bad.tracks[1].status = "uncertain".to_string();
         bad.exit_code = 1;
         let a = AutoArgs {
@@ -1257,6 +1295,116 @@ mod tests {
         assert!(out.text.contains("handled by the caller"), "{}", out.text);
         assert!(!album_path(&dir, &tag()).exists());
         assert_eq!(spy.rips.get(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn album_file(dir: &Path, extra: &str) -> PathBuf {
+        let meta = dir.join("m.json");
+        fs::write(
+            &meta,
+            format!(
+                r#"{{"title":"Violin: Concerto","artist":"Beethoven","date":"1985",{extra}
+                "tracks":[{{"number":1,"title":"One"}}]}}"#
+            ),
+        )
+        .unwrap();
+        meta
+    }
+
+    #[test]
+    fn the_plan_names_the_disc_folder_where_it_is_known_and_says_when_it_is_not_yet() {
+        let dir = scratch();
+        let t = toc();
+        let plain = plan_text(&args(&dir), &t);
+        let unknown = dir.join(format!("Unknown Album - {}", tag()));
+        assert!(plain.contains(&unknown.display().to_string()), "{plain}");
+        let named = plan_text(
+            &AutoArgs {
+                metadata: Some(album_file(&dir, "")),
+                ..args(&dir)
+            },
+            &t,
+        );
+        let folder = dir.join("Beethoven").join("1985 - Violin_ Concerto");
+        assert!(named.contains(&folder.display().to_string()), "{named}");
+        let online = plan_text(
+            &AutoArgs {
+                online: true,
+                contact: None,
+                ..args(&dir)
+            },
+            &t,
+        );
+        assert!(online.contains("<artist>"), "{online}");
+        assert!(online.contains("once the names are chosen"), "{online}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_disc_is_ripped_into_its_artist_year_and_album_folder_with_its_scan() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            metadata: Some(album_file(&dir, "")),
+            ..args(&dir)
+        };
+        let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        let folder = dir.join("Beethoven").join("1985 - Violin_ Concerto");
+        let rip_args = spy.rip_args.borrow().clone().unwrap();
+        assert_eq!(rip_args.disc_dir, Some(folder.clone()));
+        assert!(
+            folder
+                .join(format!("subchannel-scan-{}.json", tag()))
+                .is_file(),
+            "{}",
+            out.text
+        );
+        assert!(
+            !dir.join(format!("subchannel-scan-{}.json", tag())).exists(),
+            "the scan belongs in the disc folder, not the output folder"
+        );
+        assert!(folder.join("disc-summary.json").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disc_of_a_multi_disc_album_gets_a_disc_sub_folder_for_everything() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            metadata: Some(album_file(&dir, r#""disc":2,"disc_total":3,"#)),
+            ..args(&dir)
+        };
+        run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        let folder = dir
+            .join("Beethoven")
+            .join("1985 - Violin_ Concerto")
+            .join("Disc 2");
+        assert_eq!(
+            spy.rip_args.borrow().clone().unwrap().disc_dir,
+            Some(folder.clone())
+        );
+        assert!(folder
+            .join(format!("subchannel-scan-{}.json", tag()))
+            .is_file());
+        assert!(folder.join("disc-summary.json").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disc_without_names_is_ripped_into_an_unknown_album_folder_named_by_its_id() {
+        let dir = scratch();
+        let spy = Spy::default();
+        run_with(args(&dir), ports(&spy, &dir, Fakes::default())).unwrap();
+        let folder = dir.join(format!("Unknown Album - {}", tag()));
+        assert_eq!(
+            spy.rip_args.borrow().clone().unwrap().disc_dir,
+            Some(folder.clone())
+        );
+        assert!(folder
+            .join(format!("subchannel-scan-{}.json", tag()))
+            .is_file());
+        assert!(folder.join("disc-summary.json").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1367,7 +1515,8 @@ mod tests {
         assert_eq!(rip.cover, None, "the other disc's cover was used");
         // The scan step ran for this disc (the fake writes its own file) instead of reusing the other's.
         assert_eq!(spy.scans.get(), 1);
-        assert!(scan_path(&dir, &tag()).exists());
+        let own = dir.join(format!("Unknown Album - {}", tag()));
+        assert!(scan_path(&own, &tag()).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

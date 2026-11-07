@@ -11,7 +11,7 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 ```
 - `--dry-run` reads only the table of contents and prints the plan: the steps, the files each would write, the requests each would send.
 - Without `--online` nothing touches the network. The MusicBrainz and cover steps are recorded as skipped ("run with --online"); the disc, scan and rip steps still run. Names then come from `--metadata` or `--cd-text`; with neither, the files get plain `trackNN` names and no CUE sheet.
-- With `--online` the two network steps run, each announced before it is sent. `--online` is consent for exactly those requests for that disc: one MusicBrainz lookup and one Cover Art Archive lookup (with its redirects to archive.org). It does not include AccurateRip or CTDB; use `rip --ctdb` or `ctdb-fetch` for those. The contact is `--contact` or `FLACRIPPER_CONTACT`; it is checked before the drive is touched and is never written to any file.
+- With `--online` the two network steps run, each announced before it is sent. `--online` is consent for exactly those requests for that disc: one MusicBrainz lookup and one Cover Art Archive lookup (with its redirects to archive.org). It does not include AccurateRip or CTDB; use `rip --ctdb` or `ctdb-fetch` for those. The contact is `--contact` or `FLACRIPPER_CONTACT` if given (checked before the drive is touched), else the project's web page; a contact you give is never written to any file.
 
 ## The steps, in order
 | Step | What it does | Network |
@@ -22,7 +22,7 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 | `subchannel` | Q sub-channel scan, saved as `subchannel-scan-<tag>.json` | no |
 | `rip` | `rip --all --flac` with the metadata, cover, scan and CUE sheet that exist | no |
 
-All the files above except the album folder go directly in `--out`; the album folder is where `rip` puts the tracks. `<tag>` is twelve hex digits taken from a hash of the disc's own table of contents, so one `--out` folder can hold many discs and a disc never picks up another's names, cover or scan (earlier builds used the fixed names `album.json`, `cover.jpg` and `subchannel-scan.json`, which could carry one disc's names onto the next).
+**The disc folder (since 2026-11-06).** Every disc gets its own folder under `--out`, made before anything is written into it, and everything made for the disc goes there: the FLAC files, the CUE sheet, `trackNN.pcm` and `trackNN.rip.json`/`.md`, the scan, the cover, the saved CTDB answer and `disc-summary.json`/`.md`. With names it is `<out>/<albumartist>/<year> - <album>/`, plus a `Disc N` sub-folder when the album has more than one disc (`<out>/Herbert von Karajan/2007 - Master Recordings/Disc 10/`); each part is made valid for Windows (`< > : " / \ | ? *` and control characters become `_`, surrounding spaces and trailing dots go, long names are cut). Without names (no lookup, no CD-Text) it is `<out>/Unknown Album - <tag>/`, so two unnamed discs never share a folder and a second disc no longer stops at the first one's `track01.rip.json`. Only what the lookup found stays directly in `--out`: `album-<tag>.json` and `musicbrainz-<id>.json`, because the folder cannot be known before they exist. With `--cd-text` the album is read while ripping, so that one case keeps everything directly in `--out` as before. `rip` on its own (without `auto`) is unchanged. `<tag>` is twelve hex digits taken from a hash of the disc's own table of contents, so one `--out` folder can hold many discs and a disc never picks up another's names, cover or scan (earlier builds used the fixed names `album.json`, `cover.jpg` and `subchannel-scan.json`, which could carry one disc's names onto the next).
 
 ## What it never guesses
 - **Offset.** Only `--offset N` applies one. By default none is applied (the drive's native alignment) and the output says so: the DUD1N MDM2's validated +6 cannot be applied to a disc's last track (the drive cannot read into the lead-out; `rip` refuses rather than lose the end of the disc), so `auto` does not use it by itself (owner's decision, 2026-11-04). A disc ripped without a validated offset can never reach the database-match state.
@@ -35,7 +35,7 @@ All the files above except the album folder go directly in `--out`; the album fo
 0 every step finished and every track `secure`; 1 a track `uncertain` or `incomplete`; 2 a choice is needed (candidates, existing output); 3 a step failed or an output could not be written; 130 cancelled (`rip`'s codes, passed through).
 
 ## The disc summary
-`<album folder>/disc-summary.json` and `.md`, written only when tracks were ripped. See `docs/disc-summary-schema.md`. The state follows fixed rules from the per-track rip logs:
+`<disc folder>/disc-summary.json` and `.md`, written only when tracks were ripped. See `docs/disc-summary-schema.md`. The state follows fixed rules from the per-track rip logs:
 
 | State | When |
 |---|---|

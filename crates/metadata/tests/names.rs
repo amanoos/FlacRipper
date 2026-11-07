@@ -133,6 +133,61 @@ fn a_multi_disc_album_gets_a_disc_folder_and_a_single_disc_does_not() {
 }
 
 #[test]
+fn the_album_folder_is_artist_then_year_and_album_and_a_disc_folder_only_for_several_discs() {
+    use metadata::album_folder_relative;
+    let one = album(r#""date":"1999-05-04","#, two_tracks());
+    assert_eq!(
+        album_folder_relative(&one),
+        PathBuf::from("B. B. King").join("1999 - His Definitive Greatest Hits")
+    );
+    let two = album(r#""date":"1999","disc":2,"disc_total":2,"#, two_tracks());
+    assert_eq!(
+        album_folder_relative(&two),
+        PathBuf::from("B. B. King")
+            .join("1999 - His Definitive Greatest Hits")
+            .join("Disc 2")
+    );
+    // The FLAC path is that folder plus the file name, so the two can never disagree.
+    assert_eq!(
+        flac_relative_path(&two, 1).unwrap().parent().unwrap(),
+        album_folder_relative(&two)
+    );
+}
+
+#[test]
+fn the_album_folder_is_made_safe_for_windows_and_stays_inside_the_output_folder() {
+    use metadata::album_folder_relative;
+    let text =
+        r#"{"title":"AC/DC: Live? <Best>","artist":"..","tracks":[{"number":1,"title":"x"}]}"#;
+    let a = parse_metadata(text, &[1]).unwrap();
+    let p = album_folder_relative(&a);
+    assert!(
+        p.components().all(|c| matches!(c, Component::Normal(_))),
+        "{p:?}"
+    );
+    let s = p.to_string_lossy();
+    for bad in ['<', '>', ':', '?', '"', '|', '*'] {
+        assert!(!s.contains(bad), "{s}");
+    }
+}
+
+#[test]
+fn an_unnamed_disc_gets_its_own_folder_named_after_its_disc_id() {
+    use metadata::unknown_album_folder;
+    assert_eq!(
+        unknown_album_folder("5c109116ee66"),
+        PathBuf::from("Unknown Album - 5c109116ee66")
+    );
+    assert_ne!(unknown_album_folder("aaa"), unknown_album_folder("bbb"));
+    let nasty = unknown_album_folder("../x:y");
+    assert_eq!(nasty.components().count(), 1, "{nasty:?}");
+    assert!(
+        matches!(nasty.components().next(), Some(Component::Normal(_))),
+        "{nasty:?}"
+    );
+}
+
+#[test]
 fn the_flat_layout_is_the_name_used_today() {
     assert_eq!(flat_flac_name(2), "track02.flac");
     assert_eq!(flat_flac_name(15), "track15.flac");

@@ -38,6 +38,21 @@ pub fn scan_path(out_dir: &Path, tag: &str) -> PathBuf {
     out_dir.join(format!("subchannel-scan-{tag}.json"))
 }
 
+/// The folder everything made for this disc goes in (the FLAC files, the CUE sheet, the rip
+/// logs, the scan, the cover and the disc summary), made before any of it is written. With names
+/// it is `<artist>/<year> - <album>`, plus a `Disc N` sub-folder for an album of several discs,
+/// each part made safe for Windows; without names `Unknown Album - <disc id>`. The names come
+/// from `metadata` when a file is given, otherwise from the disc's saved names file in `out_dir`.
+/// The names file and the saved MusicBrainz answer stay in `out_dir`: they are what the lookup
+/// found, and the folder cannot be known before they exist.
+pub fn disc_dir(out_dir: &Path, tag: &str, metadata: Option<&Path>) -> PathBuf {
+    let path = metadata.map_or_else(|| album_path(out_dir, tag), Path::to_path_buf);
+    match crate::metadata_cmd::load_album(&path, None) {
+        Ok((album, _)) => out_dir.join(metadata::album_folder_relative(&album)),
+        Err(_) => out_dir.join(metadata::unknown_album_folder(tag)),
+    }
+}
+
 fn saved_answer(out_dir: &Path, disc: &Disc) -> PathBuf {
     out_dir.join(format!("musicbrainz-{}.json", disc.id))
 }
@@ -151,6 +166,78 @@ mod tests {
 
     fn contact() -> Contact {
         Contact::new(CONTACT).unwrap()
+    }
+
+    fn named(dir: &Path, extra: &str) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let path = album_path(dir, TAG);
+        fs::write(
+            &path,
+            format!(
+                r#"{{"title":"Violin: Concerto?","artist":"Beethoven","date":"1985-06-01",{extra}
+                "tracks":[{{"number":1,"title":"One"}}]}}"#
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn a_disc_with_names_gets_artist_then_year_and_album_normalized() {
+        let dir = scratch();
+        named(&dir, "");
+        assert_eq!(
+            disc_dir(&dir, TAG, None),
+            dir.join("Beethoven").join("1985 - Violin_ Concerto_")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_multi_disc_album_gets_a_disc_sub_folder() {
+        let dir = scratch();
+        named(&dir, r#""disc":2,"disc_total":3,"#);
+        assert_eq!(
+            disc_dir(&dir, TAG, None),
+            dir.join("Beethoven")
+                .join("1985 - Violin_ Concerto_")
+                .join("Disc 2")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disc_without_names_gets_an_unknown_album_folder_with_its_disc_id() {
+        let dir = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            disc_dir(&dir, TAG, None),
+            dir.join(format!("Unknown Album - {TAG}"))
+        );
+        // A names file that cannot be read gives the same folder, not a panic.
+        fs::write(album_path(&dir, TAG), "not json").unwrap();
+        assert_eq!(
+            disc_dir(&dir, TAG, None),
+            dir.join(format!("Unknown Album - {TAG}"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_metadata_file_given_by_path_decides_the_folder_not_the_saved_one() {
+        let dir = scratch();
+        named(&dir, "");
+        let other = dir.join("mine.json");
+        fs::write(
+            &other,
+            r#"{"title":"Mine","artist":"Me","tracks":[{"number":1,"title":"One"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            disc_dir(&dir, TAG, Some(&other)),
+            dir.join("Me").join("Mine")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

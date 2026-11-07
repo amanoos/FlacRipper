@@ -271,7 +271,7 @@ enum Cmd {
         #[arg(long)]
         online: bool,
         /// Who the services may contact about this program: your name and a web address or
-        /// e-mail. Sent in the requests only; never written to a file. Default: FLACRIPPER_CONTACT
+        /// e-mail. Sent in the requests only; never written to a file. Default: FLACRIPPER_CONTACT, else the project web page
         #[arg(long)]
         contact: Option<String>,
         /// Use this album metadata file instead of a MusicBrainz lookup
@@ -367,7 +367,7 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["contact", "fuzzy"])]
         response: Option<PathBuf>,
         /// Who MusicBrainz may contact about this program: your name and a web address or e-mail.
-        /// Sent in the request only; never written to a file. Default: FLACRIPPER_CONTACT
+        /// Sent in the request only; never written to a file. Default: FLACRIPPER_CONTACT, else the project web page
         #[arg(long)]
         contact: Option<String>,
         /// Also send the track offsets, so near matches are listed too (marked approximate)
@@ -949,6 +949,7 @@ fn main() -> ExitCode {
                 metadata,
                 cd_text,
                 flat_layout: layout.as_deref() == Some("flat"),
+                disc_dir: None,
                 cue,
                 cover,
                 subchannel,

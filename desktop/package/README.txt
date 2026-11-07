@@ -38,7 +38,11 @@ Where things go
   The program is portable: unzip it into any folder and run flacripper.exe there. It keeps its
   files in the folder that holds flacripper.exe (not in your profile or the registry), and needs
   nothing on the command line.
-  Your rips:     the output folder in Settings (default: the Rips folder in this folder)
+  Your rips:     the output folder in Settings (default: the Rips folder in this folder). Each
+                 disc gets its own folder made from its names, Artist\Year - Album, with a
+                 Disc N folder inside for an album of several discs; a disc with no names gets
+                 "Unknown Album - <disc id>". The FLAC files, CUE sheet, rip logs, scan, cover
+                 and summary all go in that folder.
   Your settings: settings.json in this folder (the output folder and, if you enter one, your
                  own contact), made the first time you save a setting
   Speed history: history.json in this folder (numbers only), used for the time estimate

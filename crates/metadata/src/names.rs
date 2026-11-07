@@ -81,12 +81,12 @@ pub fn flat_flac_name(track: u8) -> String {
     format!("track{track:02}.flac")
 }
 
-/// Where a track's FLAC file goes, relative to the output folder:
-/// `{albumartist}/{year} - {album}/[Disc N/]{track:02} - {title}.flac`. There is no year part
-/// without a date, and a `Disc N` folder only for an album of more than one disc. `None` if the
-/// album has no such track.
-pub fn flac_relative_path(album: &Album, track: u8) -> Option<PathBuf> {
-    let t = album.track(track)?;
+/// The folder one disc of an album lives in, relative to the output folder:
+/// `{albumartist}/{year} - {album}/[Disc N]`. The names are made safe for Windows and cannot leave
+/// the output folder. There is no year part without a date, and a `Disc N` folder only for an
+/// album of more than one disc. Everything made for the disc goes here: the FLAC files, the CUE
+/// sheet, the rip logs, the scan, the cover and the disc summary.
+pub fn album_folder_relative(album: &Album) -> PathBuf {
     let artist = safe_component(&album.artist, ARTIST_FOLDER_CHARS);
     let title = safe_component(&album.title, ALBUM_FOLDER_CHARS);
     let album_folder = match album.year() {
@@ -98,6 +98,25 @@ pub fn flac_relative_path(album: &Album, track: u8) -> Option<PathBuf> {
     if album.disc_total > 1 {
         path.push(format!("Disc {}", album.disc));
     }
+    path
+}
+
+/// The folder for a disc whose album name is not known: `Unknown Album - <disc id>`, so two
+/// unnamed discs never share a folder.
+pub fn unknown_album_folder(tag: &str) -> PathBuf {
+    PathBuf::from(format!(
+        "Unknown Album - {}",
+        safe_component(tag, ALBUM_FOLDER_CHARS)
+    ))
+}
+
+/// Where a track's FLAC file goes, relative to the output folder:
+/// `{albumartist}/{year} - {album}/[Disc N/]{track:02} - {title}.flac`. There is no year part
+/// without a date, and a `Disc N` folder only for an album of more than one disc. `None` if the
+/// album has no such track.
+pub fn flac_relative_path(album: &Album, track: u8) -> Option<PathBuf> {
+    let t = album.track(track)?;
+    let mut path = album_folder_relative(album);
     path.push(format!(
         "{:02} - {}.flac",
         t.number,

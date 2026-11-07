@@ -769,10 +769,9 @@ impl Backend for DriveBackend {
     fn cover(&self, letter: char) -> Result<Option<String>, String> {
         let settings = self.store.load()?;
         let tag = self.tag_of(letter)?;
-        Ok(crate::cover_view::cover_data_url(
-            std::path::Path::new(&settings.out_dir),
-            &tag,
-        ))
+        // The cover is kept in the disc's own folder, which the saved names decide.
+        let folder = crate::names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None);
+        Ok(crate::cover_view::cover_data_url(&folder, &tag))
     }
 
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String> {
