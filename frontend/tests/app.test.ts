@@ -67,6 +67,7 @@ function engine(
           album_path: "D:\\Rips\\album.json", title: "Found", artist: "Band", date: null,
           tracks: [{ number: 1, title: "Found One" }], note: "A draft, not checked against the disc.",
         },
+        fetch_cover: { state: "none", detail: "no front cover", data_url: null },
         choose_names: {
           album_path: "D:\\Rips\\album.json", title: "Album", artist: "Band", date: null,
           tracks: [{ number: 1, title: "One" }], note: "A draft, not checked against the disc.",
@@ -286,6 +287,7 @@ describe("the page flow", () => {
     expect(asked.find((r) => r["type"] === "choose_names")).toMatchObject({ drive: "G", index: 1 });
     expect(document.getElementById("names")!.textContent).toContain("One");
     expect(document.getElementById("names")!.textContent).not.toContain("Use this release");
+    expect(asked.find((r) => r["type"] === "fetch_cover")).toMatchObject({ drive: "G", confirmed: true });
   });
 
   it("does not choose by itself when there are several releases or the one is approximate", async () => {

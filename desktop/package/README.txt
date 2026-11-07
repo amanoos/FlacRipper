@@ -30,8 +30,10 @@ How to use it
      words you typed and the disc's number of tracks, and choosing a result asks once more for
      that release's track list. If the lookup fails, "Look up
      names online" appears for trying again; it shows what would be sent and asks first.
-  4. Once names are chosen, press "Get the cover now" to fetch the front cover on its own and
-     see it before ripping. It asks first, the same way; the rip then uses that cover as it is.
+  4. As soon as a release is chosen (by you, or by itself when there is one exact match) the
+     window asks the Cover Art Archive for its front cover and shows it before ripping; the
+     rip then uses that cover as it is. If that fails, "Get the cover now" appears for trying
+     again; it shows the request and asks first.
   5. Press "Rip this disc". If it would still need to fetch the cover it asks first, the same way.
   6. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
      what happened to every track and where the files are, and an activity report: per track

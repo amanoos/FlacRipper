@@ -190,8 +190,8 @@ export async function start(bridge: Bridge): Promise<void> {
       });
       if (mine !== discGeneration) return;
       renderChosen(namesBox, chosen);
-      offerCover(letter);
       say("Names kept as a draft for the rip.");
+      void fetchCover(letter);
     } catch (e) {
       if (mine !== discGeneration) return;
       say(message(e));
@@ -202,14 +202,16 @@ export async function start(bridge: Bridge): Promise<void> {
     try {
       const chosen = await bridge.request<ChosenView>("choose_names", { drive: letter, index });
       renderChosen(namesBox, chosen);
-      offerCover(letter);
       say("Names kept as a draft for the rip.");
+      void fetchCover(letter);
     } catch (e) {
       say(message(e));
     }
   }
 
-  // ---- the cover, asked for on its own: seen before any rip, sent only after confirmation ----
+  // ---- the cover, asked for on its own and seen before any rip ----
+  // Choosing a release sends the cover request by itself (the owner's decision of 2026-11-07).
+  // When a disc is read with names chosen earlier and no cover saved, the button is offered.
 
   function offerCover(letter: string): void {
     renderCoverOffer(coverBox, () => void showCoverPlan(letter));
@@ -260,12 +262,14 @@ export async function start(bridge: Bridge): Promise<void> {
   }
 
   async function fetchCover(letter: string): Promise<void> {
+    const mine = discGeneration;
     say("Asking the Cover Art Archive ...");
     try {
       const result = await bridge.request<CoverFetchView>("fetch_cover", {
         drive: letter,
         confirmed: true,
       });
+      if (mine !== discGeneration) return;
       coverUrl = result.data_url;
       art.setCover(result.data_url);
       renderCoverResult(coverBox, result, () => offerCover(letter));
@@ -275,6 +279,7 @@ export async function start(bridge: Bridge): Promise<void> {
           : "The cover is here.",
       );
     } catch (e) {
+      if (mine !== discGeneration) return;
       say(message(e));
       offerCover(letter);
     }
