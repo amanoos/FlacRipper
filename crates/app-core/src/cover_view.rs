@@ -8,9 +8,9 @@ use std::path::Path;
 
 use cover_art::check_image;
 
-/// The largest picture shown in the window. Bigger ones are kept on disk but not displayed (they
-/// would be slow to hand over); the Cover Art Archive's 500 px pictures are far below this.
-pub const MAX_DISPLAY_BYTES: usize = 2 * 1024 * 1024;
+/// The largest picture shown in the window: the largest that can be a cover at all, so every
+/// picture that is accepted can also be seen.
+pub const MAX_DISPLAY_BYTES: usize = cover_art::MAX_EMBED_BYTES;
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

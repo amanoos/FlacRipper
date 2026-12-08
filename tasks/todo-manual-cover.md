@@ -13,7 +13,7 @@ Spec: `SPEC-manual-cover.md`. Plan: `tasks/plan-manual-cover.md`. Tests first fo
 
 **Checkpoint A**
 
-- [ ] **T3. Engine: check, stage, store** (M, new `app-core/src/cover_store.rs`, `cover_view.rs`)
+- [x] **T3. Engine: check, stage, store** (M, new `app-core/src/cover_store.rs`, `cover_view.rs`)
   - Acceptance: one JPEG/PNG up to 5 MB is staged and stored by its real type, leaving exactly one cover file; GIF, text, truncated, oversize, two files and a folder are refused with nothing written; display limit is 5 MB.
   - Verify: unit tests on temp folders.
   - Depends on: none.
