@@ -243,6 +243,15 @@ mod tests {
         assert!(!cover_path(&folder, TAG, false).exists());
         assert_eq!(fs::read(&first).unwrap(), bytes);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // And the other way: a JPEG over the PNG.
+        let jpeg = ImageInfo {
+            media_type: "image/jpeg".to_string(),
+            ..info
+        };
+        store(&folder, TAG, b"jpeg", &jpeg).unwrap();
+        assert!(!first.exists());
+        assert!(cover_path(&folder, TAG, false).exists());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

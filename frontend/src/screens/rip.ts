@@ -60,7 +60,7 @@ export function renderRipOptions(
   form.append(
     el("label", "FLAC compression level", { for: "opt-level" }),
     level,
-    row(...checkbox("opt-cover", "Front cover from the Cover Art Archive (needs chosen names)", true)),
+    row(...checkbox("opt-cover", "Front cover (a saved one, else from the Cover Art Archive when names are chosen)", true)),
     row(...checkbox("opt-cue", "CUE sheet", true)),
     row(...checkbox("opt-scan", "Read the sub-channel for pre-gaps and ISRCs", true)),
     submit,
