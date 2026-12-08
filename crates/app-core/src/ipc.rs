@@ -236,6 +236,27 @@ pub struct CoverFetchView {
     pub data_url: Option<String>,
 }
 
+/// What a rip with the cover option does about the cover: the request it would send, or a note.
+fn rip_cover_plan(
+    uses_names: bool,
+    have_cover: bool,
+) -> (Option<(String, String)>, Option<String>) {
+    if have_cover {
+        let note = "The cover already saved for this disc is used; no cover request is sent.";
+        (None, Some(note.to_string()))
+    } else if uses_names {
+        let request = (
+            COVER_REQUEST_HOST.to_string(),
+            COVER_REQUEST_PURPOSE.to_string(),
+        );
+        (Some(request), None)
+    } else {
+        let note = "No cover will be fetched: no names were chosen, and the cover comes from the \
+                    chosen MusicBrainz release.";
+        (None, Some(note.to_string()))
+    }
+}
+
 /// The one request a cover lookup sends, in words the page shows before asking.
 const COVER_REQUEST_HOST: &str = "coverartarchive.org";
 const COVER_REQUEST_PURPOSE: &str =
@@ -1245,28 +1266,12 @@ impl Backend for DriveBackend {
         let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
-        let have_cover = uses_names
-            && crate::cover_view::cover_data_url(
-                &names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None),
-                &tag,
-            )
-            .is_some();
-        if cover && have_cover {
-            notes.push(
-                "The cover already saved for this disc is used; no cover request is sent."
-                    .to_string(),
-            );
-        } else if cover && uses_names {
-            requests.push((
-                COVER_REQUEST_HOST.to_string(),
-                COVER_REQUEST_PURPOSE.to_string(),
-            ));
-        } else if cover {
-            notes.push(
-                "No cover will be fetched: no names were chosen, and the cover comes from the \
-                 chosen MusicBrainz release."
-                    .to_string(),
-            );
+        if cover {
+            let folder = names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None);
+            let have_cover = auto_cmd::stored_cover(&folder, &tag).is_some();
+            let (request, note) = rip_cover_plan(uses_names, have_cover);
+            requests.extend(request);
+            notes.extend(note);
         }
         if !uses_names {
             notes.push(
@@ -1300,8 +1305,9 @@ impl Backend for DriveBackend {
         let live = LiveEta::new(&tracks, options.subchannel, pre, speeds);
         let album = names::album_path(&out_dir, &tag);
         let uses_names = album.is_file();
-        let cover = options.cover && uses_names;
-        let contact = if cover {
+        // Only a disc with names can be asked about; a stored picture needs no names.
+        let ask_cover = options.cover && uses_names;
+        let contact = if ask_cover {
             Some(settings.effective_contact()?.as_str().to_string())
         } else {
             None
@@ -1309,12 +1315,12 @@ impl Backend for DriveBackend {
         let args = AutoArgs {
             out: out_dir,
             overwrite: false,
-            online: cover,
+            online: ask_cover,
             contact,
             metadata: uses_names.then_some(album),
             cd_text: false,
             pick: None,
-            no_cover: !cover,
+            no_cover: !options.cover,
             no_subchannel: !options.subchannel,
             no_cue: !options.cue,
             dry_run: false,
@@ -2603,6 +2609,17 @@ mod tests {
         let plan = reply_with(&fake, r#"{"v":1,"id":2,"type":"plan_cover","drive":"G"}"#);
         assert_eq!(plan["result"]["have_cover"], true);
         assert_eq!(plan["result"]["requests"], json!([]));
+    }
+
+    #[test]
+    fn a_saved_cover_is_planned_without_a_request_with_or_without_names() {
+        for uses_names in [false, true] {
+            let (request, note) = rip_cover_plan(uses_names, true);
+            assert_eq!(request, None);
+            assert!(note.unwrap().contains("already saved"));
+        }
+        assert!(rip_cover_plan(true, false).0.is_some());
+        assert_eq!(rip_cover_plan(false, false).0, None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ Spec: `SPEC-manual-cover.md`. Plan: `tasks/plan-manual-cover.md`. Tests first fo
   - Acceptance: `with_drag_drop_handler` receives the real path of a dropped file; the window does not navigate away, for pictures and other files.
   - Verify: build, drop a file by hand, check the logged path.
   - Depends on: none.
-- [ ] **T2. Rip uses a stored cover without names** (S, `app-core/src/auto_cmd.rs`, `ipc.rs`)
+- [x] **T2. Rip uses a stored cover without names** (S, `app-core/src/auto_cmd.rs`, `ipc.rs`)
   - Acceptance: the cover step picks up this disc's stored cover with no metadata and sends nothing; `plan_rip` says so; another disc's cover is still ignored.
   - Verify: `cargo test -p app-core` with the fake disc.
   - Depends on: none.
