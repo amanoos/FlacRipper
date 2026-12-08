@@ -92,6 +92,7 @@ fn main() {
     let ipc_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
     let backend = Arc::new(DriveBackend::standard());
+    let drops = backend.clone();
     // The web view keeps its cache and profile beside the program, not in the user's profile.
     let mut web_context = wry::WebContext::new(Some(app_core::portable::web_view_data_in(
         &app_core::portable::app_dir(),
@@ -161,7 +162,11 @@ fn main() {
                 let _ = webview.evaluate_script(&format!("window.__bridge_receive({literal})"));
             }
             Event::UserEvent(UserEvent::Dropped(paths)) => {
-                say(&format!("dropped: {paths:?}"));
+                // The engine keeps the paths; the page is only told that something arrived.
+                drops.files_dropped(paths);
+                let literal = serde_json::to_string(&app_core::ipc::dropped_json())
+                    .expect("a string is JSON");
+                let _ = webview.evaluate_script(&format!("window.__bridge_receive({literal})"));
             }
             Event::UserEvent(UserEvent::Probe) => {
                 let done = proxy.clone();

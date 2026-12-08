@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::auto_cmd::{self, AutoArgs, AutoOutcome};
+use crate::cover_store::{Pending, StagedView};
 use crate::estimate::{self, Basis, History};
 use crate::events::{Event, EventSink};
 use crate::jobs::{throttled, JobRunner};
@@ -277,6 +278,15 @@ pub trait Backend {
     /// disc's folder; a later rip then uses it as it is. The dispatcher calls this only after the
     /// page confirmed the request.
     fn fetch_cover(&self, letter: char) -> Result<CoverFetchView, String>;
+    /// Check the file last dropped on the window, for the disc in this drive. Writes nothing.
+    fn stage_cover(&self, letter: char) -> Result<StagedView, String>;
+    /// Keep the staged picture as the disc's cover and return it as a `data:` URL. A cover the
+    /// disc already has is replaced only with `replace`.
+    fn apply_cover(&self, letter: char, replace: bool) -> Result<Option<String>, String>;
+    /// Forget the staged picture.
+    fn discard_cover(&self);
+    /// Delete the disc's stored cover. False when it had none.
+    fn remove_cover(&self, letter: char) -> Result<bool, String>;
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String>;
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
@@ -507,6 +517,11 @@ pub fn end_json_with(
             out.end_message.as_deref().unwrap_or(out.text.trim()),
         ),
     }
+}
+
+/// Tells the page that files were dropped on the window; it carries nothing about them.
+pub fn dropped_json() -> String {
+    json!({"v": PROTOCOL_VERSION, "event": "dropped"}).to_string()
 }
 
 /// The last event of a rip that did not produce a disc summary.
@@ -935,6 +950,53 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 Err(e) => reply_err(Some(id), &e),
             }
         }
+        "stage_cover" | "remove_cover" | "apply_cover" => {
+            let allowed: &[&str] = if kind == "apply_cover" {
+                &["v", "id", "type", "drive", "replace"]
+            } else {
+                &["v", "id", "type", "drive"]
+            };
+            if let Err(e) = only_keys(&object, allowed) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| format!("{kind} needs a drive"))
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let result = match kind {
+                "stage_cover" => backend.stage_cover(letter).map(|s| {
+                    json!({
+                        "data_url": s.data_url, "media_type": s.media_type,
+                        "width": s.width, "height": s.height, "bytes": s.bytes,
+                        "has_current": s.has_current, "current": s.current,
+                    })
+                }),
+                "remove_cover" => backend
+                    .remove_cover(letter)
+                    .map(|removed| json!({ "removed": removed })),
+                _ => match object.get("replace").and_then(Value::as_bool) {
+                    Some(replace) => backend
+                        .apply_cover(letter, replace)
+                        .map(|url| json!({ "data_url": url })),
+                    None => Err("replace must be true or false".to_string()),
+                },
+            };
+            match result {
+                Ok(v) => reply_ok(id, v),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "discard_cover" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            backend.discard_cover();
+            reply_ok(id, json!({}))
+        }
         "get_cover" => {
             if let Err(e) = only_keys(&object, &["v", "id", "type", "drive"]) {
                 return reply_err(Some(id), &e);
@@ -1018,6 +1080,8 @@ pub struct DriveBackend {
     profile_store: ProfileStore,
     /// The folder of the last finished rip, for the "open folder" button.
     last_dir: Arc<Mutex<Option<PathBuf>>>,
+    /// The dropped picture not yet kept. Holding it also orders everything that writes a cover.
+    cover_pending: Mutex<Pending>,
 }
 
 fn now_utc() -> String {
@@ -1081,6 +1145,7 @@ impl DriveBackend {
             history: History::standard(),
             profile_store: ProfileStore::standard(),
             last_dir: Arc::new(Mutex::new(None)),
+            cover_pending: Mutex::default(),
         }
     }
 
@@ -1135,6 +1200,39 @@ impl DriveBackend {
         Self::new(SettingsStore::standard())
     }
 
+    /// Files were dropped on the window; the page asks about them with `stage_cover`.
+    pub fn files_dropped(&self, paths: Vec<PathBuf>) {
+        self.pending_cover().dropped(paths);
+    }
+
+    fn pending_cover(&self) -> std::sync::MutexGuard<'_, Pending> {
+        // The data is a list of paths and bytes, still sound if a holder panicked.
+        self.cover_pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Where the cover of the disc in this drive is kept, and its tag. Refused while a rip runs:
+    /// the FLAC check compares the embedded picture with the file.
+    fn cover_place(&self, letter: char) -> Result<(PathBuf, String), String> {
+        if self.runner.is_running() {
+            return Err("a rip is running: cancel it or wait for it first".to_string());
+        }
+        let settings = self.store.load()?;
+        let tag = self.tag_of(letter)?;
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        Ok((names::disc_dir(out_dir, &tag, None), tag))
+    }
+
+    /// Take a cover given before the names were chosen to the folder the names give the disc.
+    fn follow_names(out_dir: &std::path::Path, tag: &str) -> Result<(), String> {
+        crate::cover_store::move_to(
+            &out_dir.join(metadata::unknown_album_folder(tag)),
+            &names::disc_dir(out_dir, tag, None),
+            tag,
+        )
+    }
+
     /// The tag of the disc in this drive (see `names::disc_tag`).
     fn tag_of(&self, letter: char) -> Result<String, String> {
         let disc = self.disc_of(letter)?;
@@ -1184,6 +1282,16 @@ impl Backend for DriveBackend {
         let settings = self.store.load()?;
         let out_dir = std::path::Path::new(&settings.out_dir);
         let tag = self.tag_of(letter)?;
+        let folder = names::disc_dir(out_dir, &tag, None);
+        if crate::cover_view::cover_data_url(&folder, &tag).is_some() {
+            return Ok(CoverPlanView {
+                requests: vec![],
+                have_cover: true,
+                notes: vec![
+                    "A cover is already saved for this disc; no request is needed.".to_string(),
+                ],
+            });
+        }
         if !names::album_path(out_dir, &tag).is_file() {
             return Ok(CoverPlanView {
                 requests: vec![],
@@ -1192,16 +1300,6 @@ impl Backend for DriveBackend {
                     "No names were chosen yet: the cover comes from the chosen MusicBrainz \
                      release, so choose names first."
                         .to_string(),
-                ],
-            });
-        }
-        let folder = names::disc_dir(out_dir, &tag, None);
-        if crate::cover_view::cover_data_url(&folder, &tag).is_some() {
-            return Ok(CoverPlanView {
-                requests: vec![],
-                have_cover: true,
-                notes: vec![
-                    "A cover is already saved for this disc; no request is needed.".to_string(),
                 ],
             });
         }
@@ -1229,14 +1327,22 @@ impl Backend for DriveBackend {
             );
         }
         let folder = names::disc_dir(out_dir, &tag, Some(&album));
+        // Held from the moment the answer is here until it is written, so a dropped picture is
+        // either seen by the check after the answer or stored afterwards.
+        let mut held = None;
         let got = auto_cmd::fetch_cover_file(
             &album,
             &folder,
             &tag,
             Some(contact.as_str().to_string()),
             false,
-            &mut |url, c| fetch_front(url, c, &Limits::default()).map_err(|e| e.to_string()),
+            &mut |url, c| {
+                let answer = fetch_front(url, c, &Limits::default()).map_err(|e| e.to_string());
+                held = Some(self.pending_cover());
+                answer
+            },
         );
+        drop(held);
         let (state, detail) = match got.outcome {
             workflow::StepOutcome::Done { detail, .. } => ("saved", detail),
             workflow::StepOutcome::Skipped(why) if got.path.is_some() => ("already_saved", why),
@@ -1250,6 +1356,27 @@ impl Backend for DriveBackend {
             detail,
             data_url: crate::cover_view::cover_data_url(&folder, &tag),
         })
+    }
+
+    fn stage_cover(&self, letter: char) -> Result<StagedView, String> {
+        let (folder, tag) = self.cover_place(letter)?;
+        self.pending_cover().stage(&folder, &tag)
+    }
+
+    fn apply_cover(&self, letter: char, replace: bool) -> Result<Option<String>, String> {
+        let (folder, tag) = self.cover_place(letter)?;
+        self.pending_cover().apply(&folder, &tag, replace)?;
+        Ok(crate::cover_view::cover_data_url(&folder, &tag))
+    }
+
+    fn discard_cover(&self) {
+        self.pending_cover().discard();
+    }
+
+    fn remove_cover(&self, letter: char) -> Result<bool, String> {
+        let (folder, tag) = self.cover_place(letter)?;
+        let _held = self.pending_cover();
+        crate::cover_store::remove(&folder, &tag)
     }
 
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String> {
@@ -1434,6 +1561,7 @@ impl Backend for DriveBackend {
                 .ok_or("the disc has no table of contents")?,
         );
         let (path, c) = names::choose(&disc, &tag, std::path::Path::new(&settings.out_dir), index)?;
+        Self::follow_names(std::path::Path::new(&settings.out_dir), &tag)?;
         Ok(ChosenView {
             album_path: path.display().to_string(),
             title: c.title,
@@ -1485,6 +1613,7 @@ impl Backend for DriveBackend {
                     .map_err(|e| e.to_string())
             },
         )?;
+        Self::follow_names(std::path::Path::new(&settings.out_dir), &tag)?;
         Ok(ChosenView {
             album_path: path.display().to_string(),
             title: c.title,
@@ -1689,6 +1818,28 @@ mod tests {
                 detail: "saved cover.jpg".into(),
                 data_url: self.cover.borrow().clone(),
             })
+        }
+        fn stage_cover(&self, _letter: char) -> Result<StagedView, String> {
+            Ok(StagedView {
+                data_url: "data:image/png;base64,NEW".to_string(),
+                media_type: "image/png".to_string(),
+                width: 300,
+                height: 200,
+                bytes: 45,
+                has_current: self.cover.borrow().is_some(),
+                current: self.cover.borrow().clone(),
+            })
+        }
+        fn apply_cover(&self, _letter: char, replace: bool) -> Result<Option<String>, String> {
+            if self.cover.borrow().is_some() && !replace {
+                return Err("this disc already has a cover".to_string());
+            }
+            *self.cover.borrow_mut() = Some("data:image/png;base64,NEW".to_string());
+            Ok(self.cover.borrow().clone())
+        }
+        fn discard_cover(&self) {}
+        fn remove_cover(&self, _letter: char) -> Result<bool, String> {
+            Ok(self.cover.borrow_mut().take().is_some())
         }
         fn cover(&self, letter: char) -> Result<Option<String>, String> {
             Ok(if letter == 'G' {
@@ -2532,6 +2683,53 @@ mod tests {
         ] {
             assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
         }
+    }
+
+    #[test]
+    fn a_dropped_picture_is_staged_applied_and_removed_without_any_path_from_the_page() {
+        let fake = Fake::new();
+        let ask = |text: &str| reply_with(&fake, text);
+        let s = ask(r#"{"v":1,"id":1,"type":"stage_cover","drive":"G"}"#);
+        assert_eq!(s["result"]["has_current"], false);
+        assert_eq!(s["result"]["width"], 300);
+        let a = ask(r#"{"v":1,"id":2,"type":"apply_cover","drive":"G","replace":false}"#);
+        assert_eq!(a["result"]["data_url"], "data:image/png;base64,NEW");
+        let a = ask(r#"{"v":1,"id":3,"type":"apply_cover","drive":"G","replace":false}"#);
+        assert_eq!(a["ok"], false, "a stored cover needs replace:true");
+        assert_eq!(ask(r#"{"v":1,"id":4,"type":"discard_cover"}"#)["ok"], true);
+        let r = ask(r#"{"v":1,"id":5,"type":"remove_cover","drive":"G"}"#);
+        assert_eq!(r["result"]["removed"], true);
+        for text in [
+            r#"{"v":1,"id":6,"type":"stage_cover","drive":"G","path":"C:\x.png"}"#,
+            r#"{"v":1,"id":6,"type":"stage_cover"}"#,
+            r#"{"v":1,"id":6,"type":"apply_cover","drive":"G"}"#,
+            r#"{"v":1,"id":6,"type":"apply_cover","drive":"G","replace":"yes"}"#,
+            r#"{"v":1,"id":6,"type":"remove_cover","drive":"G","path":"C:\x"}"#,
+            r#"{"v":1,"id":6,"type":"discard_cover","drive":"G"}"#,
+        ] {
+            assert_eq!(ask(text)["ok"], false, "{text}");
+        }
+        assert_eq!(dropped_json(), r#"{"event":"dropped","v":1}"#);
+    }
+
+    #[test]
+    fn a_cover_is_never_changed_while_a_rip_runs() {
+        let backend = DriveBackend::standard();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        backend
+            .runner
+            .start(move |_cancel| {
+                let _ = wait.recv();
+            })
+            .unwrap();
+        for said in [
+            backend.stage_cover('G').map(|_| ()),
+            backend.apply_cover('G', true).map(|_| ()),
+            backend.remove_cover('G').map(|_| ()),
+        ] {
+            assert!(said.unwrap_err().contains("rip is running"));
+        }
+        let _ = release.send(());
     }
 
     #[test]

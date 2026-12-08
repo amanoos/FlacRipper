@@ -431,10 +431,26 @@ pub fn fetch_cover_file(
         overwrite,
     };
     let mut sent = false;
+    let mut arrived = None;
     let result = cover_cmd::fetch(&args, &mut |url, contact| {
         sent = true;
-        ask(url, contact)
+        let answer = ask(url, contact);
+        // A picture the person gave while the answer was on its way is theirs to keep.
+        if !overwrite {
+            arrived = stored_cover(folder, tag);
+        }
+        match arrived {
+            Some(_) => Err("a cover was saved meanwhile".to_string()),
+            None => answer,
+        }
     });
+    if let Some(existing) = arrived {
+        return CoverFile {
+            outcome: StepOutcome::Skipped(already_there(&existing)),
+            sent,
+            path: Some(existing),
+        };
+    }
     let (outcome, path) = match result {
         // A release without a MusicBrainz ID in the file is not an error for the run.
         Err(Failure::Usage(m)) if m.contains("musicbrainz_release_id") => (
@@ -1200,6 +1216,41 @@ mod tests {
             assert_eq!(rip.cover, Some(stored), "{}", out.text);
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn a_picture_saved_while_the_answer_was_on_its_way_is_kept() {
+        let dir = scratch();
+        let first = AutoArgs {
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            no_cover: true,
+            no_subchannel: true,
+            pick: Some(1),
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            mb_answer: Some(answer()),
+            ..Fakes::default()
+        };
+        run_with(first, ports(&Spy::default(), &dir, fakes)).unwrap();
+        let album = album_path(&dir, &tag());
+        let folder = disc_dir(&dir, &tag(), Some(&album));
+        fs::create_dir_all(&folder).unwrap();
+        let mine = cover_path(&folder, &tag(), true);
+        let got = fetch_cover_file(&album, &folder, &tag(), None, false, &mut |_, _| {
+            fs::write(&mine, b"mine").unwrap();
+            Ok(Outcome::Image {
+                bytes: b"\xFF\xD8 downloaded".to_vec(),
+                final_url: "https://archive.org/x".to_string(),
+                hops: 1,
+            })
+        });
+        assert!(got.sent);
+        assert_eq!(got.path, Some(mine.clone()));
+        assert!(!cover_path(&folder, &tag(), false).exists());
+        assert!(matches!(got.outcome, StepOutcome::Skipped(ref m) if m.contains("already exists")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

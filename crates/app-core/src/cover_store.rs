@@ -6,7 +6,103 @@ use std::path::{Path, PathBuf};
 
 use cover_art::{check_image, ImageInfo, MAX_EMBED_BYTES};
 
+use crate::auto_cmd::stored_cover;
+use crate::cover_view::{base64, cover_data_url};
 use crate::names::cover_path;
+
+/// A dropped picture shown to the person before it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedView {
+    pub data_url: String,
+    pub media_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+    /// The disc already has a cover, and `current` shows it when it can be shown.
+    pub has_current: bool,
+    pub current: Option<String>,
+}
+
+struct Staged {
+    tag: String,
+    bytes: Vec<u8>,
+    info: ImageInfo,
+}
+
+/// What was dropped on the window and not yet kept. The page never sees or names the path.
+#[derive(Default)]
+pub struct Pending {
+    dropped: Vec<PathBuf>,
+    staged: Option<Staged>,
+}
+
+impl Pending {
+    pub fn dropped(&mut self, paths: Vec<PathBuf>) {
+        self.dropped = paths;
+        self.staged = None;
+    }
+
+    /// Read and check what was dropped, for the disc with this tag. Writes nothing.
+    pub fn stage(&mut self, folder: &Path, tag: &str) -> Result<StagedView, String> {
+        let paths = std::mem::take(&mut self.dropped);
+        if paths.is_empty() {
+            return Err("no file was dropped".to_string());
+        }
+        let (bytes, info) = read_dropped(&paths)?;
+        let view = StagedView {
+            data_url: format!("data:{};base64,{}", info.media_type, base64(&bytes)),
+            media_type: info.media_type.clone(),
+            width: info.width,
+            height: info.height,
+            bytes: bytes.len(),
+            has_current: stored_cover(folder, tag).is_some(),
+            current: cover_data_url(folder, tag),
+        };
+        self.staged = Some(Staged {
+            tag: tag.to_string(),
+            bytes,
+            info,
+        });
+        Ok(view)
+    }
+
+    /// Keep the staged picture, as it was seen. `replace` says the person agreed to lose the
+    /// cover the disc already has.
+    pub fn apply(&mut self, folder: &Path, tag: &str, replace: bool) -> Result<(), String> {
+        let staged = self
+            .staged
+            .as_ref()
+            .filter(|s| s.tag == tag)
+            .ok_or("there is no picture waiting for this disc; drop it again")?;
+        if !replace && stored_cover(folder, tag).is_some() {
+            return Err("this disc already has a cover".to_string());
+        }
+        store(folder, tag, &staged.bytes, &staged.info)?;
+        self.staged = None;
+        Ok(())
+    }
+
+    pub fn discard(&mut self) {
+        self.staged = None;
+    }
+}
+
+/// Take the disc's cover from `from` to `to` (the folder its names give it), unless `to` has one.
+pub fn move_to(from: &Path, to: &Path, tag: &str) -> Result<(), String> {
+    let Some(cover) = stored_cover(from, tag) else {
+        return Ok(());
+    };
+    if from == to || stored_cover(to, tag).is_some() {
+        return Ok(());
+    }
+    let said = |e: std::io::Error| format!("the cover could not be moved: {e}");
+    fs::create_dir_all(to).map_err(said)?;
+    let name = cover.file_name().ok_or("the cover has no file name")?;
+    fs::rename(&cover, to.join(name)).map_err(said)?;
+    // Only an emptied folder goes; anything else in it stays where it is.
+    let _ = fs::remove_dir(from);
+    Ok(())
+}
 
 /// Read the one dropped file and check it by its bytes. Nothing is written.
 pub fn read_dropped(paths: &[PathBuf]) -> Result<(Vec<u8>, ImageInfo), String> {
@@ -147,6 +243,79 @@ mod tests {
         assert!(!cover_path(&folder, TAG, false).exists());
         assert_eq!(fs::read(&first).unwrap(), bytes);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_dropped_picture_is_staged_then_applied_as_it_was_seen() {
+        let dir = scratch();
+        let source = file(&dir, "p.png", &png());
+        let folder = dir.join("disc");
+        let mut pending = Pending::default();
+        assert!(pending.stage(&folder, TAG).is_err(), "nothing was dropped");
+        pending.dropped(vec![source.clone()]);
+        let view = pending.stage(&folder, TAG).unwrap();
+        assert!(view.data_url.starts_with("data:image/png;base64,"));
+        assert_eq!((view.width, view.height), (300, 200));
+        assert!(!view.has_current);
+        assert!(!folder.exists(), "staging writes nothing");
+        // The file changing afterwards does not change what is stored.
+        fs::write(&source, b"changed").unwrap();
+        pending.apply(&folder, TAG, false).unwrap();
+        assert_eq!(fs::read(cover_path(&folder, TAG, true)).unwrap(), png());
+        assert!(pending.apply(&folder, TAG, true).is_err(), "used up");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_cover_is_replaced_only_when_told_to() {
+        let dir = scratch();
+        let old = cover_path(&dir, TAG, false);
+        fs::write(&old, b"older").unwrap();
+        let mut pending = Pending::default();
+        pending.dropped(vec![file(&dir, "p.png", &png())]);
+        assert!(pending.stage(&dir, TAG).unwrap().has_current);
+        let said = pending.apply(&dir, TAG, false).unwrap_err();
+        assert!(said.contains("already"), "{said}");
+        assert_eq!(fs::read(&old).unwrap(), b"older");
+        pending.apply(&dir, TAG, true).unwrap();
+        assert!(!old.exists());
+        assert!(cover_path(&dir, TAG, true).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_staged_for_one_disc_is_not_applied_to_another() {
+        let dir = scratch();
+        let mut pending = Pending::default();
+        pending.dropped(vec![file(&dir, "p.png", &png())]);
+        pending.stage(&dir, TAG).unwrap();
+        assert!(pending.apply(&dir, "another-disc", false).is_err());
+        assert!(!cover_path(&dir, "another-disc", true).exists());
+        pending.dropped(vec![file(&dir, "q.png", &png())]);
+        pending.stage(&dir, TAG).unwrap();
+        pending.discard();
+        assert!(pending.apply(&dir, TAG, false).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cover_follows_the_disc_to_its_named_folder_unless_one_is_there() {
+        let dir = scratch();
+        let unknown = dir.join("Unknown Album - x");
+        let named = dir.join("Band").join("2020 - Album");
+        move_to(&unknown, &named, TAG).unwrap();
+        assert!(!named.exists(), "nothing to move, nothing made");
+        fs::create_dir_all(&unknown).unwrap();
+        fs::write(cover_path(&unknown, TAG, true), b"mine").unwrap();
+        move_to(&unknown, &named, TAG).unwrap();
+        assert_eq!(fs::read(cover_path(&named, TAG, true)).unwrap(), b"mine");
+        assert!(!unknown.exists(), "the emptied folder goes");
+        fs::create_dir_all(&unknown).unwrap();
+        fs::write(cover_path(&unknown, TAG, false), b"other").unwrap();
+        move_to(&unknown, &named, TAG).unwrap();
+        assert!(!cover_path(&named, TAG, false).exists());
+        assert!(cover_path(&unknown, TAG, false).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
