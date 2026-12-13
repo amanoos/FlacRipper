@@ -451,7 +451,9 @@ enum Cmd {
         /// With --all: write a CUE sheet beside the FLAC files after the last track (needs --flac
         /// and --metadata or --cd-text). It lists only what the tool knows: no INDEX 00, ISRC or
         /// CATALOG
-        #[arg(long, requires = "all")]
+        // `requires` alone lets `--track --cue` through: clap drops a requirement that conflicts
+        // with an argument that was given.
+        #[arg(long, requires = "all", conflicts_with = "track")]
         cue: bool,
         /// Store this JPEG or PNG as the front cover of every FLAC file (needs --flac). It is
         /// checked before any sector is read; it is decoration, not evidence about the rip
