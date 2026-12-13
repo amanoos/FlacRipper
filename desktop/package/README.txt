@@ -70,10 +70,13 @@ Where things go
 
 Network use
   The MusicBrainz lookup goes out by itself when a disc is loaded; the cover lookup only after
-  you confirm it. The program talks only to musicbrainz.org (disc lookup) and
-  coverartarchive.org (cover, which may redirect to archive.org). Neither service needs an
-  account or a key. MusicBrainz asks every program to identify itself, so each request carries
-  the program's name and version and the address of this project's page
+  you confirm it. The window talks only to musicbrainz.org (disc lookup) and
+  coverartarchive.org (cover, which may redirect to archive.org). The command line program,
+  discovery.exe, sends nothing unless you ask for it: --online for those two, rip --ctdb for
+  one lookup at db.cue.tools (the CUETools database, sent only the table of contents), and
+  report --online-lookups to fetch the drive-offset list from accuraterip.com. None of them
+  needs an account or a key. MusicBrainz asks every program to identify itself, so each request
+  to it or for a cover carries the program's name and version and the address of this project's page
   (https://github.com/amanoos/FlacRipper) in its User-Agent, and nothing else about you. In
   Settings you can enter a contact of your own to be sent instead; it is stored only in the
   settings file, never in a rip log or next to your music. MusicBrainz data is used for
