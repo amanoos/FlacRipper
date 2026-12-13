@@ -424,7 +424,8 @@ mod tests {
         )
         .unwrap();
         let out = Path::new("E:\\RIPS");
-        let (path, sheet) = sheet_plan(&album, &toc(), out, false, "t", false).unwrap();
+        // `overwrite`, so that a sheet really in that folder on the machine cannot fail the test.
+        let (path, sheet) = sheet_plan(&album, &toc(), out, false, "t", true).unwrap();
 
         let length = |p: &Path| p.display().to_string().chars().count();
         assert!(length(&path) <= metadata::MAX_PATH_CHARS, "{path:?}");
