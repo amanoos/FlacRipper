@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use cue::{Sheet, SheetTrack};
 use drive_discovery::{probe_toc, Toc};
-use metadata::{check_path_length, flac_relative_path, flat_flac_name, safe_component, Album};
+use metadata::{check_path_length, fitted_file_name, flac_relative_path, flat_flac_name, Album};
 use mmc_transport::{CancelToken, SptiTransport};
 use secure_rip::CueRecord;
 
@@ -20,11 +20,11 @@ use crate::subchannel_cmd::{load_scan, LoadedScan};
 const LEAVES_OUT: &str = "no INDEX 00, ISRC or CATALOG lines: the sub-channel is not read";
 
 /// Where a track's FLAC file is, relative to the output folder.
-fn flac_relative(album: &Album, track: u8, flat: bool) -> Option<PathBuf> {
+fn flac_relative(out_dir: &Path, album: &Album, track: u8, flat: bool) -> Option<PathBuf> {
     if flat {
         Some(PathBuf::from(flat_flac_name(track)))
     } else {
-        flac_relative_path(album, track)
+        flac_relative_path(out_dir, album, track)
     }
 }
 
@@ -44,7 +44,8 @@ pub fn sheet_plan(
     let first = *audio
         .first()
         .ok_or_else(|| Failure::Usage("the disc has no audio tracks".into()))?;
-    let first_relative = flac_relative(album, first, flat).ok_or_else(|| no_entry(first))?;
+    let first_relative =
+        flac_relative(out_dir, album, first, flat).ok_or_else(|| no_entry(first))?;
     let folder_relative = first_relative
         .parent()
         .map(Path::to_path_buf)
@@ -52,7 +53,7 @@ pub fn sheet_plan(
     let name = if flat {
         "disc.cue".to_string()
     } else {
-        format!("{}.cue", safe_component(&album.title, 80))
+        fitted_file_name(out_dir, &folder_relative, "", &album.title, 80, ".cue")
     };
     let relative = folder_relative.join(name);
     check_path_length(out_dir, &relative).map_err(|e| Failure::Usage(e.to_string()))?;
@@ -66,7 +67,8 @@ pub fn sheet_plan(
 
     let mut tracks = Vec::with_capacity(audio.len());
     for &number in &audio {
-        let relative = flac_relative(album, number, flat).ok_or_else(|| no_entry(number))?;
+        let relative =
+            flac_relative(out_dir, album, number, flat).ok_or_else(|| no_entry(number))?;
         let entry = album.track(number).ok_or_else(|| no_entry(number))?;
         let pre_emphasis = toc
             .tracks
@@ -261,7 +263,7 @@ pub fn cue_record(written: &Written) -> CueRecord {
 pub fn missing_files(album: &Album, toc: &Toc, out_dir: &Path, flat: bool) -> Vec<PathBuf> {
     audio_tracks_of(toc)
         .into_iter()
-        .filter_map(|n| flac_relative(album, n, flat))
+        .filter_map(|n| flac_relative(out_dir, album, n, flat))
         .map(|relative| out_dir.join(relative))
         .filter(|path| !path.exists())
         .collect()
@@ -406,6 +408,42 @@ mod tests {
         assert_eq!(sheet.tracks[1].file, "02 - Two _Q_.flac");
         assert_eq!(sheet.tracks[1].performer, "Guest");
         assert!(sheet.disc_id.is_some());
+    }
+
+    /// A real disc whose names each pass their own limit but together passed 240 characters.
+    #[test]
+    fn long_names_are_cut_so_the_sheet_and_its_files_fit_the_path_limit() {
+        let album = metadata::parse_metadata(
+            r#"{"title":"Smetana: The Moldau / Liszt: Les Preludes / Sibelius: Finlandia, Pelleas et Melisande",
+                "artist":"Smetana, Liszt, Sibelius; Berliner Philharmoniker, Herbert von Karajan",
+                "date":"1995","tracks":[
+                {"number":1,"title":"Ma Vlast: No. 2 The Moldau"},
+                {"number":2,"title":"Pelleas et Melisande, Op. 46: VII. Entr'acte - Allegretto"},
+                {"number":3,"title":"Finlandia"}]}"#,
+            &[1, 2, 3],
+        )
+        .unwrap();
+        let out = Path::new("E:\\RIPS");
+        let (path, sheet) = sheet_plan(&album, &toc(), out, false, "t", false).unwrap();
+
+        let length = |p: &Path| p.display().to_string().chars().count();
+        assert!(length(&path) <= metadata::MAX_PATH_CHARS, "{path:?}");
+        assert_eq!(path.extension().unwrap(), "cue");
+        let folder = path.parent().unwrap();
+        assert_eq!(folder, out.join(metadata::album_folder_relative(&album)));
+        for (track, start) in sheet.tracks.iter().zip(["01 - ", "02 - ", "03 - "]) {
+            assert!(
+                length(&folder.join(&track.file)) <= metadata::MAX_PATH_CHARS,
+                "{}",
+                track.file
+            );
+            assert!(track.file.starts_with(start) && track.file.ends_with(".flac"));
+        }
+        // Only the names on disk are cut, never the text in the sheet.
+        assert_eq!(
+            sheet.tracks[1].title,
+            "Pelleas et Melisande, Op. 46: VII. Entr'acte - Allegretto"
+        );
     }
 
     #[test]

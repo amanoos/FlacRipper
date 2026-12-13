@@ -34,7 +34,7 @@ Run:    discovery rip --drive G: --all --flac --metadata album.json --cue      #
 2. **Tracks.** For each audio track in order: `FILE "<name>" WAVE`, `TRACK NN AUDIO`, `TITLE`, `PERFORMER`, `FLAGS PRE` when the table of contents says pre-emphasis, `INDEX 01 00:00:00`. The file name is the name of the FLAC file relative to the sheet.
 3. **Data tracks** are not listed (they are not ripped); a comment names them, so the sheet does not pretend the disc has none.
 4. **Text.** Titles and artists as typed, except that a double quote becomes a single quote (the format has no escape), and control characters cannot occur (the metadata is checked). The tags keep the original.
-5. **Where.** Beside the FLAC files: in the album folder with the album layout (`<Album>.cue`, the name made Windows-safe like the folders), in `<out>` with `--layout flat` (`disc.cue`). An existing sheet is not replaced without `--overwrite`, and that is checked before any sector is read.
+5. **Where.** Beside the FLAC files: in the album folder with the album layout (`<Album>.cue`, the name made Windows-safe like the folders, and cut if the full path would pass 240 characters), in `<out>` with `--layout flat` (`disc.cue`). An existing sheet is not replaced without `--overwrite`, and that is checked before any sector is read.
 6. **Rip log.** An optional `cue` block (schema 1.6): the sheet's path relative to `--out`, its SHA-256, the number of tracks, and the statement that it holds no INDEX 00, ISRC or CATALOG. The sheet is written once per run, so only the last track's log of a `rip --all` run carries the block (Open Question 4).
 7. **Never** in the sheet or the log: the words verified or accurate, a database result, an offset claim.
 

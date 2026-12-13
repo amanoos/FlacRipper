@@ -17,10 +17,18 @@ import {
   type RipOptions,
   type RipPlanView,
   type SettingsView,
+  type StagedCoverView,
 } from "./bridge";
 import { DiscArt, overallFraction } from "./screens/art";
 import { estimateSentence } from "./screens/timing";
-import { renderCoverOffer, renderCoverPlan, renderCoverResult } from "./screens/cover";
+import {
+  renderCoverDropOnly,
+  renderCoverOffer,
+  renderCoverOwn,
+  renderCoverPlan,
+  renderCoverReplace,
+  renderCoverResult,
+} from "./screens/cover";
 import { renderDisc, renderDrives } from "./screens/disc";
 import { renderProfiles } from "./screens/profile";
 import {
@@ -229,6 +237,8 @@ export async function start(bridge: Bridge): Promise<void> {
         await showSavedCover(letter, plan);
       } else if (plan.requests.length > 0) {
         offerCover(letter);
+      } else {
+        renderCoverDropOnly(coverBox);
       }
     } catch {
       // The offer simply does not appear; the rip and its own cover option still work.
@@ -241,7 +251,72 @@ export async function start(bridge: Bridge): Promise<void> {
       coverBox,
       { state: "already_saved", detail: plan.notes.join(" "), data_url: coverUrl },
       () => offerCover(letter),
+      () => void removeCover(letter),
     );
+  }
+
+  // ---- the person's own picture: the engine holds the dropped file; the page never has a path ----
+
+  async function takeDrop(): Promise<void> {
+    const letter = selected;
+    if (!letter || audioTracks === 0) {
+      say("Read an audio disc first, then drop the picture again.");
+      return;
+    }
+    const mine = discGeneration;
+    try {
+      const staged = await bridge.request<StagedCoverView>("stage_cover", { drive: letter });
+      if (mine !== discGeneration) return;
+      if (!staged.has_current) {
+        await applyCover(letter, staged, false);
+        return;
+      }
+      renderCoverReplace(
+        coverBox,
+        staged,
+        () => void applyCover(letter, staged, true),
+        () => void keepCover(letter),
+      );
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function applyCover(letter: string, staged: StagedCoverView, replace: boolean): Promise<void> {
+    try {
+      const { data_url } = await bridge.request<{ data_url: string | null }>("apply_cover", {
+        drive: letter,
+        replace,
+      });
+      coverUrl = data_url;
+      art.setCover(data_url);
+      renderCoverOwn(coverBox, { ...staged, data_url: data_url ?? staged.data_url }, () => void removeCover(letter));
+      say("Your picture is the cover.");
+    } catch (e) {
+      say(message(e));
+    }
+  }
+
+  async function keepCover(letter: string): Promise<void> {
+    try {
+      await bridge.request("discard_cover");
+    } catch (e) {
+      say(message(e));
+    }
+    await probeCover(letter);
+  }
+
+  async function removeCover(letter: string): Promise<void> {
+    try {
+      await bridge.request("remove_cover", { drive: letter });
+    } catch (e) {
+      say(message(e));
+      return;
+    }
+    coverUrl = null;
+    art.setCover(null);
+    say("The cover was removed.");
+    await probeCover(letter);
   }
 
   async function showCoverPlan(letter: string): Promise<void> {
@@ -273,7 +348,12 @@ export async function start(bridge: Bridge): Promise<void> {
       if (mine !== discGeneration) return;
       coverUrl = result.data_url;
       art.setCover(result.data_url);
-      renderCoverResult(coverBox, result, () => offerCover(letter));
+      renderCoverResult(
+        coverBox,
+        result,
+        () => offerCover(letter),
+        () => void removeCover(letter),
+      );
       say(
         result.state === "none"
           ? "The Cover Art Archive has no front cover for this release."
@@ -389,7 +469,9 @@ export async function start(bridge: Bridge): Promise<void> {
   }
 
   bridge.onEvent((event) => {
-    if (event.event === "finished") {
+    if (event.event === "dropped") {
+      void takeDrop();
+    } else if (event.event === "finished") {
       progress = null;
       setRipEnabled(true);
       art.setSpinning(false);
@@ -428,6 +510,7 @@ export async function start(bridge: Bridge): Promise<void> {
   async function showDisc(letter: string): Promise<void> {
     selected = letter;
     discGeneration += 1;
+    audioTracks = 0;
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
     namesBox.replaceChildren();
@@ -551,6 +634,7 @@ export async function start(bridge: Bridge): Promise<void> {
     resultBox.replaceChildren();
     estimateBox.textContent = "";
     coverUrl = null;
+    audioTracks = 0;
     art.setCover(null);
     discBox.replaceChildren(
       Object.assign(document.createElement("p"), {

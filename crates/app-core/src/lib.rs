@@ -5,6 +5,7 @@
 pub mod accuraterip_cmd;
 pub mod auto_cmd;
 pub mod cover_cmd;
+pub mod cover_store;
 pub mod cover_view;
 pub mod ctdb_cmd;
 pub mod cue_cmd;

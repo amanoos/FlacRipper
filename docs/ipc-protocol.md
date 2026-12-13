@@ -27,16 +27,20 @@ The page sends one JSON text per request through `window.ipc.postMessage`. The h
 | `choose_found` | `drive`, `index` (1 to 1000, a result of the last search), `confirmed` | the same as `choose_names`. **Refused unless `confirmed` is exactly `true`.** Asks MusicBrainz once for that release's track list (none if `musicbrainz-release-<id>.json` is already saved), checks it has a medium with as many tracks as the disc, and writes `album-<tag>.json`; a file changed by hand is never replaced |
 | `choose_names` | `drive`, `index` (1 to 1000) | `{ "album_path", "title", "artist", "date", "tracks": [ { "number", "title" } ], "note" }`. Writes `album-<tag>.json` for this disc in the output folder from the saved answer (`<tag>` comes from the disc's table of contents, so another disc's names are never used); an album file that was changed by hand is never replaced |
 | `eject` | `drive` | `{ "ejected": true }`. Opens the drive's tray through Windows (`IOCTL_STORAGE_EJECT_MEDIA`) so the disc can be changed. Refused for a drive Windows does not report as optical and while a rip runs. Moves the tray only; it reads and writes nothing on the disc, and the SCSI allowlist is unchanged. The tray is closed by hand |
-| `plan_cover` | `drive` | `{ "requests": [ { "host", "purpose" } ], "have_cover": bool, "notes": [text] }`. Sends nothing. `requests` holds the one Cover Art Archive lookup when names are chosen and no cover is saved for the disc yet; empty (with a note) when no names were chosen, and `have_cover` is true when a cover is already saved |
+| `plan_cover` | `drive` | `{ "requests": [ { "host", "purpose" } ], "have_cover": bool, "notes": [text] }`. Sends nothing. `requests` holds the one Cover Art Archive lookup when names are chosen and no cover is saved for the disc yet; empty (with a note) when no names were chosen, and `have_cover` is true when a cover is already saved, with or without names |
 | `fetch_cover` | `drive`, `confirmed` | `{ "state": "saved" or "already_saved" or "none", "detail", "data_url" }`. **Refused unless `confirmed` is exactly `true`.** Gets the front cover of the chosen release now, apart from any rip, and saves it in the disc's folder; `none` means the Cover Art Archive has no front cover for the release; `data_url` is the picture (inline PNG or JPEG) when there is one to show. A cover already saved is used as it is and nothing is sent. Needs names chosen. A later rip uses the saved cover and sends no second request |
-| `plan_rip` | `drive`, `cover` (bool) | `{ "requests": [ { "host", "purpose" } ], "uses_names": bool, "notes": [ text ] }`. Sends nothing. `requests` holds the cover lookup when a cover is wanted and names were chosen |
+| `plan_rip` | `drive`, `cover` (bool) | `{ "requests": [ { "host", "purpose" } ], "uses_names": bool, "notes": [ text ] }`. Sends nothing. `requests` holds the cover lookup when a cover is wanted, names were chosen and no cover is saved; a saved cover is used with or without names |
 | `start` | `drive`, `flac_level` (0 to 8), `cover`, `cue`, `subchannel` (bools), `confirmed` (optional bool) | `{ "started": true }` at once; the rip runs in the background and pushes events. **A start with `cover:true` is refused unless `confirmed` is exactly `true`.** Refused while another rip runs, and when a cover is wanted but no contact is saved. Never replaces existing output |
+| `stage_cover` | `drive` | `{ "data_url", "media_type", "width", "height", "bytes", "has_current": bool, "current": data URL or null }`. Reads and checks the file last dropped on the window (one JPEG or PNG, at most 5 MB, judged by its bytes) for the disc in the drive. Writes and sends nothing. The page cannot name a file |
+| `apply_cover` | `drive`, `replace` (bool) | `{ "data_url" }`. Keeps the staged picture, exactly as staged, as the disc's `cover-<tag>.jpg` or `.png`, removing the other. **A cover already saved is replaced only with `replace:true`**, which the page sends only after showing both. Refused for another disc than the one staged for |
+| `discard_cover` | none | `{}`. Forgets the staged picture |
+| `remove_cover` | `drive` | `{ "removed": bool }`. Deletes this disc's saved cover (dropped or fetched). Sends nothing |
 | `cancel` | none | `{ "cancelled": bool }`; true when a rip was running and was asked to stop. The rip stops at the next safe point and reports how far it got |
 | `open_folder` | none | `{ "opened": path }`: shows the folder of the last finished rip in Windows Explorer. The page cannot name a path |
 
 ## Events
 
-A running rip pushes messages with an `event` field and no `id`, as `{ "v": 1, "event": ..., ... }`:
+A running rip (and a drop on the window) pushes messages with an `event` field and no `id`, as `{ "v": 1, "event": ..., ... }`:
 
 | event | fields |
 |---|---|
@@ -47,10 +51,13 @@ A running rip pushes messages with an `event` field and no `id`, as `{ "v": 1, "
 | `encoding` | `track` |
 | `track_done` | `track`, `status` (the rip log's word) |
 | `note` | `text` |
+| `dropped` | none. Not part of a rip: files were dropped on the window, and the page asks about them with `stage_cover`. The paths stay in the program |
 | `finished` | the end of a rip that produced a disc summary: `state`, `state_text` (fixed words from the workflow rules), `run_status` (`completed`, `cancelled`, `output_failed`), `run_text` (a fixed sentence for a cancelled run, otherwise null), `exit_code`, `summary_path`, `album_dir`, `tracks` (`number`, `status`, `flac_ok`, `flac_check` (fixed words: `passed`, `FAILED`, or `not run (the rip was cancelled)` for a track still named `*.pcm.partial`), `database_match`, `file`), `steps`, `requests`, `offset_validated`, `note`, `activity` (what each finished track took, measured from the rip's own events: `tracks` of `number`, `audio_seconds`, `read_seconds` (both passes and re-reads), `encode_seconds` (making the FLAC file and decoding it again), `total_seconds`, `retries`, `speed_tenths` (seconds of audio per second of reading, in tenths of a CD multiple), `pcm_bytes`, `flac_bytes` (the file's size, null if it could not be measured), `ratio_permille` (FLAC size as thousandths of the audio's size); and `total` with the same fields for the whole rip) |
 | `stopped` | the end of a rip that wrote no summary: `kind` (`needs_choice` for existing output, else `failed`), `message` |
 
 Every rip ends with exactly one `finished` or `stopped`. The page shows statuses and the state exactly as received and decides nothing from them.
+
+`stage_cover`, `apply_cover` and `remove_cover` are refused while a rip runs: the FLAC check compares the embedded picture with the file.
 
 ## Reply
 ```json

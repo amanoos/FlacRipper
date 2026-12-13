@@ -333,12 +333,26 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
     fn name(&self) -> &'static str {
         "cover"
     }
+    /// A cover already stored for the disc is used without any request, so the step runs
+    /// offline too and checks `--online` itself before asking.
     fn needs_network(&self) -> bool {
-        true
+        false
     }
     fn run(&mut self, ctx: &mut Ctx<'a>) -> StepOutcome {
         if ctx.args.no_cover {
             return StepOutcome::Skipped("--no-cover".to_string());
+        }
+        let stored = stored_cover(&ctx.disc_folder(), &ctx.tag);
+        let may_ask = ctx.args.online && ctx.metadata.is_some();
+        if let Some(path) = stored.filter(|_| !(ctx.args.overwrite && may_ask)) {
+            let why = already_there(&path);
+            ctx.cover = Some(path);
+            return StepOutcome::Skipped(why);
+        }
+        if !ctx.args.online {
+            return StepOutcome::Skipped(
+                "sends network requests; run with --online to allow them".to_string(),
+            );
         }
         let Some(metadata) = ctx.metadata.clone() else {
             return StepOutcome::Skipped("no metadata, so no release to ask about".to_string());
@@ -366,6 +380,18 @@ impl<'a> Step<Ctx<'a>> for CoverStep {
     }
 }
 
+/// The picture already stored for the disc with this tag in `folder`.
+pub fn stored_cover(folder: &Path, tag: &str) -> Option<PathBuf> {
+    [false, true]
+        .into_iter()
+        .map(|png| cover_path(folder, tag, png))
+        .find(|p| p.exists())
+}
+
+fn already_there(path: &Path) -> String {
+    format!("{} already exists and is used as it is", path.display())
+}
+
 /// What getting the front cover for a disc came to.
 pub struct CoverFile {
     /// The step's words: `Done` (saved), `Skipped` (already there, or the Cover Art Archive has
@@ -389,18 +415,12 @@ pub fn fetch_cover_file(
     overwrite: bool,
     ask: &mut dyn FnMut(&str, &Contact) -> Result<Outcome, String>,
 ) -> CoverFile {
-    for png in [false, true] {
-        let existing = cover_path(folder, tag, png);
-        if existing.exists() && !overwrite {
-            return CoverFile {
-                outcome: StepOutcome::Skipped(format!(
-                    "{} already exists and is used as it is",
-                    existing.display()
-                )),
-                sent: false,
-                path: Some(existing),
-            };
-        }
+    if let Some(existing) = stored_cover(folder, tag).filter(|_| !overwrite) {
+        return CoverFile {
+            outcome: StepOutcome::Skipped(already_there(&existing)),
+            sent: false,
+            path: Some(existing),
+        };
     }
     let out = cover_path(folder, tag, false);
     let args = FetchArgs {
@@ -411,10 +431,26 @@ pub fn fetch_cover_file(
         overwrite,
     };
     let mut sent = false;
+    let mut arrived = None;
     let result = cover_cmd::fetch(&args, &mut |url, contact| {
         sent = true;
-        ask(url, contact)
+        let answer = ask(url, contact);
+        // A picture the person gave while the answer was on its way is theirs to keep.
+        if !overwrite {
+            arrived = stored_cover(folder, tag);
+        }
+        match arrived {
+            Some(_) => Err("a cover was saved meanwhile".to_string()),
+            None => answer,
+        }
     });
+    if let Some(existing) = arrived {
+        return CoverFile {
+            outcome: StepOutcome::Skipped(already_there(&existing)),
+            sent,
+            path: Some(existing),
+        };
+    }
     let (outcome, path) = match result {
         // A release without a MusicBrainz ID in the file is not an error for the run.
         Err(Failure::Usage(m)) if m.contains("musicbrainz_release_id") => (
@@ -1156,6 +1192,80 @@ mod tests {
         assert!(!parsed.offset_validated);
         assert!(parsed.requests.is_empty());
         assert!(unnamed.join("disc-summary.md").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_cover_is_used_offline_and_without_names_and_nothing_is_sent() {
+        for online in [false, true] {
+            let dir = scratch();
+            let unnamed = dir.join(format!("Unknown Album - {}", tag()));
+            fs::create_dir_all(&unnamed).unwrap();
+            let stored = cover_path(&unnamed, &tag(), true);
+            fs::write(&stored, b"picture").unwrap();
+            let spy = Spy::default();
+            let a = AutoArgs {
+                online,
+                no_lookup: true,
+                ..args(&dir)
+            };
+            let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+            assert_eq!(out.exit_code, 0, "{}", out.text);
+            assert_eq!(spy.cover_requests.get(), 0);
+            let rip = spy.rip_args.borrow().clone().unwrap();
+            assert_eq!(rip.cover, Some(stored), "{}", out.text);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_picture_saved_while_the_answer_was_on_its_way_is_kept() {
+        let dir = scratch();
+        let first = AutoArgs {
+            online: true,
+            contact: Some(CONTACT.to_string()),
+            no_cover: true,
+            no_subchannel: true,
+            pick: Some(1),
+            ..args(&dir)
+        };
+        let fakes = Fakes {
+            mb_answer: Some(answer()),
+            ..Fakes::default()
+        };
+        run_with(first, ports(&Spy::default(), &dir, fakes)).unwrap();
+        let album = album_path(&dir, &tag());
+        let folder = disc_dir(&dir, &tag(), Some(&album));
+        fs::create_dir_all(&folder).unwrap();
+        let mine = cover_path(&folder, &tag(), true);
+        let got = fetch_cover_file(&album, &folder, &tag(), None, false, &mut |_, _| {
+            fs::write(&mine, b"mine").unwrap();
+            Ok(Outcome::Image {
+                bytes: b"\xFF\xD8 downloaded".to_vec(),
+                final_url: "https://archive.org/x".to_string(),
+                hops: 1,
+            })
+        });
+        assert!(got.sent);
+        assert_eq!(got.path, Some(mine.clone()));
+        assert!(!cover_path(&folder, &tag(), false).exists());
+        assert!(matches!(got.outcome, StepOutcome::Skipped(ref m) if m.contains("already exists")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_cover_leaves_a_stored_picture_out() {
+        let dir = scratch();
+        let unnamed = dir.join(format!("Unknown Album - {}", tag()));
+        fs::create_dir_all(&unnamed).unwrap();
+        fs::write(cover_path(&unnamed, &tag(), false), b"picture").unwrap();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            no_cover: true,
+            ..args(&dir)
+        };
+        run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        assert_eq!(spy.rip_args.borrow().clone().unwrap().cover, None);
         let _ = fs::remove_dir_all(&dir);
     }
 

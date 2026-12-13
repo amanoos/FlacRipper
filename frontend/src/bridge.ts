@@ -108,6 +108,17 @@ export interface CoverFetchView {
   data_url: string | null;
 }
 
+/** A picture dropped on the window, checked by the engine and not yet kept. */
+export interface StagedCoverView {
+  data_url: string;
+  media_type: string;
+  width: number;
+  height: number;
+  bytes: number;
+  has_current: boolean;
+  current: string | null;
+}
+
 /** How long a rip is expected to take, for a clean disc, worked out by the engine. */
 export interface EstimateView {
   sectors: number;
@@ -209,6 +220,7 @@ export type JobEvent =
   | { event: "step"; name: string; state: string; detail: string }
   | { event: "track_done"; track: number; status: string }
   | { event: "note"; text: string }
+  | { event: "dropped" }
   | EtaEvent
   | FinishedEvent
   | StoppedEvent;

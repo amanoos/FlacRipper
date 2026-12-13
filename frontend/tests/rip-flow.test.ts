@@ -20,6 +20,8 @@ interface Setup {
   coverPlan?: { requests: Array<{ host: string; purpose: string }>; have_cover: boolean; notes: string[] };
   /** What the engine answers to a confirmed cover lookup (an error text makes it fail). */
   coverFetch?: { state: string; detail: string; data_url: string | null } | { error: string };
+  /** What the engine makes of a dropped file (an error text makes it refuse it). */
+  staged?: Record<string, unknown> | { error: string };
   /** Makes the engine refuse an eject with this text. */
   ejectError?: string;
   /** The releases the disc lookup lists (default: one exact release) and the search finds. */
@@ -96,6 +98,9 @@ function engine(setup: Setup) {
               }
             : { requests: [], have_cover: false, notes: ["No names were chosen yet."] }),
         eject: { ejected: true },
+        apply_cover: { data_url: "data:image/png;base64,TkVX" },
+        discard_cover: {},
+        remove_cover: { removed: true },
         start: { started: true },
         get_cover: { data_url: setup.cover ?? null },
         cancel: { cancelled: true },
@@ -108,6 +113,10 @@ function engine(setup: Setup) {
           ? { v: 1, id: req["id"], ok: false, error: setup.startError }
           : type === "eject" && setup.ejectError
             ? { v: 1, id: req["id"], ok: false, error: setup.ejectError }
+          : type === "stage_cover"
+            ? setup.staged && "error" in setup.staged
+              ? { v: 1, id: req["id"], ok: false, error: setup.staged["error"] }
+              : ok(setup.staged)
           : type === "fetch_cover"
             ? fetched && "error" in fetched
               ? { v: 1, id: req["id"], ok: false, error: fetched.error }
@@ -593,6 +602,89 @@ describe("the rip flow", () => {
     push(bridge, { event: "step", name: "cover", state: "done", detail: "saved" });
     await flush();
     expect(document.querySelector("#progress .cover-panel")).toBeNull();
+  });
+
+  // ---- a picture of the person's own, dropped on the window ----
+
+  const MINE = "data:image/png;base64,TkVX";
+  const staged = {
+    data_url: MINE,
+    media_type: "image/png",
+    width: 600,
+    height: 600,
+    bytes: 20480,
+    has_current: false,
+    current: null,
+  };
+  const dropped = async (setup: Partial<Setup>) => {
+    const e = engine({ planRequests: [], planNotes: [], lookupList: [], staged, ...setup });
+    await start(e.bridge);
+    await flush();
+    await flush();
+    push(e.bridge, { event: "dropped" });
+    await flush();
+    await flush();
+    return e;
+  };
+  const panel = () => document.getElementById("cover-lookup")!;
+  const typesOf = (asked: Array<Record<string, unknown>>) => asked.map((r) => r["type"]);
+
+  it("says a picture can be dropped, even for a disc without names", async () => {
+    const { bridge } = engine({ planRequests: [], planNotes: [], lookupList: [] });
+    await start(bridge);
+    await flush();
+    await flush();
+    expect(panel().textContent).toContain("drop your own JPEG or PNG");
+    expect(panel().textContent).not.toContain("Get the cover now");
+  });
+
+  it("keeps a dropped picture at once when the disc has no cover, and sends nothing", async () => {
+    const { asked } = await dropped({});
+    expect(asked.find((r) => r["type"] === "stage_cover")).toMatchObject({ drive: "G" });
+    expect(asked.find((r) => r["type"] === "apply_cover")).toMatchObject({ drive: "G", replace: false });
+    expect(typesOf(asked)).not.toContain("fetch_cover");
+    expect(panel().textContent).toContain("Your own picture, used as the cover. Nothing was sent.");
+    expect(panel().textContent).toContain("PNG, 600 × 600, 20 KB");
+    expect(panel().querySelector("img")!.getAttribute("src")).toBe(MINE);
+    expect(document.querySelector("#art image.label-image")!.getAttribute("href")).toBe(MINE);
+  });
+
+  it("replaces a stored cover only after showing both and being told to", async () => {
+    const { asked } = await dropped({ staged: { ...staged, has_current: true, current: PNG } });
+    expect(typesOf(asked)).not.toContain("apply_cover");
+    const shown = [...panel().querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(shown).toEqual([PNG, MINE]);
+    click("Use the new picture");
+    await flush();
+    expect(asked.find((r) => r["type"] === "apply_cover")).toMatchObject({ replace: true });
+    expect(panel().textContent).toContain("Your own picture");
+  });
+
+  it("keeps the old cover when the person says so", async () => {
+    const { asked } = await dropped({ staged: { ...staged, has_current: true, current: PNG } });
+    click("Keep the old one");
+    await flush();
+    await flush();
+    expect(typesOf(asked)).toContain("discard_cover");
+    expect(typesOf(asked)).not.toContain("apply_cover");
+  });
+
+  it("says why a dropped file is refused and changes nothing", async () => {
+    const { asked } = await dropped({ staged: { error: "notes.txt: not a JPEG or PNG picture." } });
+    expect(document.getElementById("status")!.textContent).toContain("not a JPEG or PNG");
+    expect(typesOf(asked)).not.toContain("apply_cover");
+    expect(panel().textContent).toContain("drop your own JPEG or PNG");
+  });
+
+  it("removes the picture and goes back to the offer, requesting nothing", async () => {
+    const { asked } = await dropped({});
+    click("Remove this picture");
+    await flush();
+    await flush();
+    expect(asked.find((r) => r["type"] === "remove_cover")).toMatchObject({ drive: "G" });
+    expect(typesOf(asked)).not.toContain("fetch_cover");
+    expect(panel().querySelector("img")).toBeNull();
+    expect(panel().textContent).toContain("drop your own JPEG or PNG");
   });
 
   // ---- how long it will take ----

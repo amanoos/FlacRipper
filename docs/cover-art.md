@@ -3,7 +3,7 @@
 Spec: `SPEC-cover-art.md`. A cover picture is **decoration**: it says nothing about the rip, the disc or the album data, and the tool never calls it verified.
 
 ## What it does
-`discovery cover-fetch` gets the front cover of a MusicBrainz release from the Cover Art Archive and saves it as a picture file. `discovery rip ... --flac --cover FILE` stores that file (or any JPEG or PNG you supply) as the **front cover** in every FLAC file of the run. Without `--cover` nothing changes.
+`discovery cover-fetch` gets the front cover of a MusicBrainz release from the Cover Art Archive and saves it as a picture file. `discovery rip ... --flac --cover FILE` stores that file (or any JPEG or PNG you supply) as the **front cover** in every FLAC file of the run. Without `--cover` nothing changes. `discovery auto` and the window also use a cover already saved for the disc (`cover-<tag>.jpg` or `.png` in its folder), with or without names or `--online`; `--no-cover` leaves it out. In the window such a picture can also be given by dropping it (see `docs/desktop-ui.md`).
 
 ## Commands
 ```

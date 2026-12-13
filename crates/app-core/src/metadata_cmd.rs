@@ -174,7 +174,8 @@ pub fn render_check(album: &Album, out_dir: &Path) -> Result<String, Failure> {
         album.tracks.len()
     );
     for track in &album.tracks {
-        let relative = flac_relative_path(album, track.number).expect("a track of the album");
+        let relative =
+            flac_relative_path(out_dir, album, track.number).expect("a track of the album");
         check_path_length(out_dir, &relative).map_err(|e| Failure::Usage(e.to_string()))?;
         text.push_str(&format!(
             "\nTrack {} -> {}\n",

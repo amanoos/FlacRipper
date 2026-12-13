@@ -1061,12 +1061,13 @@ fn resolve_metadata(
 fn flac_target(args: &RipArgs, resolved: Option<&Resolved>) -> Result<PathBuf, Failure> {
     match resolved {
         Some(r) if !args.flat_layout => {
-            let relative = metadata::flac_relative_path(&r.album, args.track).ok_or_else(|| {
-                Failure::Usage(format!(
-                    "the metadata has no entry for track {}",
-                    args.track
-                ))
-            })?;
+            let relative = metadata::flac_relative_path(&args.out_dir, &r.album, args.track)
+                .ok_or_else(|| {
+                    Failure::Usage(format!(
+                        "the metadata has no entry for track {}",
+                        args.track
+                    ))
+                })?;
             metadata::check_path_length(&args.out_dir, &relative)
                 .map_err(|e| Failure::Usage(e.to_string()))?;
             Ok(args.out_dir.join(relative))

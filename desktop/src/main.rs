@@ -39,6 +39,8 @@ enum UserEvent {
     RipProbe,
     /// Rip smoke mode: what the page showed.
     RipProbed(String),
+    /// Files were dropped on the window.
+    Dropped(Vec<std::path::PathBuf>),
 }
 
 fn respond(path: &str) -> Response<Cow<'static, [u8]>> {
@@ -88,7 +90,9 @@ fn main() {
         .unwrap_or_else(|e| startup::fail("The window", &e.to_string(), false));
 
     let ipc_proxy = proxy.clone();
+    let drop_proxy = proxy.clone();
     let backend = Arc::new(DriveBackend::standard());
+    let drops = backend.clone();
     // The web view keeps its cache and profile beside the program, not in the user's profile.
     let mut web_context = wry::WebContext::new(Some(app_core::portable::web_view_data_in(
         &app_core::portable::app_dir(),
@@ -100,6 +104,14 @@ fn main() {
         .with_url(assets::START_URL)
         .with_navigation_handler(|url| assets::navigation_allowed(&url))
         .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+        // The host takes dropped files, so the web view never opens one and the page never
+        // sees a path.
+        .with_drag_drop_handler(move |event| {
+            if let wry::DragDropEvent::Drop { paths, .. } = event {
+                let _ = drop_proxy.send_event(UserEvent::Dropped(paths));
+            }
+            true
+        })
         .with_ipc_handler(move |request| {
             let body = request.into_body();
             let proxy = ipc_proxy.clone();
@@ -147,6 +159,13 @@ fn main() {
             Event::UserEvent(UserEvent::Reply(text)) => {
                 // The reply goes in as a JSON string literal, so nothing in it is ever code.
                 let literal = serde_json::to_string(&text).expect("a string is JSON");
+                let _ = webview.evaluate_script(&format!("window.__bridge_receive({literal})"));
+            }
+            Event::UserEvent(UserEvent::Dropped(paths)) => {
+                // The engine keeps the paths; the page is only told that something arrived.
+                drops.files_dropped(paths);
+                let literal = serde_json::to_string(&app_core::ipc::dropped_json())
+                    .expect("a string is JSON");
                 let _ = webview.evaluate_script(&format!("window.__bridge_receive({literal})"));
             }
             Event::UserEvent(UserEvent::Probe) => {
