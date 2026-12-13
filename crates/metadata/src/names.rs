@@ -16,12 +16,14 @@ pub const MAX_PATH_CHARS: usize = 240;
 const ARTIST_FOLDER_CHARS: usize = 80;
 const ALBUM_FOLDER_CHARS: usize = 80;
 const TITLE_CHARS: usize = 100;
+/// The fewest characters of a title worth keeping in a file name that has to be shortened.
+const SHORTEST_TITLE_CHARS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NamesError {
     #[error(
-        "the path {path:?} is {len} characters, more than the {limit} the tool will write; use a \
-         shorter --out, or --layout flat"
+        "the path \"{path}\" is {len} characters, more than the {limit} the tool will write; use a \
+         shorter output folder"
     )]
     PathTooLong {
         path: String,
@@ -110,19 +112,51 @@ pub fn unknown_album_folder(tag: &str) -> PathBuf {
     ))
 }
 
-/// Where a track's FLAC file goes, relative to the output folder:
+/// A file name `{start}{title}{extension}` for `folder` inside `out_dir`, with the title made safe
+/// and cut to `max_chars`, or further if the full path would pass [`MAX_PATH_CHARS`]. Only the
+/// title is cut, so a track number at the start and the extension stay. When the folder leaves no
+/// useful room the path stays too long, and [`check_path_length`] refuses it.
+pub fn fitted_file_name(
+    out_dir: &Path,
+    folder: &Path,
+    start: &str,
+    title: &str,
+    max_chars: usize,
+    extension: &str,
+) -> String {
+    // `join("")` ends the folder with a separator, so it is counted.
+    let used = out_dir
+        .join(folder)
+        .join("")
+        .display()
+        .to_string()
+        .chars()
+        .count()
+        + start.chars().count()
+        + extension.chars().count();
+    let room = MAX_PATH_CHARS
+        .saturating_sub(used)
+        .max(SHORTEST_TITLE_CHARS)
+        .min(max_chars);
+    format!("{start}{}{extension}", safe_component(title, room))
+}
+
+/// Where a track's FLAC file goes, relative to `out_dir`:
 /// `{albumartist}/{year} - {album}/[Disc N/]{track:02} - {title}.flac`. There is no year part
-/// without a date, and a `Disc N` folder only for an album of more than one disc. `None` if the
-/// album has no such track.
-pub fn flac_relative_path(album: &Album, track: u8) -> Option<PathBuf> {
+/// without a date, and a `Disc N` folder only for an album of more than one disc. A long title is
+/// cut in the file name so that the full path fits. `None` if the album has no such track.
+pub fn flac_relative_path(out_dir: &Path, album: &Album, track: u8) -> Option<PathBuf> {
     let t = album.track(track)?;
-    let mut path = album_folder_relative(album);
-    path.push(format!(
-        "{:02} - {}.flac",
-        t.number,
-        safe_component(&t.title, TITLE_CHARS)
-    ));
-    Some(path)
+    let folder = album_folder_relative(album);
+    let name = fitted_file_name(
+        out_dir,
+        &folder,
+        &format!("{:02} - ", t.number),
+        &t.title,
+        TITLE_CHARS,
+        ".flac",
+    );
+    Some(folder.join(name))
 }
 
 /// Refuse a path the tool would not write: `out_dir` joined with `relative` must stay within

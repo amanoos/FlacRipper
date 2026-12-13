@@ -15,7 +15,7 @@ discovery cue --drive G: --metadata album.json --out DIR [--layout flat] [--over
 - `discovery cue` writes the sheet for FLAC files that already exist in `DIR` (it reads the table of contents only). It checks that every file the sheet names is there and names the missing ones instead of writing a sheet that would mislead.
 
 ## Where it goes
-Beside the FLAC files: `<out>/<Artist>/<Year> - <Album>/<Album>.cue` with the album layout (inside the `Disc N` folder of a multi-disc album), `<out>/disc.cue` with `--layout flat`. The name is made Windows-safe like the folders.
+Beside the FLAC files: `<out>/<Artist>/<Year> - <Album>/<Album>.cue` with the album layout (inside the `Disc N` folder of a multi-disc album), `<out>/disc.cue` with `--layout flat`. The name is made Windows-safe like the folders, and cut if the full path would pass 240 characters.
 
 ## What is in it
 ```

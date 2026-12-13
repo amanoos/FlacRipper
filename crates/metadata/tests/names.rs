@@ -97,23 +97,26 @@ fn text_that_is_fine_is_left_exactly_as_it_is() {
 fn the_layout_is_artist_then_year_and_album_then_numbered_title() {
     let a = album(r#""date":"1999-05-04","#, two_tracks());
     assert_eq!(
-        flac_relative_path(&a, 1).unwrap(),
+        flac_relative_path(Path::new("out"), &a, 1).unwrap(),
         PathBuf::from("B. B. King")
             .join("1999 - His Definitive Greatest Hits")
             .join("01 - The Thrill Is Gone.flac")
     );
     assert_eq!(
-        flac_relative_path(&a, 2).unwrap().file_name().unwrap(),
+        flac_relative_path(Path::new("out"), &a, 2)
+            .unwrap()
+            .file_name()
+            .unwrap(),
         "02 - Paying The Cost To Be The Boss.flac"
     );
-    assert!(flac_relative_path(&a, 9).is_none());
+    assert!(flac_relative_path(Path::new("out"), &a, 9).is_none());
 }
 
 #[test]
 fn without_a_date_there_is_no_year_part() {
     let a = album("", two_tracks());
     assert_eq!(
-        flac_relative_path(&a, 1).unwrap(),
+        flac_relative_path(Path::new("out"), &a, 1).unwrap(),
         PathBuf::from("B. B. King")
             .join("His Definitive Greatest Hits")
             .join("01 - The Thrill Is Gone.flac")
@@ -123,10 +126,10 @@ fn without_a_date_there_is_no_year_part() {
 #[test]
 fn a_multi_disc_album_gets_a_disc_folder_and_a_single_disc_does_not() {
     let two = album(r#""disc":2,"disc_total":2,"#, two_tracks());
-    let p = flac_relative_path(&two, 1).unwrap();
+    let p = flac_relative_path(Path::new("out"), &two, 1).unwrap();
     assert!(p.to_string_lossy().contains("Disc 2"), "{p:?}");
     let one = album(r#""disc":1,"disc_total":1,"#, two_tracks());
-    assert!(!flac_relative_path(&one, 1)
+    assert!(!flac_relative_path(Path::new("out"), &one, 1)
         .unwrap()
         .to_string_lossy()
         .contains("Disc"));
@@ -149,7 +152,10 @@ fn the_album_folder_is_artist_then_year_and_album_and_a_disc_folder_only_for_sev
     );
     // The FLAC path is that folder plus the file name, so the two can never disagree.
     assert_eq!(
-        flac_relative_path(&two, 1).unwrap().parent().unwrap(),
+        flac_relative_path(Path::new("out"), &two, 1)
+            .unwrap()
+            .parent()
+            .unwrap(),
         album_folder_relative(&two)
     );
 }
@@ -215,7 +221,7 @@ fn no_text_can_make_the_path_leave_its_folder() {
                 serde_json::to_string(title).unwrap(),
             );
             let a = parse_metadata(&json, &[1, 2]).unwrap();
-            let p = flac_relative_path(&a, 1).unwrap();
+            let p = flac_relative_path(Path::new("out"), &a, 1).unwrap();
             assert!(p.is_relative(), "{p:?}");
             for c in p.components() {
                 assert!(
