@@ -31,7 +31,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: `auto_cmd` and CLI tests.
   - Depends on: T3. Files: `crates/app-core/src/auto_cmd.rs`, `crates/discovery-app/src/main.rs`, `crates/discovery-app/tests/cli.rs`.
 
-- [ ] **T5. Window shows fallback candidates** (M)
+- [x] **T5. Window shows fallback candidates** (M)
   - Accept: the lookup falls back by itself and each candidate shows its source; a single fallback candidate waits for a pick; `choose_names` takes `source`; no cover request without a release ID; no message says only "MusicBrainz" when another host was asked; `plan_lookup` lists all hosts; CTDB's User-Agent no longer says every request is made at the user's explicit request (`crates/ctdb-fetch`); CTDB times out at 20 s.
   - Verify: Test + Page.
   - Depends on: T3. Files: `crates/app-core/src/ipc.rs`, `frontend/src/{app,bridge}.ts`, `frontend/src/screens/names.ts`, `frontend/tests/`.

@@ -40,6 +40,7 @@ import {
 } from "./screens/rip";
 import {
   appendSearchForm,
+  appendTryOtherSources,
   renderCandidates,
   renderChosen,
   renderPlan,
@@ -129,35 +130,79 @@ export async function start(bridge: Bridge): Promise<void> {
    */
   async function lookup(letter: string): Promise<void> {
     const mine = discGeneration;
-    say("Asking MusicBrainz ...");
+    say("Looking up this disc's names ...");
     namesBox.replaceChildren(
       Object.assign(document.createElement("p"), {
         className: "note",
-        textContent: "Asking MusicBrainz for this disc (musicbrainz.org, one lookup) ...",
+        textContent:
+          "Asking MusicBrainz for this disc (musicbrainz.org, one lookup). If it cannot name it, CTDB (db.cue.tools) is asked, once ...",
       }),
     );
     try {
-      const { candidates } = await bridge.request<{ candidates: CandidateView[] }>("lookup", {
-        drive: letter,
-        confirmed: true,
-      });
+      const { candidates, notes } = await bridge.request<{
+        candidates: CandidateView[];
+        notes: string[];
+      }>("lookup", { drive: letter, confirmed: true });
       if (mine !== discGeneration) return; // another disc was loaded meanwhile
       const only = candidates.length === 1 ? candidates[0] : undefined;
-      if (only && !only.approximate) {
+      if (only && only.source === "musicbrainz" && !only.approximate) {
         // One exact release: no choice to make, so its names are kept at once.
-        await choose(letter, only.index);
+        await choose(letter, only, candidates);
+        if (mine !== discGeneration) return;
         say("MusicBrainz listed one release; its names were kept as a draft for the rip.");
         return;
       }
-      renderCandidates(namesBox, candidates, (index) => void choose(letter, index));
+      showCandidates(letter, candidates, notes);
       // Nothing listed for this disc: the person can search by album name instead.
       if (candidates.length === 0) appendSearchForm(namesBox, (text) => void search(letter, text));
-      say("MusicBrainz answered.");
+      say("The lookup answered.");
     } catch (e) {
       if (mine !== discGeneration) return;
       say(message(e));
       offerLookup(letter);
       appendSearchForm(namesBox, (text) => void search(letter, text));
+    }
+  }
+
+  /** The releases of the disc lookup, with the button for another source while one is left. */
+  function showCandidates(letter: string, candidates: CandidateView[], notes: string[] = []): void {
+    renderCandidates(
+      namesBox,
+      candidates,
+      (_, chosen) => void choose(letter, chosen, candidates),
+      notes,
+    );
+    offerOtherSources(letter, candidates);
+  }
+
+  /**
+   * CTDB is left to ask when everything listed is MusicBrainz's. With nothing listed, the lookup
+   * has already asked it.
+   */
+  function offerOtherSources(letter: string, listed: CandidateView[]): void {
+    if (listed.length === 0 || listed.some((c) => c.source !== "musicbrainz")) return;
+    appendTryOtherSources(namesBox, () => void tryOtherSources(letter, listed));
+  }
+
+  async function tryOtherSources(letter: string, listed: CandidateView[]): Promise<void> {
+    const mine = discGeneration;
+    say("Asking CTDB (db.cue.tools) ...");
+    try {
+      const { candidates } = await bridge.request<{ candidates: CandidateView[] }>("lookup_more", {
+        drive: letter,
+        source: "ctdb",
+        confirmed: true,
+      });
+      if (mine !== discGeneration) return;
+      if (candidates.length === 0) {
+        say("CTDB names no release for this disc.");
+        return;
+      }
+      showCandidates(letter, [...listed, ...candidates]);
+      say("CTDB answered.");
+    } catch (e) {
+      if (mine !== discGeneration) return;
+      say(message(e));
     }
   }
 
@@ -207,10 +252,25 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
-  async function choose(letter: string, index: number): Promise<void> {
+  async function choose(
+    letter: string,
+    release: CandidateView,
+    listed: CandidateView[],
+  ): Promise<void> {
     try {
-      const chosen = await bridge.request<ChosenView>("choose_names", { drive: letter, index });
+      const chosen = await bridge.request<ChosenView>("choose_names", {
+        drive: letter,
+        index: release.index,
+        source: release.source,
+      });
       renderChosen(namesBox, chosen);
+      offerOtherSources(letter, listed);
+      if (release.release_id === null) {
+        say(
+          "Names kept as a draft for the rip. They have no MusicBrainz release, so no cover is looked up; you can drop your own picture on the window.",
+        );
+        return;
+      }
       say("Names kept as a draft for the rip.");
       void fetchCover(letter);
     } catch (e) {

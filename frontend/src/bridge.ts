@@ -70,7 +70,12 @@ export interface PlanView {
 }
 
 export interface CandidateView {
+  /** The number within its own source's list. */
   index: number;
+  /** Which lookup found it, as `choose_names` takes it. */
+  source: string;
+  /** Where the names come from, in words for the person. */
+  from: string;
   approximate: boolean;
   /** Null when the source of the names has no MusicBrainz release for them. */
   release_id: string | null;

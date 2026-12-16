@@ -30,9 +30,15 @@ const candidates = [
   {
     index: 1, approximate: false, release_id: "r1", title: "Album", artist: "Band",
     date: "1985", country: null, barcode: null, labels: [], format: "CD",
-    disc: 1, disc_total: 1, track_count: 1,
+    disc: 1, disc_total: 1, track_count: 1, source: "musicbrainz", from: "MusicBrainz",
   },
 ];
+
+/** The same disc as CTDB names it. */
+const fromCtdb = {
+  ...candidates[0]!, approximate: true, source: "ctdb", from: "CTDB (Discogs)", title: "Elsewhere",
+  release_id: null as unknown as string,
+};
 
 /** A fake engine: answers each request by type, and keeps what was asked. */
 function engine(
@@ -61,7 +67,8 @@ function engine(
           requests: [{ host: "musicbrainz.org", purpose: "one lookup" }],
           contact_set: contactSet,
         },
-        lookup: { candidates: list },
+        lookup: { candidates: list, notes: [] },
+        lookup_more: { candidates: [fromCtdb] },
         search_names: { candidates: found },
         choose_found: {
           album_path: "D:\\Rips\\album.json", title: "Found", artist: "Band", date: null,
@@ -317,6 +324,54 @@ describe("the page flow", () => {
     const choose = asked.find((r) => r["type"] === "choose_names")!;
     expect(choose).toMatchObject({ drive: "G", index: 1 });
     expect(document.getElementById("names")!.textContent).toContain("One");
+  });
+
+  // ---- names from another source ----
+
+  const sent = (asked: Array<Record<string, unknown>>, type: string) =>
+    asked.filter((r) => r["type"] === type);
+
+  it("shows a single fallback release with its source and waits for the choice", async () => {
+    const { bridge, asked } = engine(true, undefined, [fromCtdb]);
+    await start(bridge);
+    await flush();
+    expect(sent(asked, "choose_names")).toHaveLength(0);
+    expect(document.getElementById("names")!.textContent).toContain("From CTDB (Discogs)");
+    expect(document.getElementById("names")!.textContent).not.toContain("Try other sources");
+
+    click("Use this release");
+    await flush();
+    expect(sent(asked, "choose_names")[0]).toMatchObject({ source: "ctdb", index: 1 });
+    // No MusicBrainz release, so there is no release to ask the Cover Art Archive about.
+    expect(sent(asked, "fetch_cover")).toHaveLength(0);
+    expect(document.getElementById("status")!.textContent).toContain("no cover");
+  });
+
+  it("asks another source only on the button, and keeps the releases already listed", async () => {
+    const { bridge, asked } = engine(true, undefined, [
+      candidates[0]!,
+      { ...candidates[0]!, index: 2, release_id: "r2" },
+    ]);
+    await start(bridge);
+    await flush();
+    expect(sent(asked, "lookup_more")).toHaveLength(0);
+    click("Try other sources");
+    await flush();
+    expect(sent(asked, "lookup_more")[0]).toMatchObject({ source: "ctdb", confirmed: true });
+    const names = document.getElementById("names")!;
+    expect(names.textContent).toContain("Band - Album");
+    expect(names.textContent).toContain("Band - Elsewhere");
+    expect(names.textContent).not.toContain("Try other sources");
+  });
+
+  it("offers other sources after a single release was kept by itself", async () => {
+    const { bridge, asked } = engine(true);
+    await start(bridge);
+    await flush();
+    expect(sent(asked, "choose_names")).toHaveLength(1);
+    click("Try other sources");
+    await flush();
+    expect(document.getElementById("names")!.textContent).toContain("Band - Elsewhere");
   });
 
   it("saving settings sends both values", async () => {
