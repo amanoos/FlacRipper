@@ -86,19 +86,33 @@ pub fn ctdb_id_from_starts(starts_lba: &[u32], leadout_lba: u32) -> Result<Strin
     Ok(base64_ctdb(&Sha1::digest(text.as_bytes())))
 }
 
+/// The `toc=` value: every track start and the lead-out, for an audio-only disc.
+fn toc_parameter(starts_lba: &[u32], leadout_lba: u32) -> Result<String, IdError> {
+    check(starts_lba, leadout_lba)?;
+    Ok(starts_lba
+        .iter()
+        .chain([&leadout_lba])
+        .map(|a| a.to_string())
+        .collect::<Vec<_>>()
+        .join(":"))
+}
+
+/// The URL that asks for the names of an audio-only disc (no rip results). The answer
+/// is XML: the server refuses `type=json` ("Invalid type", 2026-12-16).
+pub fn metadata_url_from_starts(starts_lba: &[u32], leadout_lba: u32) -> Result<String, IdError> {
+    let toc = toc_parameter(starts_lba, leadout_lba)?;
+    Ok(format!(
+        "https://db.cue.tools/lookup2.php?version=3&ctdb=0&fuzzy=0&metadata=default&toc={toc}"
+    ))
+}
+
 /// The lookup URL for an audio-only disc. `fuzzy` also returns near-matching TOCs.
 pub fn lookup_url_from_starts(
     starts_lba: &[u32],
     leadout_lba: u32,
     fuzzy: bool,
 ) -> Result<String, IdError> {
-    check(starts_lba, leadout_lba)?;
-    let toc = starts_lba
-        .iter()
-        .chain([&leadout_lba])
-        .map(|a| a.to_string())
-        .collect::<Vec<_>>()
-        .join(":");
+    let toc = toc_parameter(starts_lba, leadout_lba)?;
     Ok(format!(
         "{LOOKUP}&fuzzy={}&metadata=none&toc={toc}",
         u8::from(fuzzy)

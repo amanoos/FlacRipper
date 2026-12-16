@@ -1,7 +1,10 @@
 //! The CTDB disc ID and lookup URL against the ID in a real EAC log, values computed by an
 //! independent script, and refusals.
 
-use ctdb::{ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, IdError};
+use ctdb::{
+    ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, metadata_url_from_starts,
+    IdError,
+};
 use drive_discovery::{Toc, TocTrack};
 
 /// Track start LBAs and lead-out of B. B. King, *His Definitive Greatest Hits* CD01, as the EAC
@@ -49,6 +52,16 @@ fn the_lookup_url_lists_the_track_starts_and_the_lead_out() {
     );
     let fuzzy = lookup_url_from_starts(&[0, 24_515, 36_075], 59_372, true).unwrap();
     assert!(fuzzy.contains("fuzzy=1"), "{fuzzy}");
+}
+
+#[test]
+fn the_metadata_url_asks_for_names_only() {
+    let url = metadata_url_from_starts(&[33, 119_773, 171_105], 217_340).unwrap();
+    assert_eq!(
+        url,
+        "https://db.cue.tools/lookup2.php?version=3&ctdb=0&fuzzy=0&metadata=default&toc=33:119773:171105:217340"
+    );
+    assert!(metadata_url_from_starts(&[], 10).is_err());
 }
 
 #[test]
