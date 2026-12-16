@@ -142,6 +142,12 @@ pub fn ctdb_id(toc: &Toc) -> Result<String, IdError> {
     ctdb_id_from_starts(&starts, leadout)
 }
 
+/// The names URL from a table of contents.
+pub fn metadata_url(toc: &Toc) -> Result<String, IdError> {
+    let (starts, leadout) = audio_layout(toc)?;
+    metadata_url_from_starts(&starts, leadout)
+}
+
 /// The lookup URL from a table of contents.
 pub fn lookup_url(toc: &Toc, fuzzy: bool) -> Result<String, IdError> {
     let (starts, leadout) = audio_layout(toc)?;

@@ -18,6 +18,7 @@ use musicbrainz::{
 use musicbrainz_fetch::Contact;
 
 use crate::musicbrainz_cmd::Disc;
+use crate::sources::{ctdb_candidates, Sourced};
 
 /// A short name for one particular disc, from its own table of contents (twelve hex digits). The
 /// files that belong to a disc (its chosen names, its cover, its sub-channel scan) carry it in
@@ -145,10 +146,26 @@ pub fn choose(
         let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
         format!("release {which} cannot be used as it is: {e}")
     })?;
+    let path = write_draft(out_dir, disc, tag, &text, false)?;
+    Ok((path, chosen.clone()))
+}
+
+fn ctdb_path(out_dir: &Path, tag: &str) -> PathBuf {
+    out_dir.join(format!("ctdb-metadata-{tag}.xml"))
+}
+
+/// Write `text` as the disc's album file. A file that no lookup wrote (it may have been edited
+/// by hand) is only replaced when `overwrite` says so.
+fn write_draft(
+    out_dir: &Path,
+    disc: &Disc,
+    tag: &str,
+    text: &str,
+    overwrite: bool,
+) -> Result<PathBuf, String> {
     let path = album_path(out_dir, tag);
     if let Ok(existing) = fs::read_to_string(&path) {
-        let is_a_draft_of_ours = candidates.iter().any(|c| album_file(c) == existing);
-        if !is_a_draft_of_ours {
+        if !overwrite && existing != text && !is_our_draft(out_dir, disc, tag, &existing) {
             return Err(format!(
                 "{} already exists and was not written by a lookup (it may have been edited by \
                  hand), so it is not replaced",
@@ -157,9 +174,76 @@ pub fn choose(
         }
     }
     fs::create_dir_all(out_dir)
-        .and_then(|()| fs::write(&path, &text))
+        .and_then(|()| fs::write(&path, text))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok((path, chosen.clone()))
+    Ok(path)
+}
+
+/// The releases CTDB names for the disc. A saved answer is read instead of asking again, unless
+/// `ask_again`; otherwise exactly one request goes through `fetch`. An answer that names nothing
+/// usable is not saved, so it is asked again next time.
+pub fn ctdb_lookup(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    ask_again: bool,
+    fetch: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<Vec<Sourced>, String> {
+    let saved = ctdb_path(out_dir, tag);
+    if !ask_again {
+        match fs::read_to_string(&saved) {
+            Ok(text) => {
+                return ctdb_candidates(&text, &disc.audio_tracks).map_err(|e| e.to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot read {}: {e}", saved.display())),
+        }
+    }
+    let toc = disc
+        .toc
+        .as_ref()
+        .ok_or("the disc has no table of contents")?;
+    let url = ctdb::metadata_url(toc).map_err(|e| e.to_string())?;
+    let text = fetch(&url).map_err(|e| format!("could not ask CTDB: {e}"))?;
+    let found = ctdb_candidates(&text, &disc.audio_tracks).map_err(|e| e.to_string())?;
+    if !found.is_empty() {
+        fs::create_dir_all(out_dir)
+            .and_then(|()| fs::write(&saved, &text))
+            .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+    }
+    Ok(found)
+}
+
+/// Whether an earlier CTDB lookup saved an answer for the disc, so its list has been shown.
+pub fn has_ctdb_answer(out_dir: &Path, tag: &str) -> bool {
+    ctdb_path(out_dir, tag).is_file()
+}
+
+/// Write candidate `index` of the saved CTDB answer as the disc's album file.
+pub fn choose_ctdb(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    index: usize,
+    overwrite: bool,
+) -> Result<(PathBuf, Candidate), String> {
+    let saved = ctdb_path(out_dir, tag);
+    let answer = fs::read_to_string(&saved)
+        .map_err(|_| "look the disc up first: there is no saved CTDB answer for it".to_string())?;
+    let found = ctdb_candidates(&answer, &disc.audio_tracks).map_err(|e| e.to_string())?;
+    let chosen = index
+        .checked_sub(1)
+        .and_then(|i| found.get(i))
+        .ok_or_else(|| {
+            format!(
+                "there is no CTDB candidate {index}; the list has {}",
+                found.len()
+            )
+        })?
+        .candidate
+        .clone();
+    let path = write_draft(out_dir, disc, tag, &album_file(&chosen), overwrite)?;
+    Ok((path, chosen))
 }
 
 fn search_path(out_dir: &Path, tag: &str) -> PathBuf {
@@ -197,12 +281,17 @@ pub fn search(
 
 /// Whether `existing` is an album file one of our lookups wrote: a draft of a candidate from the
 /// saved disc-ID answer or of a release saved by [`choose_found`]. A file changed by hand is not.
-fn is_our_draft(out_dir: &Path, disc: &Disc, existing: &str) -> bool {
+fn is_our_draft(out_dir: &Path, disc: &Disc, tag: &str, existing: &str) -> bool {
     let from_disc = fs::read_to_string(saved_answer(out_dir, disc))
         .ok()
         .and_then(|a| parse_answer(&a, &disc.id, &disc.audio_tracks).ok())
         .is_some_and(|list| list.iter().any(|c| album_file(c) == existing));
+    let from_ctdb = fs::read_to_string(ctdb_path(out_dir, tag))
+        .ok()
+        .and_then(|a| ctdb_candidates(&a, &disc.audio_tracks).ok())
+        .is_some_and(|list| list.iter().any(|s| album_file(&s.candidate) == existing));
     from_disc
+        || from_ctdb
         || fs::read_dir(out_dir)
             .into_iter()
             .flatten()
@@ -260,17 +349,7 @@ pub fn choose_found(
         let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
         format!("release {which} cannot be used as it is: {e}")
     })?;
-    let path = album_path(out_dir, tag);
-    if let Ok(existing) = fs::read_to_string(&path) {
-        if existing != text && !is_our_draft(out_dir, disc, &existing) {
-            return Err(format!(
-                "{} already exists and was not written by a lookup (it may have been edited by \
-                 hand), so it is not replaced",
-                path.display()
-            ));
-        }
-    }
-    fs::write(&path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let path = write_draft(out_dir, disc, tag, &text, false)?;
     Ok((path, chosen))
 }
 
@@ -459,6 +538,89 @@ mod tests {
         .err()
         .unwrap();
         assert!(!err.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const CTDB_ANSWER: &str = r#"<ctdb><metadata source="discogs" id="1" album="From CTDB"
+        artist="Band"><track name="A"/><track name="B"/><track name="C"/></metadata></ctdb>"#;
+
+    /// The test disc with a table of contents of three audio tracks.
+    fn disc_with_toc() -> Disc {
+        let len = 2 + 8 * 4;
+        let mut out = vec![0u8, len as u8, 1, 3];
+        for (number, lba) in [(1u8, 33u32), (2, 119_773), (3, 171_105), (0xAA, 217_340)] {
+            out.extend([0, 0x10, number, 0]);
+            out.extend(lba.to_be_bytes());
+        }
+        Disc {
+            toc: Some(drive_discovery::parse_toc(&out).unwrap()),
+            ..disc()
+        }
+    }
+
+    #[test]
+    fn a_ctdb_lookup_sends_one_request_saves_the_answer_and_then_reads_it() {
+        let dir = scratch();
+        let mut asked = Vec::new();
+        let found = ctdb_lookup(&disc_with_toc(), TAG, &dir, false, &mut |url| {
+            asked.push(url.to_string());
+            Ok(CTDB_ANSWER.to_string())
+        })
+        .unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0].ends_with("toc=33:119773:171105:217340"),
+            "{}",
+            asked[0]
+        );
+        assert_eq!(found.len(), 1);
+        assert!(has_ctdb_answer(&dir, TAG));
+        ctdb_lookup(&disc(), TAG, &dir, false, &mut |_| {
+            panic!("no second request")
+        })
+        .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ctdb_answer_that_names_nothing_is_not_saved_and_a_failure_saves_nothing() {
+        let dir = scratch();
+        let found = ctdb_lookup(&disc_with_toc(), TAG, &dir, false, &mut |_| {
+            Ok("<ctdb><entry /></ctdb>".to_string())
+        })
+        .unwrap();
+        assert!(found.is_empty());
+        let err = ctdb_lookup(&disc_with_toc(), TAG, &dir, false, &mut |_| {
+            Err("HTTP status 502".to_string())
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("502"), "{err}");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_ctdb_draft_can_be_swapped_and_a_hand_edited_file_is_kept() {
+        let dir = scratch();
+        lookup(&disc(), &dir, &contact(), &mut |_, _| {
+            Ok(FIXTURE.to_string())
+        })
+        .unwrap();
+        ctdb_lookup(&disc_with_toc(), TAG, &dir, false, &mut |_| {
+            Ok(CTDB_ANSWER.to_string())
+        })
+        .unwrap();
+        let (path, chosen) = choose_ctdb(&disc(), TAG, &dir, 1, false).unwrap();
+        assert_eq!(chosen.title, "From CTDB");
+        assert!(fs::read_to_string(&path).unwrap().contains("From CTDB"));
+        // From one source's draft to the other's and back.
+        choose(&disc(), TAG, &dir, 1).unwrap();
+        choose_ctdb(&disc(), TAG, &dir, 1, false).unwrap();
+        fs::write(&path, "my own notes").unwrap();
+        let err = choose_ctdb(&disc(), TAG, &dir, 1, false).err().unwrap();
+        assert!(err.contains("not replaced"), "{err}");
+        choose_ctdb(&disc(), TAG, &dir, 1, true).unwrap();
+        assert!(choose_ctdb(&disc(), TAG, &dir, 2, false).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

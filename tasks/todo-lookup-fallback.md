@@ -21,7 +21,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: Test.
   - Depends on: T1, T2a. Files: `crates/ctdb/src/{lib,metadata}.rs`, `crates/app-core/src/sources.rs`.
 
-- [ ] **T3. Source chain** (M)
+- [x] **T3. Source chain** (M)
   - Accept: every failure kind and an empty result move on; a usable MusicBrainz answer contacts nothing else; a saved answer sends nothing; all failing lists each reason; a CTDB draft can be swapped and a hand-edited file is kept.
   - Verify: fake-source tests.
   - Depends on: T2b. Files: `crates/app-core/src/{lib,sources,names}.rs`.

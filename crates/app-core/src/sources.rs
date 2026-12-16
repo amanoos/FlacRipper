@@ -5,6 +5,119 @@ use ctdb::{parse_metadata_answer, Metadata, ResponseError};
 use metadata::parse_metadata;
 use musicbrainz::{album_file, release_url, Candidate, CandidateTrack};
 
+/// Where a disc's names can be asked for, in the order they are tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    MusicBrainz,
+    Ctdb,
+}
+
+pub const ORDER: [Source; 2] = [Source::MusicBrainz, Source::Ctdb];
+
+impl Source {
+    /// The name in commands and messages between the page and the engine.
+    pub fn key(self) -> &'static str {
+        match self {
+            Source::MusicBrainz => "musicbrainz",
+            Source::Ctdb => "ctdb",
+        }
+    }
+
+    /// The name for the person.
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::MusicBrainz => "MusicBrainz",
+            Source::Ctdb => "CTDB",
+        }
+    }
+
+    pub fn host(self) -> &'static str {
+        match self {
+            Source::MusicBrainz => "musicbrainz.org",
+            Source::Ctdb => "db.cue.tools",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        ORDER.into_iter().find(|s| s.key() == key)
+    }
+}
+
+/// A candidate chosen on the command line: `2` (MusicBrainz) or `ctdb:2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pick {
+    pub source: Source,
+    pub index: usize,
+}
+
+impl std::str::FromStr for Pick {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (source, number) = match text.split_once(':') {
+            Some((key, number)) => (Source::from_key(key), number),
+            None => (Some(Source::MusicBrainz), text),
+        };
+        let index = number.parse().ok().filter(|n| *n > 0);
+        match (source, index) {
+            (Some(source), Some(index)) => Ok(Pick { source, index }),
+            _ => Err(format!(
+                "{text:?} is not a candidate: give a number, or ctdb:N"
+            )),
+        }
+    }
+}
+
+/// What asking the sources in turn came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain<T> {
+    /// The first source with a usable candidate, and its candidates.
+    pub found: Option<(Source, Vec<T>)>,
+    /// The sources that could not help, and why.
+    pub misses: Vec<(Source, String)>,
+    /// Whether any of them failed, rather than simply not knowing the disc.
+    pub failed: bool,
+}
+
+impl<T> Chain<T> {
+    /// Each source that could not help, with its reason, one to a line.
+    pub fn reasons(&self) -> String {
+        self.misses
+            .iter()
+            .map(|(source, why)| format!("{}: {why}", source.label()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// Ask each of `order` once until one gives a candidate. An error or an empty list moves on.
+pub fn lookup_chain<T>(
+    order: &[Source],
+    ask: &mut dyn FnMut(Source) -> Result<Vec<T>, String>,
+) -> Chain<T> {
+    let mut chain = Chain {
+        found: None,
+        misses: Vec::new(),
+        failed: false,
+    };
+    for &source in order {
+        match ask(source) {
+            Ok(list) if !list.is_empty() => {
+                chain.found = Some((source, list));
+                break;
+            }
+            Ok(_) => chain
+                .misses
+                .push((source, "no release for this disc".to_string())),
+            Err(why) => {
+                chain.failed = true;
+                chain.misses.push((source, why));
+            }
+        }
+    }
+    chain
+}
+
 /// A candidate, and who the names come from, in words for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sourced {
@@ -137,6 +250,55 @@ mod tests {
             .map(|t| format!(r#"<track name="{t}" />"#))
             .collect();
         format!("<metadata {attributes}>{tracks}</metadata>")
+    }
+
+    #[test]
+    fn a_usable_answer_stops_the_chain() {
+        let mut asked = Vec::new();
+        let chain = lookup_chain(&ORDER, &mut |s| {
+            asked.push(s);
+            Ok(vec![1])
+        });
+        assert_eq!(asked, [Source::MusicBrainz]);
+        assert_eq!(chain.found, Some((Source::MusicBrainz, vec![1])));
+        assert!(chain.misses.is_empty() && !chain.failed);
+    }
+
+    #[test]
+    fn nothing_found_and_a_failure_both_move_on_and_are_told_apart() {
+        let chain = lookup_chain(&ORDER, &mut |s| match s {
+            Source::MusicBrainz => Ok(vec![]),
+            Source::Ctdb => Ok(vec![2]),
+        });
+        assert_eq!(chain.found, Some((Source::Ctdb, vec![2])));
+        assert!(!chain.failed);
+
+        let chain = lookup_chain::<u8>(&ORDER, &mut |s| match s {
+            Source::MusicBrainz => Err("HTTP status 503".to_string()),
+            Source::Ctdb => Ok(vec![]),
+        });
+        assert_eq!(chain.found, None);
+        assert!(chain.failed);
+        assert_eq!(
+            chain.reasons(),
+            "MusicBrainz: HTTP status 503\nCTDB: no release for this disc"
+        );
+    }
+
+    #[test]
+    fn a_pick_names_its_source_and_a_bare_number_is_musicbrainz() {
+        let pick = |t: &str| t.parse::<Pick>();
+        assert_eq!(pick("2").unwrap().source, Source::MusicBrainz);
+        assert_eq!(
+            pick("ctdb:3").unwrap(),
+            Pick {
+                source: Source::Ctdb,
+                index: 3
+            }
+        );
+        for bad in ["0", "ctdb:0", "ctdb:", "other:1", "x", ""] {
+            assert!(pick(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

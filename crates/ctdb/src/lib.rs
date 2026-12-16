@@ -16,8 +16,8 @@ pub use compare::{
 };
 pub use crc::{combine_crc32, crc32, Crc32, DiscCrc, TrackCrc, DISC_SKIP_FRAMES};
 pub use id::{
-    ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, metadata_url_from_starts,
-    IdError,
+    ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, metadata_url,
+    metadata_url_from_starts, IdError,
 };
 pub use metadata::{parse_metadata_answer, Metadata, Named};
 pub use response::{parse_response, Entry, Response, ResponseError, MAX_RESPONSE_BYTES};
