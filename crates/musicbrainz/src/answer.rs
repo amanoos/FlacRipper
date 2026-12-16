@@ -27,7 +27,8 @@ pub struct Candidate {
     /// True when the release was returned for a fuzzy (offsets) lookup and no medium carries
     /// this exact disc ID: it matches by track count and approximate layout only.
     pub approximate: bool,
-    pub release_id: String,
+    /// None when the source of the names has no MusicBrainz release for them.
+    pub release_id: Option<String>,
     pub release_group_id: Option<String>,
     pub title: String,
     pub artist: String,
@@ -225,7 +226,7 @@ fn candidate_from(
     Some(Candidate {
         index: 0,
         approximate,
-        release_id,
+        release_id: Some(release_id),
         release_group_id: release
             .get("release-group")
             .and_then(|g| text(g, "id"))
@@ -259,7 +260,8 @@ struct FileAlbum<'a> {
     genre: Option<&'a str>,
     disc: u32,
     disc_total: u32,
-    musicbrainz_release_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    musicbrainz_release_id: Option<&'a str>,
     musicbrainz_release_group_id: Option<&'a str>,
     tracks: Vec<FileTrack<'a>>,
 }
@@ -284,7 +286,7 @@ pub fn album_file(candidate: &Candidate) -> String {
         genre: None,
         disc: candidate.disc,
         disc_total: candidate.disc_total,
-        musicbrainz_release_id: &candidate.release_id,
+        musicbrainz_release_id: candidate.release_id.as_deref(),
         musicbrainz_release_group_id: candidate.release_group_id.as_deref(),
         tracks,
     };

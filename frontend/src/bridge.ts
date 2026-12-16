@@ -72,7 +72,8 @@ export interface PlanView {
 export interface CandidateView {
   index: number;
   approximate: boolean;
-  release_id: string;
+  /** Null when the source of the names has no MusicBrainz release for them. */
+  release_id: string | null;
   title: string;
   artist: string;
   date: string | null;

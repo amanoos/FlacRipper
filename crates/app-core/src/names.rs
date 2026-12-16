@@ -141,8 +141,10 @@ pub fn choose(
             )
         })?;
     let text = album_file(chosen);
-    parse_metadata(&text, &disc.audio_tracks)
-        .map_err(|e| format!("release {} cannot be used as it is: {e}", chosen.release_id))?;
+    parse_metadata(&text, &disc.audio_tracks).map_err(|e| {
+        let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
+        format!("release {which} cannot be used as it is: {e}")
+    })?;
     let path = album_path(out_dir, tag);
     if let Ok(existing) = fs::read_to_string(&path) {
         let is_a_draft_of_ours = candidates.iter().any(|c| album_file(c) == existing);
@@ -254,8 +256,10 @@ pub fn choose_found(
     };
     let chosen = parse_release(&answer, &disc.audio_tracks).map_err(|e| e.to_string())?;
     let text = album_file(&chosen);
-    parse_metadata(&text, &disc.audio_tracks)
-        .map_err(|e| format!("release {} cannot be used as it is: {e}", chosen.release_id))?;
+    parse_metadata(&text, &disc.audio_tracks).map_err(|e| {
+        let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
+        format!("release {which} cannot be used as it is: {e}")
+    })?;
     let path = album_path(out_dir, tag);
     if let Ok(existing) = fs::read_to_string(&path) {
         if existing != text && !is_our_draft(out_dir, disc, &existing) {

@@ -93,7 +93,7 @@ impl DiscView {
 pub struct CandidateView {
     pub index: usize,
     pub approximate: bool,
-    pub release_id: String,
+    pub release_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub date: Option<String>,
@@ -132,7 +132,7 @@ impl From<&musicbrainz::SearchHit> for CandidateView {
             index: h.index,
             // Found by name: nothing says this release is this very disc.
             approximate: true,
-            release_id: h.release_id.clone(),
+            release_id: Some(h.release_id.clone()),
             title: h.title.clone(),
             artist: h.artist.clone(),
             date: h.date.clone(),
@@ -1910,7 +1910,7 @@ mod tests {
             Ok(vec![CandidateView {
                 index: 1,
                 approximate: false,
-                release_id: "r1".into(),
+                release_id: Some("r1".into()),
                 title: "Album".into(),
                 artist: "Band".into(),
                 date: Some("1985".into()),
@@ -1938,7 +1938,7 @@ mod tests {
             Ok(vec![CandidateView {
                 index: 1,
                 approximate: true,
-                release_id: "r9".into(),
+                release_id: Some("r9".into()),
                 title: "Found".into(),
                 artist: "Band".into(),
                 date: None,

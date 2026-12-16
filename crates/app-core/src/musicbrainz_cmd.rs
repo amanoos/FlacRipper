@@ -153,7 +153,7 @@ pub fn render_candidates(list: &[Candidate]) -> String {
             c.labels.join(", ")
         };
         out.push_str(&format!(
-            "{}. {} - {}\n   {}; {}; {}; barcode {}; {} {} of {}\n   https://musicbrainz.org/release/{}\n",
+            "{}. {} - {}\n   {}; {}; {}; barcode {}; {} {} of {}\n",
             c.index,
             c.artist,
             c.title,
@@ -163,9 +163,11 @@ pub fn render_candidates(list: &[Candidate]) -> String {
             c.barcode.as_deref().unwrap_or("none"),
             c.format.as_deref().unwrap_or("medium"),
             c.disc,
-            c.disc_total,
-            c.release_id
+            c.disc_total
         ));
+        if let Some(id) = &c.release_id {
+            out.push_str(&format!("   https://musicbrainz.org/release/{id}\n"));
+        }
         if c.approximate {
             out.push_str(
                 "   APPROXIMATE: no medium carries this disc's ID; matched by track count only.\n",
@@ -213,7 +215,7 @@ fn finish(args: &LookupArgs, disc: &Disc, answer: &str) -> Result<String, Failur
     parse_metadata(&file, &disc.audio_tracks).map_err(|e| {
         Failure::Usage(format!(
             "release {} cannot be used as it is: {e}. Nothing was written.",
-            chosen.release_id
+            chosen.release_id.as_deref().unwrap_or(&chosen.title)
         ))
     })?;
     write_file(&args.out, &file, args.overwrite)?;

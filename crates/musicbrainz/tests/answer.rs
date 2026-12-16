@@ -12,7 +12,10 @@ const FIXTURE: &str = include_str!("fixtures/synthetic-answer.json");
 #[test]
 fn only_releases_with_this_disc_and_this_track_count_are_candidates() {
     let found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
-    let ids: Vec<&str> = found.iter().map(|c| c.release_id.as_str()).collect();
+    let ids: Vec<&str> = found
+        .iter()
+        .map(|c| c.release_id.as_deref().unwrap())
+        .collect();
     assert_eq!(
         ids,
         [
@@ -62,6 +65,17 @@ fn a_partial_date_becomes_the_year_and_a_second_disc_is_numbered() {
     assert_eq!(deluxe.date.as_deref(), Some("2025"));
     assert_eq!((deluxe.disc, deluxe.disc_total), (2, 2));
     assert_eq!(deluxe.tracks[1].title, "Two: Café ♥");
+}
+
+#[test]
+fn a_candidate_without_a_release_id_gives_a_file_without_one() {
+    let mut found = parse_answer(FIXTURE, DISC, &[1, 2, 3]).unwrap();
+    found[0].release_id = None;
+    found[0].release_group_id = None;
+    let text = album_file(&found[0]);
+    assert!(!text.contains("musicbrainz_release_id"), "{text}");
+    let album = parse_metadata(&text, &[1, 2, 3]).unwrap();
+    assert_eq!(album.musicbrainz_release_id, None);
 }
 
 #[test]
