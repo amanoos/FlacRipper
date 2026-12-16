@@ -15,6 +15,8 @@ const plan: PlanView = {
 
 const candidate = (over: Partial<CandidateView> = {}): CandidateView => ({
   index: 1,
+  source: "musicbrainz",
+  from: "MusicBrainz",
   approximate: false,
   release_id: "r1",
   title: "Violin Concerto",

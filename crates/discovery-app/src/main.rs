@@ -267,7 +267,7 @@ enum Cmd {
         /// Replace existing output instead of stopping
         #[arg(long)]
         overwrite: bool,
-        /// Allow the MusicBrainz and Cover Art Archive requests (each announced; the contact is --contact or FLACRIPPER_CONTACT if given, else the project web page)
+        /// Allow the MusicBrainz, CTDB (when MusicBrainz cannot name the disc) and Cover Art Archive requests (each announced; the contact is --contact or FLACRIPPER_CONTACT if given, else the project web page)
         #[arg(long)]
         online: bool,
         /// Who the services may contact about this program: your name and a web address or
@@ -280,9 +280,9 @@ enum Cmd {
         /// Use the disc's own CD-Text instead of a lookup
         #[arg(long)]
         cd_text: bool,
-        /// Which MusicBrainz candidate to use when there are several
-        #[arg(long, value_parser = clap::value_parser!(usize))]
-        pick: Option<usize>,
+        /// Which candidate to use: N for MusicBrainz's list, ctdb:N for CTDB's
+        #[arg(long)]
+        pick: Option<app_core::sources::Pick>,
         /// Do not fetch or embed a cover
         #[arg(long)]
         no_cover: bool,

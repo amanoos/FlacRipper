@@ -7,12 +7,14 @@
 //! cannot.
 //!
 //! Protocol version 1: `list_drives`, `read_disc`, `get_settings`, `set_settings`, `plan_lookup`,
-//! `lookup`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder`, `get_cover`,
+//! `lookup`, `lookup_more`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder`, `get_cover`,
 //! `get_profiles`, `rebuild_profiles` and `set_offset`; and the events a running job pushes to the
 //! page. See `docs/ipc-protocol.md`.
 
 use drive_discovery::Toc;
 use musicbrainz::Candidate;
+
+use crate::sources::{lookup_chain, Source, Sourced, ORDER};
 use serde_json::{json, Map, Value};
 
 use std::path::PathBuf;
@@ -91,9 +93,14 @@ impl DiscView {
 /// One release MusicBrainz lists for the disc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateView {
+    /// The number within its own source's list.
     pub index: usize,
+    /// Which lookup found it, as `choose_names` takes it.
+    pub source: Source,
+    /// Where the names come from, in words for the person.
+    pub from: String,
     pub approximate: bool,
-    pub release_id: String,
+    pub release_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub date: Option<String>,
@@ -110,6 +117,8 @@ impl From<&Candidate> for CandidateView {
     fn from(c: &Candidate) -> Self {
         CandidateView {
             index: c.index,
+            source: Source::MusicBrainz,
+            from: Source::MusicBrainz.label().to_string(),
             approximate: c.approximate,
             release_id: c.release_id.clone(),
             title: c.title.clone(),
@@ -130,9 +139,11 @@ impl From<&musicbrainz::SearchHit> for CandidateView {
     fn from(h: &musicbrainz::SearchHit) -> Self {
         CandidateView {
             index: h.index,
+            source: Source::MusicBrainz,
+            from: Source::MusicBrainz.label().to_string(),
             // Found by name: nothing says this release is this very disc.
             approximate: true,
-            release_id: h.release_id.clone(),
+            release_id: Some(h.release_id.clone()),
             title: h.title.clone(),
             artist: h.artist.clone(),
             date: h.date.clone(),
@@ -145,6 +156,27 @@ impl From<&musicbrainz::SearchHit> for CandidateView {
             track_count: h.track_count,
         }
     }
+}
+
+impl From<&Sourced> for CandidateView {
+    fn from(s: &Sourced) -> Self {
+        CandidateView {
+            source: Source::Ctdb,
+            from: format!("{} ({})", Source::Ctdb.label(), s.provider),
+            ..CandidateView::from(&s.candidate)
+        }
+    }
+}
+
+/// What the disc lookup came to: the candidates of the first source that had any, and why the
+/// sources before it had none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamesView {
+    pub candidates: Vec<CandidateView>,
+    pub notes: Vec<String>,
+    /// The disc has names already that are not the only release listed, so the page must not
+    /// keep that release by itself.
+    pub keep_names: bool,
 }
 
 /// The release the person chose, as written to the album file.
@@ -240,11 +272,17 @@ pub struct CoverFetchView {
 /// What a rip with the cover option does about the cover: the request it would send, or a note.
 fn rip_cover_plan(
     uses_names: bool,
+    no_release: bool,
     have_cover: bool,
 ) -> (Option<(String, String)>, Option<String>) {
     if have_cover {
         let note = "The cover already saved for this disc is used; no cover request is sent.";
         (None, Some(note.to_string()))
+    } else if uses_names && no_release {
+        (
+            None,
+            Some(format!("No cover will be fetched: {NO_RELEASE}")),
+        )
     } else if uses_names {
         let request = (
             COVER_REQUEST_HOST.to_string(),
@@ -256,6 +294,17 @@ fn rip_cover_plan(
                     chosen MusicBrainz release.";
         (None, Some(note.to_string()))
     }
+}
+
+const NO_RELEASE: &str =
+    "the names chosen for this disc have no MusicBrainz release, so there is no release to ask \
+     about. You can drop your own picture on the window.";
+
+/// Whether the album file can be read and names no MusicBrainz release. A file that cannot be
+/// read is left for the rip or the cover lookup to report.
+fn names_lack_release(album: &std::path::Path) -> bool {
+    crate::metadata_cmd::load_album(album, None)
+        .is_ok_and(|(album, _)| album.musicbrainz_release_id.is_none())
 }
 
 /// The one request a cover lookup sends, in words the page shows before asking.
@@ -299,9 +348,17 @@ pub trait Backend {
     fn set_settings(&self, update: Update) -> Result<Settings, String>;
     /// Ask MusicBrainz about the disc in the drive (one request, or none if the answer is
     /// already saved). The dispatcher calls this only after the page confirmed the request.
-    fn lookup_names(&self, letter: char) -> Result<Vec<CandidateView>, String>;
+    fn lookup_names(&self, letter: char) -> Result<NamesView, String>;
+    /// Ask one of the other sources about the disc, because the person found none of the
+    /// releases listed so far to be right.
+    fn lookup_more(&self, letter: char, source: Source) -> Result<Vec<CandidateView>, String>;
     /// Keep candidate `index` (from 1) as the disc's names.
-    fn choose_names(&self, letter: char, index: usize) -> Result<ChosenView, String>;
+    fn choose_names(
+        &self,
+        letter: char,
+        source: Source,
+        index: usize,
+    ) -> Result<ChosenView, String>;
     /// Search MusicBrainz for releases whose title matches `text` as a pattern and that have as
     /// many tracks as the disc (one request, always). The dispatcher calls this only after the
     /// page said the person typed the text and pressed the button that sends it.
@@ -390,6 +447,8 @@ fn settings_json(s: &Settings) -> Value {
 fn candidate_json(c: &CandidateView) -> Value {
     json!({
         "index": c.index,
+        "source": c.source.key(),
+        "from": c.from,
         "approximate": c.approximate,
         "release_id": c.release_id,
         "title": c.title,
@@ -649,6 +708,10 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                         "purpose": "one lookup by disc ID: sends the disc's table of contents, \
                                     and this program's name and contact web address in the \
                                     request header",
+                    }, {
+                        "host": "db.cue.tools",
+                        "purpose": "only if MusicBrainz cannot name the disc: one lookup, sends \
+                                    the disc's table of contents and this program's name",
                     }],
                     "contact_set": true,
                 }),
@@ -674,6 +737,45 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 Err(e) => return reply_err(Some(id), &e),
             };
             match backend.lookup_names(letter) {
+                Ok(names) => reply_ok(
+                    id,
+                    json!({
+                        "candidates": names.candidates.iter().map(candidate_json).collect::<Vec<_>>(),
+                        "notes": names.notes,
+                        "keep_names": names.keep_names,
+                    }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "lookup_more" => {
+            let keys = ["v", "id", "type", "drive", "source", "confirmed"];
+            if let Err(e) = only_keys(&object, &keys) {
+                return reply_err(Some(id), &e);
+            }
+            if object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "asking another source needs confirmed:true after the person pressed the button",
+                );
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "lookup_more needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let source = match object
+                .get("source")
+                .and_then(Value::as_str)
+                .and_then(Source::from_key)
+            {
+                Some(s) if s != Source::MusicBrainz => s,
+                _ => return reply_err(Some(id), "source must be another source, such as \"ctdb\""),
+            };
+            match backend.lookup_more(letter, source) {
                 Ok(list) => reply_ok(
                     id,
                     json!({ "candidates": list.iter().map(candidate_json).collect::<Vec<_>>() }),
@@ -748,7 +850,7 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
             }
         }
         "choose_names" => {
-            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "index"]) {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "source", "index"]) {
                 return reply_err(Some(id), &e);
             }
             let letter = match object
@@ -763,7 +865,14 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 Some(i) if (1..=1000).contains(&i) => i as usize,
                 _ => return reply_err(Some(id), "index must be a number from 1 to 1000"),
             };
-            match backend.choose_names(letter, index) {
+            let source = match object.get("source") {
+                None => Source::MusicBrainz,
+                Some(v) => match v.as_str().and_then(Source::from_key) {
+                    Some(s) => s,
+                    None => return reply_err(Some(id), "source is not one this program asks"),
+                },
+            };
+            match backend.choose_names(letter, source, index) {
                 Ok(c) => reply_ok(id, chosen_json(&c)),
                 Err(e) => reply_err(Some(id), &e),
             }
@@ -1261,6 +1370,26 @@ fn identity_of(transport: &mmc_transport::SptiTransport) -> Option<(String, Stri
         .map(|i| (i.vendor, i.product, i.revision))
 }
 
+/// CTDB's candidates for the disc, from its saved answer or one request.
+fn ask_ctdb(
+    disc: &crate::musicbrainz_cmd::Disc,
+    out_dir: &std::path::Path,
+) -> Result<Vec<CandidateView>, String> {
+    let tag = names::disc_tag(
+        disc.toc
+            .as_ref()
+            .ok_or("the disc has no table of contents")?,
+    );
+    let found = names::ctdb_lookup(disc, &tag, out_dir, false, &mut |url| {
+        let limits = ctdb_fetch::FetchLimits {
+            timeout: std::time::Duration::from_secs(20),
+            ..Default::default()
+        };
+        ctdb_fetch::fetch_lookup(url, &limits).map_err(|e| e.to_string())
+    })?;
+    Ok(found.iter().map(CandidateView::from).collect())
+}
+
 impl Backend for DriveBackend {
     fn cover(&self, letter: char) -> Result<Option<String>, String> {
         let settings = self.store.load()?;
@@ -1301,6 +1430,13 @@ impl Backend for DriveBackend {
                      release, so choose names first."
                         .to_string(),
                 ],
+            });
+        }
+        if names_lack_release(&names::album_path(out_dir, &tag)) {
+            return Ok(CoverPlanView {
+                requests: vec![],
+                have_cover: false,
+                notes: vec![format!("No cover can be looked up: {NO_RELEASE}")],
             });
         }
         Ok(CoverPlanView {
@@ -1390,13 +1526,15 @@ impl Backend for DriveBackend {
         let key = self.drive_key(letter);
         let (speeds, basis, history_note) = self.speeds_for(key.as_deref());
         let est = estimate::estimate(&estimate::audio_ranges(toc), subchannel, &speeds, basis);
-        let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
+        let album = names::album_path(std::path::Path::new(&settings.out_dir), &tag);
+        let uses_names = album.is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
         if cover {
             let folder = names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None);
             let have_cover = auto_cmd::stored_cover(&folder, &tag).is_some();
-            let (request, note) = rip_cover_plan(uses_names, have_cover);
+            let (request, note) =
+                rip_cover_plan(uses_names, names_lack_release(&album), have_cover);
             requests.extend(request);
             notes.extend(note);
         }
@@ -1533,26 +1671,67 @@ impl Backend for DriveBackend {
         self.store.update(&update)
     }
 
-    fn lookup_names(&self, letter: char) -> Result<Vec<CandidateView>, String> {
+    fn lookup_names(&self, letter: char) -> Result<NamesView, String> {
         let settings = self.store.load()?;
         let contact = settings.effective_contact()?;
         let disc = self.disc_of(letter)?;
-        let found = names::lookup(
-            &disc,
-            std::path::Path::new(&settings.out_dir),
-            &contact,
-            &mut |url, c| {
-                names::unknown_disc_is_no_releases(musicbrainz_fetch::fetch_lookup(
-                    url,
-                    c,
-                    &musicbrainz_fetch::FetchLimits::default(),
-                ))
-            },
-        )?;
-        Ok(found.candidates.iter().map(CandidateView::from).collect())
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        let tag = disc.toc.as_ref().map(names::disc_tag);
+        let mut keep_names = false;
+        let chain = lookup_chain(&ORDER, &mut |source| match source {
+            Source::MusicBrainz => {
+                let found = names::lookup(&disc, out_dir, &contact, &mut |url, c| {
+                    names::unknown_disc_is_no_releases(musicbrainz_fetch::fetch_lookup(
+                        url,
+                        c,
+                        &musicbrainz_fetch::FetchLimits::default(),
+                    ))
+                })?;
+                if let (Some(tag), [only]) = (&tag, &found.candidates[..]) {
+                    keep_names = names::has_other_names(out_dir, tag, only);
+                }
+                Ok(found.candidates.iter().map(CandidateView::from).collect())
+            }
+            Source::Ctdb => ask_ctdb(&disc, out_dir),
+        });
+        if chain.is_outage() {
+            return Err(chain.reasons());
+        }
+        let notes = chain
+            .misses
+            .iter()
+            .map(|(source, why)| format!("{}: {why}", source.label()))
+            .collect();
+        match chain.found {
+            Some((_, candidates)) => Ok(NamesView {
+                candidates,
+                notes,
+                keep_names,
+            }),
+            None => Ok(NamesView {
+                candidates: Vec::new(),
+                notes,
+                keep_names,
+            }),
+        }
     }
 
-    fn choose_names(&self, letter: char, index: usize) -> Result<ChosenView, String> {
+    fn lookup_more(&self, letter: char, source: Source) -> Result<Vec<CandidateView>, String> {
+        let settings = self.store.load()?;
+        let disc = self.disc_of(letter)?;
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        match source {
+            Source::Ctdb => ask_ctdb(&disc, out_dir),
+            Source::MusicBrainz => Err("MusicBrainz is asked by the disc lookup".to_string()),
+        }
+    }
+
+    fn choose_names(
+        &self,
+        letter: char,
+        source: Source,
+        index: usize,
+    ) -> Result<ChosenView, String> {
         let settings = self.store.load()?;
         let disc = self.disc_of(letter)?;
         let tag = names::disc_tag(
@@ -1560,7 +1739,11 @@ impl Backend for DriveBackend {
                 .as_ref()
                 .ok_or("the disc has no table of contents")?,
         );
-        let (path, c) = names::choose(&disc, &tag, std::path::Path::new(&settings.out_dir), index)?;
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        let (path, c) = match source {
+            Source::MusicBrainz => names::choose(&disc, &tag, out_dir, index)?,
+            Source::Ctdb => names::choose_ctdb(&disc, &tag, out_dir, index, false)?,
+        };
         Self::follow_names(std::path::Path::new(&settings.out_dir), &tag)?;
         Ok(ChosenView {
             album_path: path.display().to_string(),
@@ -1724,6 +1907,8 @@ mod tests {
 
     struct Fake {
         lookups: Cell<u32>,
+        more: Cell<Option<Source>>,
+        chosen_from: Cell<Option<Source>>,
         chosen: Cell<Option<usize>>,
         /// The texts searched for (each would be one request) and the result chosen from one.
         searches: RefCell<Vec<String>>,
@@ -1779,6 +1964,8 @@ mod tests {
                     ],
                 }),
                 lookups: Cell::new(0),
+                more: Cell::new(None),
+                chosen_from: Cell::new(None),
                 chosen: Cell::new(None),
                 searches: RefCell::new(Vec::new()),
                 found_chosen: Cell::new(None),
@@ -1905,26 +2092,42 @@ mod tests {
             }
             Ok(s.clone())
         }
-        fn lookup_names(&self, _letter: char) -> Result<Vec<CandidateView>, String> {
-            self.lookups.set(self.lookups.get() + 1);
-            Ok(vec![CandidateView {
-                index: 1,
-                approximate: false,
-                release_id: "r1".into(),
-                title: "Album".into(),
-                artist: "Band".into(),
-                date: Some("1985".into()),
-                country: None,
-                barcode: None,
-                labels: vec![],
-                format: Some("CD".into()),
-                disc: 1,
-                disc_total: 1,
-                track_count: 3,
-            }])
+        fn lookup_more(&self, _letter: char, source: Source) -> Result<Vec<CandidateView>, String> {
+            self.more.set(Some(source));
+            Ok(vec![])
         }
-        fn choose_names(&self, _letter: char, index: usize) -> Result<ChosenView, String> {
+        fn lookup_names(&self, _letter: char) -> Result<NamesView, String> {
+            self.lookups.set(self.lookups.get() + 1);
+            Ok(NamesView {
+                keep_names: false,
+                notes: vec![],
+                candidates: vec![CandidateView {
+                    index: 1,
+                    source: Source::MusicBrainz,
+                    from: "MusicBrainz".into(),
+                    approximate: false,
+                    release_id: Some("r1".into()),
+                    title: "Album".into(),
+                    artist: "Band".into(),
+                    date: Some("1985".into()),
+                    country: None,
+                    barcode: None,
+                    labels: vec![],
+                    format: Some("CD".into()),
+                    disc: 1,
+                    disc_total: 1,
+                    track_count: 3,
+                }],
+            })
+        }
+        fn choose_names(
+            &self,
+            _letter: char,
+            source: Source,
+            index: usize,
+        ) -> Result<ChosenView, String> {
             self.chosen.set(Some(index));
+            self.chosen_from.set(Some(source));
             Ok(ChosenView {
                 album_path: "C:\\Music\\album.json".into(),
                 title: "Album".into(),
@@ -1937,8 +2140,10 @@ mod tests {
             self.searches.borrow_mut().push(text.to_string());
             Ok(vec![CandidateView {
                 index: 1,
+                source: Source::MusicBrainz,
+                from: "MusicBrainz".into(),
                 approximate: true,
-                release_id: "r9".into(),
+                release_id: Some("r9".into()),
                 title: "Found".into(),
                 artist: "Band".into(),
                 date: None,
@@ -2243,13 +2448,14 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_lists_the_one_request_and_sends_nothing() {
+    fn the_plan_lists_both_sources_and_sends_nothing() {
         let fake = Fake::new();
         let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"plan_lookup","drive":"G"}"#);
         assert_eq!(r["ok"], true);
         let requests = r["result"]["requests"].as_array().unwrap();
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), 2);
         assert_eq!(requests[0]["host"], "musicbrainz.org");
+        assert_eq!(requests[1]["host"], "db.cue.tools");
         assert_eq!(
             r["result"]["contact_set"], true,
             "a contact is always available: the built-in project page"
@@ -2270,6 +2476,72 @@ mod tests {
             !r.to_string().contains("example.org"),
             "the plan must not show the contact"
         );
+    }
+
+    #[test]
+    fn names_without_a_release_are_told_apart_from_names_with_one() {
+        let dir = std::env::temp_dir().join(format!("flacripper-release-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("album.json");
+        let album = |extra: &str| {
+            format!(
+                r#"{{"title":"T","artist":"A",{extra}"tracks":[{{"number":1,"title":"One"}}]}}"#
+            )
+        };
+        std::fs::write(&path, album("")).unwrap();
+        assert!(names_lack_release(&path));
+        std::fs::write(
+            &path,
+            album(r#""musicbrainz_release_id":"ad96923b-54ba-353a-9c22-7703743dbfaf","#),
+        )
+        .unwrap();
+        assert!(!names_lack_release(&path));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(
+            !names_lack_release(&path),
+            "an unreadable file is not judged here"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_choice_names_its_source_and_defaults_to_musicbrainz() {
+        let fake = Fake::new();
+        reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"choose_names","drive":"G","index":2}"#,
+        );
+        assert_eq!(fake.chosen_from.get(), Some(Source::MusicBrainz));
+        reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"choose_names","drive":"G","index":1,"source":"ctdb"}"#,
+        );
+        assert_eq!(fake.chosen_from.get(), Some(Source::Ctdb));
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":3,"type":"choose_names","drive":"G","index":1,"source":"x"}"#,
+        );
+        assert_eq!(r["ok"], false, "{r}");
+    }
+
+    #[test]
+    fn another_source_is_asked_only_when_confirmed() {
+        let fake = Fake::new();
+        for line in [
+            r#"{"v":1,"id":1,"type":"lookup_more","drive":"G","source":"ctdb"}"#,
+            r#"{"v":1,"id":1,"type":"lookup_more","drive":"G","source":"musicbrainz","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"lookup_more","drive":"G","confirmed":true}"#,
+        ] {
+            let r = reply_with(&fake, line);
+            assert_eq!(r["ok"], false, "{r}");
+        }
+        assert_eq!(fake.more.get(), None);
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"lookup_more","drive":"G","source":"ctdb","confirmed":true}"#,
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(fake.more.get(), Some(Source::Ctdb));
     }
 
     #[test]
@@ -2812,12 +3084,15 @@ mod tests {
     #[test]
     fn a_saved_cover_is_planned_without_a_request_with_or_without_names() {
         for uses_names in [false, true] {
-            let (request, note) = rip_cover_plan(uses_names, true);
+            let (request, note) = rip_cover_plan(uses_names, false, true);
             assert_eq!(request, None);
             assert!(note.unwrap().contains("already saved"));
         }
-        assert!(rip_cover_plan(true, false).0.is_some());
-        assert_eq!(rip_cover_plan(false, false).0, None);
+        assert!(rip_cover_plan(true, false, false).0.is_some());
+        assert_eq!(rip_cover_plan(false, false, false).0, None);
+        let (request, note) = rip_cover_plan(true, true, false);
+        assert_eq!(request, None, "no release, nothing to ask the Archive");
+        assert!(note.unwrap().contains("no MusicBrainz release"));
     }
 
     #[test]

@@ -27,4 +27,5 @@ pub mod report_cmd;
 pub mod rip_activity;
 pub mod rip_cmd;
 pub mod settings;
+pub mod sources;
 pub mod subchannel_cmd;

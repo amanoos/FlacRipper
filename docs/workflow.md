@@ -5,19 +5,19 @@ Spec: `SPEC-workflow.md`. Nothing here is a new way of reading the disc or of us
 ## Command
 ```
 discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album.json | --cd-text]
-               [--pick N] [--no-cover] [--no-subchannel] [--no-cue] [--dry-run] [--overwrite]
+               [--pick N|ctdb:N] [--no-cover] [--no-subchannel] [--no-cue] [--dry-run] [--overwrite]
                [--offset N] [--max-reads N] [--flac-level 0-8]
                [--accuraterip-entry FILE] [--ctdb-response FILE]
 ```
 - `--dry-run` reads only the table of contents and prints the plan: the steps, the files each would write, the requests each would send.
 - Without `--online` nothing touches the network. The MusicBrainz and cover steps are recorded as skipped ("run with --online"); the disc, scan and rip steps still run. Names then come from `--metadata` or `--cd-text`; with neither, the files get plain `trackNN` names and no CUE sheet.
-- With `--online` the two network steps run, each announced before it is sent. `--online` is consent for exactly those requests for that disc: one MusicBrainz lookup and one Cover Art Archive lookup (with its redirects to archive.org). It does not include AccurateRip or CTDB; use `rip --ctdb` or `ctdb-fetch` for those. The contact is `--contact` or `FLACRIPPER_CONTACT` if given (checked before the drive is touched), else the project's web page; a contact you give is never written to any file.
+- With `--online` the two network steps run, each announced before it is sent. `--online` is consent for exactly those requests for that disc: one MusicBrainz lookup, one CTDB names lookup at `db.cue.tools` only if MusicBrainz cannot name the disc (or `--pick ctdb:N` asks for it), and one Cover Art Archive lookup (with its redirects to archive.org). It does not include AccurateRip or CTDB's rip results; use `rip --ctdb` or `ctdb-fetch` for those. The contact is `--contact` or `FLACRIPPER_CONTACT` if given (checked before the drive is touched), else the project's web page; a contact you give is never written to any file.
 
 ## The steps, in order
 | Step | What it does | Network |
 |---|---|---|
 | `disc` | reads the table of contents, refuses a disc with no audio track, picks the offset | no |
-| `musicbrainz` | disc-ID lookup, writes `album-<tag>.json` and keeps the raw answer `musicbrainz-<id>.json` | yes |
+| `musicbrainz` | disc-ID lookup, then CTDB's names if needed; writes `album-<tag>.json` and keeps the raw answers `musicbrainz-<id>.json` and `ctdb-metadata-<tag>.xml` | yes |
 | `cover` | front cover of the chosen release, saved as `cover-<tag>.jpg` or `.png` | yes |
 | `subchannel` | Q sub-channel scan, saved as `subchannel-scan-<tag>.json` | no |
 | `rip` | `rip --all --flac` with the metadata, cover, scan and CUE sheet that exist | no |
@@ -27,6 +27,7 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 ## What it never guesses
 - **Offset.** Only `--offset N` applies one. By default none is applied (the drive's native alignment) and the output says so: the DUD1N MDM2's validated +6 cannot be applied to a disc's last track (the drive cannot read into the lead-out; `rip` refuses rather than lose the end of the disc), so `auto` does not use it by itself (owner's decision, 2026-11-04). A disc ripped without a validated offset can never reach the database-match state.
 - **Several MusicBrainz candidates.** The run stops after the lookup, lists them and exits with code 2. Nothing is ripped. Run again with `--pick N`: the saved raw answer is read again, so no second request is sent.
+- **Names from CTDB.** When MusicBrainz fails or lists nothing, CTDB's releases are listed and the run exits with code 2, even for a single one. Run again with `--pick ctdb:N`. A `--pick ctdb:N` for a list no run has shown yet only shows it. If MusicBrainz cannot be asked and CTDB names nothing, the run stops and gives both reasons; if MusicBrainz answers that it does not know the disc, the run goes on without names, even when CTDB cannot be asked.
 - **Existing output.** An existing `album.json`, cover or scan is used as it is (a scan must be valid for this disc, else the run stops); existing rip output stops the run with code 2 and nothing is replaced. `--overwrite` allows replacing.
 - **A scan that cannot be had** (the drive cannot return Q) is recorded as skipped and the rip goes on without it.
 - **Any other failed step** stops the run, with what was finished left in place and listed.
@@ -48,4 +49,4 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 A missing database match does not mean the rip is defective. "Secure" means every sector was read at least twice with the cache flushed and the reads matched; it is not a statement that the audio is accurate, and the words "verified" and "accurate" are never used for it.
 
 ## What it does not do
-No multi-disc runs, no AccurateRip lookup, no live CTDB fetch, no fuzzy MusicBrainz lookup, no eject, nothing that writes to the drive.
+No multi-disc runs, no AccurateRip lookup, no live fetch of CTDB's rip results, no fuzzy MusicBrainz lookup, no eject, nothing that writes to the drive.

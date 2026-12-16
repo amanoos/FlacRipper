@@ -147,7 +147,10 @@ fn no_releases_is_an_empty_list_and_an_error_answer_is_an_error() {
 fn a_release_answer_becomes_an_approximate_candidate_with_the_disc_numbering() {
     let c = parse_release(RELEASE, &[1, 2, 3]).unwrap();
     assert!(c.approximate, "found by name, not by the disc's ID");
-    assert_eq!(c.release_id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    assert_eq!(
+        c.release_id.as_deref(),
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    );
     assert_eq!(c.date.as_deref(), Some("2024"));
     let titles: Vec<&str> = c.tracks.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["One", "Two", "Three"]);

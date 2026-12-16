@@ -15,7 +15,7 @@ pub const LOOKUP_PREFIX: &str = "https://db.cue.tools/lookup2.php?";
 pub const USER_AGENT: &str = concat!(
     "flacripper-discovery/",
     env!("CARGO_PKG_VERSION"),
-    " (personal tool; one request per disc, made at the user's explicit request)"
+    " (personal tool; one request per disc, for its rip results or its names)"
 );
 
 #[derive(Debug, Clone, Copy)]

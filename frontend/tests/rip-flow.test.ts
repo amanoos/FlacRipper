@@ -31,6 +31,8 @@ interface Setup {
 
 const candidate = {
   index: 1,
+  source: "musicbrainz",
+  from: "MusicBrainz",
   approximate: false,
   release_id: "r1",
   title: "Album",
@@ -70,7 +72,7 @@ function engine(setup: Setup) {
           requests: [{ host: "musicbrainz.org", purpose: "one disc lookup" }],
           contact_set: true,
         },
-        lookup: { candidates: setup.lookupList ?? [candidate] },
+        lookup: { candidates: setup.lookupList ?? [candidate], notes: [] },
         search_names: { candidates: setup.found ?? [candidate] },
         choose_found: {
           album_path: "D:\\Rips\\album-x.json",

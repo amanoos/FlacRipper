@@ -73,14 +73,17 @@ function detail(c: CandidateView): string {
 export function renderCandidates(
   into: HTMLElement,
   candidates: CandidateView[],
-  onChoose: (index: number) => void,
+  onChoose: (index: number, candidate: CandidateView) => void,
+  notes: string[] = [],
 ): void {
+  const passedOver = notes.map((n) => el("p", n, { class: "note" }));
   if (candidates.length === 0) {
     into.replaceChildren(
       el(
         "p",
-        "MusicBrainz lists no release for this disc. That is normal: nobody may have added it yet.",
+        "There is no release listed for this disc. That is normal: nobody may have added it yet.",
       ),
+      ...passedOver,
     );
     return;
   }
@@ -88,20 +91,34 @@ export function renderCandidates(
   for (const c of candidates) {
     const item = el("li");
     item.append(el("strong", `${c.artist} - ${c.title}`), el("div", detail(c)));
+    item.append(el("div", `From ${c.from}`, { class: "note" }));
     if (c.labels.length > 0) item.append(el("div", c.labels.join(", "), { class: "note" }));
     if (c.approximate) {
-      item.append(
-        el("div", "This is an approximate match: no medium carries this disc's ID.", {
-          class: "warning",
-        }),
-      );
+      const why =
+        c.source === "musicbrainz"
+          ? "This is an approximate match: no medium carries this disc's ID."
+          : "This is an approximate match from another source: check that it is this disc.";
+      item.append(el("div", why, { class: "warning" }));
     }
-    item.append(button("Use this release", () => onChoose(c.index), true));
+    item.append(button("Use this release", () => onChoose(c.index, c), true));
     list.append(item);
   }
   into.replaceChildren(
     el("h3", `${candidates.length} release${candidates.length === 1 ? "" : "s"} listed`),
     list,
+    ...passedOver,
+  );
+}
+
+/** A button under the names that asks the next source about the disc. */
+export function appendTryOtherSources(into: HTMLElement, onTry: () => void): void {
+  into.append(
+    el(
+      "p",
+      "Not the right release? Another source can be asked: one request to db.cue.tools with this disc's table of contents.",
+      { class: "note" },
+    ),
+    button("Try other sources", onTry),
   );
 }
 

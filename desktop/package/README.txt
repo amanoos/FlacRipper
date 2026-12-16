@@ -28,8 +28,11 @@ How to use it
      already saved). Choose the release that matches your disc. If MusicBrainz knows nothing
      about the disc, a field appears to search by album name: Search sends one request with the
      words you typed and the disc's number of tracks, and choosing a result asks once more for
-     that release's track list. If the lookup fails, "Look up
-     names online" appears for trying again; it shows what would be sent and asks first.
+     that release's track list. If MusicBrainz fails or lists nothing,
+     the CUETools database (CTDB) is asked once with the disc's table of contents; its releases
+     say where they come from and are never chosen for you. "Try other sources" asks CTDB when
+     MusicBrainz's releases are not the right one. If neither can be asked, "Look up names
+     online" appears for trying again; it shows what would be sent and asks first.
   4. As soon as a release is chosen (by you, or by itself when there is one exact match) the
      window asks the Cover Art Archive for its front cover and shows it before ripping; the
      rip then uses that cover as it is. If that fails, "Get the cover now" appears for trying
@@ -70,9 +73,10 @@ Where things go
 
 Network use
   The MusicBrainz lookup goes out by itself when a disc is loaded; the cover lookup only after
-  you confirm it. The window talks only to musicbrainz.org (disc lookup) and
+  you confirm it. The window talks only to musicbrainz.org (disc lookup),
+  db.cue.tools (names, only when MusicBrainz cannot give them or you ask) and
   coverartarchive.org (cover, which may redirect to archive.org). The command line program,
-  discovery.exe, sends nothing unless you ask for it: --online for those two, rip --ctdb for
+  discovery.exe, sends nothing unless you ask for it: --online for those three, rip --ctdb for
   one lookup at db.cue.tools (the CUETools database, sent only the table of contents), and
   report --online-lookups to fetch the drive-offset list from accuraterip.com. None of them
   needs an account or a key. MusicBrainz asks every program to identify itself, so each request
