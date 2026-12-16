@@ -36,7 +36,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: Test + Page.
   - Depends on: T3. Files: `crates/app-core/src/ipc.rs`, `frontend/src/{app,bridge}.ts`, `frontend/src/screens/names.ts`, `frontend/tests/`.
 
-- [ ] **T6. Try other sources, and CTDB docs** (M)
+- [x] **T6. Try other sources, and CTDB docs** (M)
   - Accept: the button appears while a source is left, adds that source's candidates and keeps the earlier ones (gnudb does not count while no email is set); the READMEs and `docs/ipc-protocol.md` name the new request.
   - Verify: Test + Page; in the window with a real disc (your go-ahead).
   - Depends on: T5. Files: `crates/app-core/src/ipc.rs`, `frontend/src/app.ts`, `README.md`, `desktop/package/README.txt`, `docs/ipc-protocol.md`.
