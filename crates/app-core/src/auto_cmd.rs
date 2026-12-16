@@ -22,9 +22,11 @@ use workflow::{
 
 use crate::cover_cmd::{self, FetchArgs};
 use crate::events::{Event, EventSink};
-use crate::musicbrainz_cmd::{self, LookupArgs};
+use crate::musicbrainz_cmd::{self, Disc};
+use crate::names;
 use crate::read_test::Failure;
 use crate::rip_cmd::{FlacArgs, RipArgs};
+use crate::sources::{lookup_chain, render_sourced, Pick, Source, Sourced, ORDER};
 
 /// What the user asked for.
 #[derive(Debug, Clone)]
@@ -35,7 +37,7 @@ pub struct AutoArgs {
     pub contact: Option<String>,
     pub metadata: Option<PathBuf>,
     pub cd_text: bool,
-    pub pick: Option<usize>,
+    pub pick: Option<Pick>,
     pub no_cover: bool,
     pub no_subchannel: bool,
     pub no_cue: bool,
@@ -66,6 +68,7 @@ pub struct RipSummary {
 }
 
 type MbFetch<'a> = Box<dyn FnMut(&str, &Contact) -> Result<String, String> + 'a>;
+type CtdbFetch<'a> = Box<dyn FnMut(&str) -> Result<String, String> + 'a>;
 type CoverFetch<'a> = Box<dyn FnMut(&str, &Contact) -> Result<Outcome, String> + 'a>;
 type ScanPort<'a> = Box<dyn FnMut(&Toc, &Path, bool) -> Result<String, Failure> + 'a>;
 type RipPort<'a> = Box<dyn FnMut(&RipArgs) -> Result<RipSummary, Failure> + 'a>;
@@ -76,6 +79,8 @@ pub struct Ports<'a> {
     /// Vendor, product and firmware revision of the drive, when known.
     pub identity: Option<(String, String, String)>,
     pub mb_fetch: MbFetch<'a>,
+    /// Ask CTDB for the disc's names, when MusicBrainz cannot give them.
+    pub ctdb_fetch: CtdbFetch<'a>,
     pub cover_fetch: CoverFetch<'a>,
     /// Scan the sub-channel of the disc and save the scan file at the path (overwrite flag).
     pub scan: ScanPort<'a>,
@@ -269,58 +274,151 @@ impl<'a> Step<Ctx<'a>> for LookupStep {
             Ok(d) => d,
             Err(e) => return StepOutcome::Skipped(format!("no MusicBrainz lookup: {e}")),
         };
-        // An answer saved by an earlier run is read again instead of asking a second time.
-        let saved = musicbrainz_cmd::answer_path(&out, &disc.id);
-        let reuse = saved.exists() && !ctx.args.overwrite;
-        let args = LookupArgs {
-            drive: None,
-            response: reuse.then(|| saved.clone()),
-            contact: ctx.args.contact.clone(),
-            fuzzy: false,
-            pick: ctx.args.pick,
-            out: out.clone(),
-            overwrite: ctx.args.overwrite,
-        };
-        let mut sent = false;
-        let result = {
-            let fetch = &mut ctx.ports.mb_fetch;
-            musicbrainz_cmd::lookup(&args, &disc, &mut |url, contact| {
-                sent = true;
-                fetch(url, contact)
-            })
-        };
-        if sent {
-            ctx.requests.push(RequestEntry {
-                host: "musicbrainz.org".to_string(),
-                purpose: "one disc-ID lookup".to_string(),
-            });
+        match ctx.args.pick {
+            Some(pick) if pick.source == Source::Ctdb => pick_from_ctdb(ctx, &disc, pick.index),
+            pick => pick_from_chain(ctx, &disc, pick.map(|p| p.index)),
         }
-        match result {
-            Err(e) => StepOutcome::Failed(e.to_string()),
-            Ok(_) if out.exists() => {
-                ctx.metadata = Some(out.clone());
-                let how = if reuse {
-                    "from the saved answer, no request"
-                } else {
-                    "from one MusicBrainz request"
-                };
-                done(
-                    format!(
-                        "wrote {} {how}; it is a draft built from MusicBrainz data, not checked \
-                         against the disc",
-                        out.display()
-                    ),
-                    vec![name_of(&out)],
-                )
+    }
+}
+
+/// Ask CTDB (or read its saved answer), and note the request if one went out.
+fn ask_ctdb(ctx: &mut Ctx<'_>, disc: &Disc, ask_again: bool) -> Result<Vec<Sourced>, String> {
+    let mut sent = false;
+    let fetch = &mut ctx.ports.ctdb_fetch;
+    let result = names::ctdb_lookup(disc, &ctx.tag, &ctx.args.out, ask_again, &mut |url| {
+        sent = true;
+        announce(Source::Ctdb, url);
+        fetch(url)
+    });
+    if sent {
+        ctx.requests.push(RequestEntry {
+            host: Source::Ctdb.host().to_string(),
+            purpose: "one lookup of the disc's names".to_string(),
+        });
+    }
+    result
+}
+
+/// Ask MusicBrainz (or read its saved answer), and note the request if one went out.
+fn ask_musicbrainz(ctx: &mut Ctx<'_>, disc: &Disc) -> Result<names::Lookup, String> {
+    let contact = contact_for(&ctx.args).map_err(|e| e.to_string())?;
+    let mut sent = false;
+    let fetch = &mut ctx.ports.mb_fetch;
+    let result = names::lookup_again(
+        disc,
+        &ctx.args.out,
+        ctx.args.overwrite,
+        &contact,
+        &mut |url, contact| {
+            sent = true;
+            announce(Source::MusicBrainz, url);
+            fetch(url, contact)
+        },
+    );
+    if sent {
+        ctx.requests.push(RequestEntry {
+            host: Source::MusicBrainz.host().to_string(),
+            purpose: "one disc-ID lookup".to_string(),
+        });
+    }
+    result
+}
+
+fn announce(source: Source, url: &str) {
+    println!(
+        "Asking {} about this disc (one request):\n  {url}",
+        source.label()
+    );
+}
+
+fn names_written(ctx: &mut Ctx<'_>, path: PathBuf, from: &str) -> StepOutcome {
+    let detail = format!(
+        "wrote {}; it is a draft built from {from} data, not checked against the disc",
+        path.display()
+    );
+    ctx.metadata = Some(path.clone());
+    done(detail, vec![name_of(&path)])
+}
+
+fn ctdb_choice(list: &[Sourced], why: &str) -> StepOutcome {
+    let why = if why.is_empty() {
+        String::new()
+    } else {
+        format!("{why}\n")
+    };
+    StepOutcome::NeedsChoice(format!(
+        "{why}{}Nothing was written: names from CTDB are never taken by themselves. Choose with \
+         --pick ctdb:N and run again; the saved answer is reused, so no second request is sent.",
+        render_sourced(list)
+    ))
+}
+
+/// `--pick ctdb:N`: take it from a list an earlier run showed; without one, show the list.
+fn pick_from_ctdb(ctx: &mut Ctx<'_>, disc: &Disc, index: usize) -> StepOutcome {
+    if names::has_ctdb_answer(&ctx.args.out, &ctx.tag) {
+        let overwrite = ctx.args.overwrite;
+        return match names::choose_ctdb(disc, &ctx.tag, &ctx.args.out, index, overwrite) {
+            Ok((path, _)) => names_written(ctx, path, "CTDB"),
+            Err(e) => StepOutcome::Failed(e),
+        };
+    }
+    match ask_ctdb(ctx, disc, false) {
+        Ok(list) if !list.is_empty() => ctdb_choice(&list, ""),
+        Ok(_) => StepOutcome::Skipped(
+            "CTDB names no release for this disc; continuing without names".to_string(),
+        ),
+        Err(e) => StepOutcome::Failed(e),
+    }
+}
+
+/// MusicBrainz first, then CTDB. A MusicBrainz release is taken when it is the only one or was
+/// picked; a CTDB list is only shown.
+fn pick_from_chain(ctx: &mut Ctx<'_>, disc: &Disc, pick: Option<usize>) -> StepOutcome {
+    enum Listed {
+        MusicBrainz(Vec<musicbrainz::Candidate>),
+        Ctdb(Vec<Sourced>),
+    }
+    let chain = lookup_chain(&ORDER, &mut |source| {
+        // Each source answers with one list, wrapped so that the chain can tell it is empty.
+        let found = match source {
+            Source::MusicBrainz => Listed::MusicBrainz(ask_musicbrainz(ctx, disc)?.candidates),
+            Source::Ctdb => Listed::Ctdb(ask_ctdb(ctx, disc, ctx.args.overwrite)?),
+        };
+        let empty = match &found {
+            Listed::MusicBrainz(list) => list.is_empty(),
+            Listed::Ctdb(list) => list.is_empty(),
+        };
+        Ok(if empty { Vec::new() } else { vec![found] })
+    });
+    let why = chain.reasons();
+    let Some((_, mut found)) = chain.found else {
+        return if chain.answered {
+            StepOutcome::Skipped(format!(
+                "no release is listed for this disc; continuing without names\n{why}"
+            ))
+        } else {
+            StepOutcome::Failed(why)
+        };
+    };
+    match found.remove(0) {
+        Listed::Ctdb(list) => ctdb_choice(&list, &why),
+        Listed::MusicBrainz(list) => {
+            let index = match (pick, list.len()) {
+                (Some(n), _) => n,
+                (None, 1) => 1,
+                (None, len) => {
+                    return StepOutcome::NeedsChoice(format!(
+                        "{}{len} releases match. Nothing was written. Choose with --pick N and \
+                         run again; the saved answer is reused, so no second request is sent.",
+                        musicbrainz_cmd::render_candidates(&list)
+                    ))
+                }
+            };
+            let overwrite = ctx.args.overwrite;
+            match names::choose_over(disc, &ctx.tag, &ctx.args.out, index, overwrite) {
+                Ok((path, _)) => names_written(ctx, path, "MusicBrainz"),
+                Err(e) => StepOutcome::Failed(e),
             }
-            Ok(text) if text.contains("--pick") => StepOutcome::NeedsChoice(format!(
-                "{}\nChoose with --pick N and run again; the saved answer is reused, so no \
-                 second request is sent.",
-                text.trim_end()
-            )),
-            Ok(_) => StepOutcome::Skipped(
-                "MusicBrainz lists no release for this disc; continuing without names".to_string(),
-            ),
         }
     }
 }
@@ -650,7 +748,8 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
         t.push_str("2. musicbrainz: not needed, the names come from the metadata given\n");
     } else if args.online {
         t.push_str(&format!(
-            "2. musicbrainz: ONE request to musicbrainz.org (the disc ID); writes {} and a saved answer\n",
+            "2. musicbrainz: ONE request to musicbrainz.org (the disc ID); writes {} and a saved answer. \
+             If it cannot name the disc, ONE request to db.cue.tools (the table of contents)\n",
             album_path(&args.out, &disc_tag(toc)).display()
         ));
     } else {
@@ -919,7 +1018,14 @@ pub fn run_auto_with(
         }),
         identity,
         mb_fetch: Box::new(|url, contact| {
-            fetch_lookup(url, contact, &FetchLimits::default()).map_err(|e| e.to_string())
+            names::unknown_disc_is_no_releases(fetch_lookup(url, contact, &FetchLimits::default()))
+        }),
+        ctdb_fetch: Box::new(|url| {
+            let limits = ctdb_fetch::FetchLimits {
+                timeout: std::time::Duration::from_secs(20),
+                ..Default::default()
+            };
+            ctdb_fetch::fetch_lookup(url, &limits).map_err(|e| e.to_string())
         }),
         cover_fetch: Box::new(|url, contact| {
             fetch_front(url, contact, &Limits::default()).map_err(|e| e.to_string())
@@ -1028,6 +1134,7 @@ mod tests {
         cover_requests: Cell<u32>,
         scans: Cell<u32>,
         rips: Cell<u32>,
+        ctdb_requests: Cell<u32>,
         rip_args: RefCell<Option<RipArgs>>,
     }
 
@@ -1036,6 +1143,7 @@ mod tests {
         rip_result: Option<Result<RipSummary, Failure>>,
         scan_fails: bool,
         mb_answer: Option<String>,
+        ctdb_answer: Option<String>,
         cover: Option<Outcome>,
     }
 
@@ -1065,6 +1173,7 @@ mod tests {
             rip_result,
             scan_fails,
             mb_answer,
+            ctdb_answer,
             cover,
         } = fakes;
         let mut rip_result = rip_result;
@@ -1082,6 +1191,12 @@ mod tests {
             mb_fetch: Box::new(move |_, _| {
                 spy.mb_requests.set(spy.mb_requests.get() + 1);
                 mb_answer
+                    .clone()
+                    .ok_or_else(|| "no network in this test".to_string())
+            }),
+            ctdb_fetch: Box::new(move |_| {
+                spy.ctdb_requests.set(spy.ctdb_requests.get() + 1);
+                ctdb_answer
                     .clone()
                     .ok_or_else(|| "no network in this test".to_string())
             }),
@@ -1112,6 +1227,90 @@ mod tests {
             tool_version: "0.1.0".to_string(),
             drive_label: "hp HLDS DVDROM DUD1N MDM2".to_string(),
         }
+    }
+
+    fn musicbrainz_pick(index: usize) -> Pick {
+        Pick {
+            source: Source::MusicBrainz,
+            index,
+        }
+    }
+
+    const CTDB_NAMES: &str = r#"<ctdb><metadata source="discogs" id="1" album="From CTDB"
+        artist="Band"><track name="A"/><track name="B"/><track name="C"/></metadata></ctdb>"#;
+
+    fn online(dir: &Path, pick: Option<&str>) -> AutoArgs {
+        AutoArgs {
+            online: true,
+            pick: pick.map(|p| p.parse().unwrap()),
+            no_cover: true,
+            ..args(dir)
+        }
+    }
+
+    fn with_ctdb() -> Fakes {
+        Fakes {
+            ctdb_answer: Some(CTDB_NAMES.to_string()),
+            ..Fakes::default()
+        }
+    }
+
+    fn hosts(out: &AutoOutcome) -> String {
+        out.end_message.clone().unwrap_or_default() + &out.text
+    }
+
+    #[test]
+    fn when_musicbrainz_fails_ctdbs_list_is_shown_and_nothing_is_taken() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let out = run_with(online(&dir, None), ports(&spy, &dir, with_ctdb())).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        let said = hosts(&out);
+        assert!(said.contains("ctdb:1. Band - From CTDB"), "{said}");
+        assert!(said.contains("from CTDB (Discogs)"), "{said}");
+        assert!(said.contains("MusicBrainz: could not ask"), "{said}");
+        assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (1, 1));
+        assert_eq!(spy.rips.get(), 0);
+        assert!(!album_path(&dir, &disc_tag(&toc())).exists());
+    }
+
+    #[test]
+    fn a_ctdb_pick_takes_the_shown_release_without_asking_again() {
+        let dir = scratch();
+        let spy = Spy::default();
+        run_with(online(&dir, None), ports(&spy, &dir, with_ctdb())).unwrap();
+        let out = run_with(
+            online(&dir, Some("ctdb:1")),
+            ports(&spy, &dir, Fakes::default()),
+        )
+        .unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (1, 1));
+        assert_eq!(spy.rips.get(), 1);
+        let written = fs::read_to_string(album_path(&dir, &disc_tag(&toc()))).unwrap();
+        assert!(written.contains("From CTDB"), "{written}");
+    }
+
+    #[test]
+    fn a_ctdb_pick_of_a_list_nobody_saw_only_shows_it() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let out = run_with(online(&dir, Some("ctdb:1")), ports(&spy, &dir, with_ctdb())).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (0, 1));
+        assert_eq!(spy.rips.get(), 0);
+    }
+
+    #[test]
+    fn offline_neither_source_is_asked() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            online: false,
+            ..online(&dir, None)
+        };
+        run_with(a, ports(&spy, &dir, with_ctdb())).unwrap();
+        assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (0, 0));
     }
 
     #[test]
@@ -1226,7 +1425,7 @@ mod tests {
             contact: Some(CONTACT.to_string()),
             no_cover: true,
             no_subchannel: true,
-            pick: Some(1),
+            pick: Some(musicbrainz_pick(1)),
             ..args(&dir)
         };
         let fakes = Fakes {
@@ -1295,7 +1494,7 @@ mod tests {
         // The second run picks one; the saved answer is read again, no second request.
         let spy2 = Spy::default();
         let a = AutoArgs {
-            pick: Some(1),
+            pick: Some(musicbrainz_pick(1)),
             ..base
         };
         let out = run_with(a, ports(&spy2, &dir, Fakes::default())).unwrap();
@@ -1360,7 +1559,7 @@ mod tests {
         let a = AutoArgs {
             online: true,
             contact: Some(CONTACT.to_string()),
-            pick: Some(1),
+            pick: Some(musicbrainz_pick(1)),
             no_subchannel: true,
             ..args(&dir)
         };

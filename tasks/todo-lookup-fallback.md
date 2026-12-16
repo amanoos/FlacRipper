@@ -26,7 +26,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: fake-source tests.
   - Depends on: T2b. Files: `crates/app-core/src/{lib,sources,names}.rs`.
 
-- [ ] **T4. `auto` and command line** (M)
+- [x] **T4. `auto` and command line** (M)
   - Accept: `--online` runs the chain; without it no request is possible; fallback candidates without a pick exit 2; `--pick ctdb:N` picks only from a saved, already shown CTDB list, else lists it and exits 2; the summary lists every host asked.
   - Verify: `auto_cmd` and CLI tests.
   - Depends on: T3. Files: `crates/app-core/src/auto_cmd.rs`, `crates/discovery-app/src/main.rs`, `crates/discovery-app/tests/cli.rs`.

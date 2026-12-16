@@ -75,8 +75,8 @@ pub struct Chain<T> {
     pub found: Option<(Source, Vec<T>)>,
     /// The sources that could not help, and why.
     pub misses: Vec<(Source, String)>,
-    /// Whether any of them failed, rather than simply not knowing the disc.
-    pub failed: bool,
+    /// Whether any source could be asked at all; false when every one failed.
+    pub answered: bool,
 }
 
 impl<T> Chain<T> {
@@ -98,21 +98,22 @@ pub fn lookup_chain<T>(
     let mut chain = Chain {
         found: None,
         misses: Vec::new(),
-        failed: false,
+        answered: false,
     };
     for &source in order {
         match ask(source) {
             Ok(list) if !list.is_empty() => {
+                chain.answered = true;
                 chain.found = Some((source, list));
                 break;
             }
-            Ok(_) => chain
-                .misses
-                .push((source, "no release for this disc".to_string())),
-            Err(why) => {
-                chain.failed = true;
-                chain.misses.push((source, why));
+            Ok(_) => {
+                chain.answered = true;
+                chain
+                    .misses
+                    .push((source, "no release for this disc".to_string()));
             }
+            Err(why) => chain.misses.push((source, why)),
         }
     }
     chain
@@ -209,6 +210,36 @@ fn candidate_of(release: &Metadata, audio_tracks: &[u8]) -> Option<Candidate> {
     })
 }
 
+/// The CTDB candidates as a person reads them on the command line.
+pub fn render_sourced(list: &[Sourced]) -> String {
+    let mut out = String::new();
+    for sourced in list {
+        let c = &sourced.candidate;
+        let labels = if c.labels.is_empty() {
+            "no label listed".to_string()
+        } else {
+            c.labels.join(", ")
+        };
+        out.push_str(&format!(
+            "ctdb:{}. {} - {}\n   {}; {}; {}; barcode {}; disc {} of {}; from CTDB ({})\n",
+            c.index,
+            c.artist,
+            c.title,
+            c.date.as_deref().unwrap_or("no date"),
+            c.country.as_deref().unwrap_or("no country"),
+            labels,
+            c.barcode.as_deref().unwrap_or("none"),
+            c.disc,
+            c.disc_total,
+            sourced.provider,
+        ));
+        if let Some(id) = &c.release_id {
+            out.push_str(&format!("   https://musicbrainz.org/release/{id}\n"));
+        }
+    }
+    out
+}
+
 /// The releases a CTDB metadata answer names for a disc with these audio tracks, numbered from 1.
 /// A release that cannot name the album and every track, or whose album file the rip would
 /// refuse, is left out. Every one is marked approximate: the person picks.
@@ -261,7 +292,7 @@ mod tests {
         });
         assert_eq!(asked, [Source::MusicBrainz]);
         assert_eq!(chain.found, Some((Source::MusicBrainz, vec![1])));
-        assert!(chain.misses.is_empty() && !chain.failed);
+        assert!(chain.misses.is_empty() && chain.answered);
     }
 
     #[test]
@@ -271,14 +302,16 @@ mod tests {
             Source::Ctdb => Ok(vec![2]),
         });
         assert_eq!(chain.found, Some((Source::Ctdb, vec![2])));
-        assert!(!chain.failed);
+        assert!(chain.answered);
 
         let chain = lookup_chain::<u8>(&ORDER, &mut |s| match s {
             Source::MusicBrainz => Err("HTTP status 503".to_string()),
             Source::Ctdb => Ok(vec![]),
         });
         assert_eq!(chain.found, None);
-        assert!(chain.failed);
+        assert!(chain.answered, "CTDB answered, though it knew nothing");
+        let dead = lookup_chain::<u8>(&ORDER, &mut |_| Err("down".to_string()));
+        assert!(!dead.answered);
         assert_eq!(
             chain.reasons(),
             "MusicBrainz: HTTP status 503\nCTDB: no release for this disc"

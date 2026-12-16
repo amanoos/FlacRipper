@@ -93,8 +93,24 @@ pub fn lookup(
     contact: &Contact,
     fetch: &mut dyn FnMut(&str, &Contact) -> Result<String, String>,
 ) -> Result<Lookup, String> {
+    lookup_again(disc, out_dir, false, contact, fetch)
+}
+
+/// Like [`lookup`], but `ask_again` sends the request even when an answer is saved.
+pub fn lookup_again(
+    disc: &Disc,
+    out_dir: &Path,
+    ask_again: bool,
+    contact: &Contact,
+    fetch: &mut dyn FnMut(&str, &Contact) -> Result<String, String>,
+) -> Result<Lookup, String> {
     let saved = saved_answer(out_dir, disc);
-    let (answer, request_sent) = match fs::read_to_string(&saved) {
+    let held = if ask_again {
+        Err(std::io::ErrorKind::NotFound.into())
+    } else {
+        fs::read_to_string(&saved)
+    };
+    let (answer, request_sent) = match held {
         Ok(text) => (text, false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let text = fetch(&lookup_url(&disc.id), contact)
@@ -127,6 +143,17 @@ pub fn choose(
     out_dir: &Path,
     index: usize,
 ) -> Result<(PathBuf, Candidate), String> {
+    choose_over(disc, tag, out_dir, index, false)
+}
+
+/// Like [`choose`]; `overwrite` replaces an album file that no lookup wrote.
+pub fn choose_over(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    index: usize,
+    overwrite: bool,
+) -> Result<(PathBuf, Candidate), String> {
     let saved = saved_answer(out_dir, disc);
     let answer = fs::read_to_string(&saved)
         .map_err(|_| "look the disc up first: there is no saved answer for it".to_string())?;
@@ -146,7 +173,7 @@ pub fn choose(
         let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
         format!("release {which} cannot be used as it is: {e}")
     })?;
-    let path = write_draft(out_dir, disc, tag, &text, false)?;
+    let path = write_draft(out_dir, disc, tag, &text, overwrite)?;
     Ok((path, chosen.clone()))
 }
 
