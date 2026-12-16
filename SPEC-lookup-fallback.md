@@ -84,7 +84,7 @@ Checked 2026-12-16. No request has been made to either lookup service.
 1. This stays a personal, non-commercial tool.
 2. Both the window and `discovery auto` get the fallback.
 3. CTDB metadata is asked for at level `default`, in its own request, separate from rip verification.
-4. `ureq` fetches, and the CDDB ID already exists (`accuraterip::DiscIds.cddb`). CTDB metadata is nested XML with escaped text, which the current hand-written `<entry>` scanner in `ctdb` does not handle, and the project has no XML library. The plan is to try `type=json` (read with `serde_json`, already used) on the first live request; its format is undocumented, so if it is unusable, adding an XML library is an **ask first**.
+4. `ureq` fetches, and the CDDB ID already exists (`accuraterip::DiscIds.cddb`). CTDB metadata is nested XML with escaped text, which the current hand-written `<entry>` scanner in `ctdb` does not handle, and the project has no XML library. `type=json` was tried on 2026-12-16 and refused (`Invalid type`), so the answer is read as XML; adding an XML library is an **ask first**.
 
 ## Commands
 ```

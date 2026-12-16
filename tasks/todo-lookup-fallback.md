@@ -11,7 +11,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: unit test for the exact URL; inspect the fixture.
   - Depends on: none. Files: `crates/ctdb/src/id.rs`, `crates/ctdb/tests/fixtures/`.
 
-- [ ] **T2a. Make the release ID optional** (M)
+- [x] **T2a. Make the release ID optional** (M)
   - Accept: no behaviour change; `musicbrainz::Candidate` and `CandidateView` can lack a release ID; all existing tests pass.
   - Verify: Test + Page.
   - Depends on: none. Files: `crates/musicbrainz/src/answer.rs`, `crates/app-core/src/{ipc,names,musicbrainz_cmd}.rs`, `frontend/src/bridge.ts`.
