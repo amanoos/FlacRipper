@@ -181,6 +181,13 @@ fn ctdb_path(out_dir: &Path, tag: &str) -> PathBuf {
     out_dir.join(format!("ctdb-metadata-{tag}.xml"))
 }
 
+/// Whether the disc already has names that are not `candidate`'s, so that taking `candidate`
+/// without being asked would undo a choice.
+pub fn has_other_names(out_dir: &Path, tag: &str, candidate: &Candidate) -> bool {
+    fs::read_to_string(album_path(out_dir, tag))
+        .is_ok_and(|existing| existing != album_file(candidate))
+}
+
 /// Write `text` as the disc's album file. A file that no lookup wrote (it may have been edited
 /// by hand) is only replaced when `overwrite` says so.
 fn write_draft(
@@ -648,6 +655,25 @@ mod tests {
         assert!(err.contains("not replaced"), "{err}");
         choose_ctdb(&disc(), TAG, &dir, 1, true).unwrap();
         assert!(choose_ctdb(&disc(), TAG, &dir, 2, false).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_already_chosen_are_told_apart_from_the_release_about_to_be_kept() {
+        let dir = scratch();
+        let listed = lookup(&disc(), &dir, &contact(), &mut |_, _| {
+            Ok(FIXTURE.to_string())
+        })
+        .unwrap()
+        .candidates;
+        assert!(
+            !has_other_names(&dir, TAG, &listed[0]),
+            "nothing chosen yet"
+        );
+        choose(&disc(), TAG, &dir, 1).unwrap();
+        assert!(!has_other_names(&dir, TAG, &listed[0]), "the same release");
+        choose(&disc(), TAG, &dir, 2).unwrap();
+        assert!(has_other_names(&dir, TAG, &listed[0]));
         let _ = fs::remove_dir_all(&dir);
     }
 

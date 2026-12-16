@@ -139,13 +139,14 @@ export async function start(bridge: Bridge): Promise<void> {
       }),
     );
     try {
-      const { candidates, notes } = await bridge.request<{
+      const { candidates, notes, keep_names } = await bridge.request<{
         candidates: CandidateView[];
         notes: string[];
+        keep_names: boolean;
       }>("lookup", { drive: letter, confirmed: true });
       if (mine !== discGeneration) return; // another disc was loaded meanwhile
       const only = candidates.length === 1 ? candidates[0] : undefined;
-      if (only && only.source === "musicbrainz" && !only.approximate) {
+      if (only && only.source === "musicbrainz" && !only.approximate && !keep_names) {
         // One exact release: no choice to make, so its names are kept at once.
         await choose(letter, only, candidates);
         if (mine !== discGeneration) return;
@@ -155,7 +156,11 @@ export async function start(bridge: Bridge): Promise<void> {
       showCandidates(letter, candidates, notes);
       // Nothing listed for this disc: the person can search by album name instead.
       if (candidates.length === 0) appendSearchForm(namesBox, (text) => void search(letter, text));
-      say("The lookup answered.");
+      say(
+        keep_names
+          ? "The names chosen earlier are kept; choosing a release replaces them."
+          : "The lookup answered.",
+      );
     } catch (e) {
       if (mine !== discGeneration) return;
       say(message(e));

@@ -46,6 +46,7 @@ function engine(
   lookupError?: string,
   list: typeof candidates = candidates,
   found: typeof candidates = candidates,
+  keepNames = false,
 ) {
   const asked: Array<Record<string, unknown>> = [];
   const bridge: Bridge = new Bridge({
@@ -67,7 +68,7 @@ function engine(
           requests: [{ host: "musicbrainz.org", purpose: "one lookup" }],
           contact_set: contactSet,
         },
-        lookup: { candidates: list, notes: [] },
+        lookup: { candidates: list, notes: [], keep_names: keepNames },
         lookup_more: { candidates: [fromCtdb] },
         search_names: { candidates: found },
         choose_found: {
@@ -372,6 +373,15 @@ describe("the page flow", () => {
     click("Try other sources");
     await flush();
     expect(document.getElementById("names")!.textContent).toContain("Band - Elsewhere");
+  });
+
+  it("does not keep the only release over names chosen before", async () => {
+    const { bridge, asked } = engine(true, undefined, candidates, candidates, true);
+    await start(bridge);
+    await flush();
+    expect(sent(asked, "choose_names")).toHaveLength(0);
+    expect(document.getElementById("names")!.textContent).toContain("Band - Album");
+    expect(document.getElementById("status")!.textContent).toContain("chosen earlier are kept");
   });
 
   it("saving settings sends both values", async () => {

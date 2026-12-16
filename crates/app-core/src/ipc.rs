@@ -174,6 +174,9 @@ impl From<&Sourced> for CandidateView {
 pub struct NamesView {
     pub candidates: Vec<CandidateView>,
     pub notes: Vec<String>,
+    /// The disc has names already that are not the only release listed, so the page must not
+    /// keep that release by itself.
+    pub keep_names: bool,
 }
 
 /// The release the person chose, as written to the album file.
@@ -722,6 +725,7 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                     json!({
                         "candidates": names.candidates.iter().map(candidate_json).collect::<Vec<_>>(),
                         "notes": names.notes,
+                        "keep_names": names.keep_names,
                     }),
                 ),
                 Err(e) => reply_err(Some(id), &e),
@@ -1646,6 +1650,8 @@ impl Backend for DriveBackend {
         let contact = settings.effective_contact()?;
         let disc = self.disc_of(letter)?;
         let out_dir = std::path::Path::new(&settings.out_dir);
+        let tag = disc.toc.as_ref().map(names::disc_tag);
+        let mut keep_names = false;
         let chain = lookup_chain(&ORDER, &mut |source| match source {
             Source::MusicBrainz => {
                 let found = names::lookup(&disc, out_dir, &contact, &mut |url, c| {
@@ -1655,6 +1661,9 @@ impl Backend for DriveBackend {
                         &musicbrainz_fetch::FetchLimits::default(),
                     ))
                 })?;
+                if let (Some(tag), [only]) = (&tag, &found.candidates[..]) {
+                    keep_names = names::has_other_names(out_dir, tag, only);
+                }
                 Ok(found.candidates.iter().map(CandidateView::from).collect())
             }
             Source::Ctdb => ask_ctdb(&disc, out_dir),
@@ -1665,10 +1674,15 @@ impl Backend for DriveBackend {
             .map(|(source, why)| format!("{}: {why}", source.label()))
             .collect();
         match chain.found {
-            Some((_, candidates)) => Ok(NamesView { candidates, notes }),
+            Some((_, candidates)) => Ok(NamesView {
+                candidates,
+                notes,
+                keep_names,
+            }),
             None if chain.answered => Ok(NamesView {
                 candidates: Vec::new(),
                 notes,
+                keep_names,
             }),
             None => Err(chain.reasons()),
         }
@@ -2057,6 +2071,7 @@ mod tests {
         fn lookup_names(&self, _letter: char) -> Result<NamesView, String> {
             self.lookups.set(self.lookups.get() + 1);
             Ok(NamesView {
+                keep_names: false,
                 notes: vec![],
                 candidates: vec![CandidateView {
                     index: 1,
