@@ -391,13 +391,14 @@ fn pick_from_chain(ctx: &mut Ctx<'_>, disc: &Disc, pick: Option<usize>) -> StepO
         Ok(if empty { Vec::new() } else { vec![found] })
     });
     let why = chain.reasons();
+    let outage = chain.is_outage();
     let Some((_, mut found)) = chain.found else {
-        return if chain.answered {
+        return if outage {
+            StepOutcome::Failed(why)
+        } else {
             StepOutcome::Skipped(format!(
                 "no release is listed for this disc; continuing without names\n{why}"
             ))
-        } else {
-            StepOutcome::Failed(why)
         };
     };
     match found.remove(0) {
@@ -1299,6 +1300,35 @@ mod tests {
         assert_eq!(out.exit_code, 2, "{}", out.text);
         assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (0, 1));
         assert_eq!(spy.rips.get(), 0);
+    }
+
+    const NAMES_NOTHING: &str = "<ctdb><entry /></ctdb>";
+
+    #[test]
+    fn a_musicbrainz_outage_stops_the_run_even_when_ctdb_knows_nothing() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let fakes = Fakes {
+            ctdb_answer: Some(NAMES_NOTHING.to_string()),
+            ..Fakes::default()
+        };
+        let out = run_with(online(&dir, None), ports(&spy, &dir, fakes)).unwrap();
+        assert_ne!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(spy.rips.get(), 0, "no rip into Unknown Album");
+        assert!(hosts(&out).contains("could not ask MusicBrainz"));
+    }
+
+    #[test]
+    fn a_ctdb_outage_does_not_stop_a_disc_musicbrainz_does_not_know() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let fakes = Fakes {
+            mb_answer: Some(r#"{"releases":[]}"#.to_string()),
+            ..Fakes::default()
+        };
+        let out = run_with(online(&dir, None), ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(spy.ctdb_requests.get(), 1);
+        assert_eq!(spy.rips.get(), 1, "{}", out.text);
     }
 
     #[test]

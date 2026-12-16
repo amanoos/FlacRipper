@@ -272,11 +272,17 @@ pub struct CoverFetchView {
 /// What a rip with the cover option does about the cover: the request it would send, or a note.
 fn rip_cover_plan(
     uses_names: bool,
+    no_release: bool,
     have_cover: bool,
 ) -> (Option<(String, String)>, Option<String>) {
     if have_cover {
         let note = "The cover already saved for this disc is used; no cover request is sent.";
         (None, Some(note.to_string()))
+    } else if uses_names && no_release {
+        (
+            None,
+            Some(format!("No cover will be fetched: {NO_RELEASE}")),
+        )
     } else if uses_names {
         let request = (
             COVER_REQUEST_HOST.to_string(),
@@ -288,6 +294,17 @@ fn rip_cover_plan(
                     chosen MusicBrainz release.";
         (None, Some(note.to_string()))
     }
+}
+
+const NO_RELEASE: &str =
+    "the names chosen for this disc have no MusicBrainz release, so there is no release to ask \
+     about. You can drop your own picture on the window.";
+
+/// Whether the album file can be read and names no MusicBrainz release. A file that cannot be
+/// read is left for the rip or the cover lookup to report.
+fn names_lack_release(album: &std::path::Path) -> bool {
+    crate::metadata_cmd::load_album(album, None)
+        .is_ok_and(|(album, _)| album.musicbrainz_release_id.is_none())
 }
 
 /// The one request a cover lookup sends, in words the page shows before asking.
@@ -1415,6 +1432,13 @@ impl Backend for DriveBackend {
                 ],
             });
         }
+        if names_lack_release(&names::album_path(out_dir, &tag)) {
+            return Ok(CoverPlanView {
+                requests: vec![],
+                have_cover: false,
+                notes: vec![format!("No cover can be looked up: {NO_RELEASE}")],
+            });
+        }
         Ok(CoverPlanView {
             requests: vec![(
                 COVER_REQUEST_HOST.to_string(),
@@ -1502,13 +1526,15 @@ impl Backend for DriveBackend {
         let key = self.drive_key(letter);
         let (speeds, basis, history_note) = self.speeds_for(key.as_deref());
         let est = estimate::estimate(&estimate::audio_ranges(toc), subchannel, &speeds, basis);
-        let uses_names = names::album_path(std::path::Path::new(&settings.out_dir), &tag).is_file();
+        let album = names::album_path(std::path::Path::new(&settings.out_dir), &tag);
+        let uses_names = album.is_file();
         let mut requests = Vec::new();
         let mut notes = Vec::new();
         if cover {
             let folder = names::disc_dir(std::path::Path::new(&settings.out_dir), &tag, None);
             let have_cover = auto_cmd::stored_cover(&folder, &tag).is_some();
-            let (request, note) = rip_cover_plan(uses_names, have_cover);
+            let (request, note) =
+                rip_cover_plan(uses_names, names_lack_release(&album), have_cover);
             requests.extend(request);
             notes.extend(note);
         }
@@ -1668,6 +1694,9 @@ impl Backend for DriveBackend {
             }
             Source::Ctdb => ask_ctdb(&disc, out_dir),
         });
+        if chain.is_outage() {
+            return Err(chain.reasons());
+        }
         let notes = chain
             .misses
             .iter()
@@ -1679,12 +1708,11 @@ impl Backend for DriveBackend {
                 notes,
                 keep_names,
             }),
-            None if chain.answered => Ok(NamesView {
+            None => Ok(NamesView {
                 candidates: Vec::new(),
                 notes,
                 keep_names,
             }),
-            None => Err(chain.reasons()),
         }
     }
 
@@ -2451,6 +2479,32 @@ mod tests {
     }
 
     #[test]
+    fn names_without_a_release_are_told_apart_from_names_with_one() {
+        let dir = std::env::temp_dir().join(format!("flacripper-release-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("album.json");
+        let album = |extra: &str| {
+            format!(
+                r#"{{"title":"T","artist":"A",{extra}"tracks":[{{"number":1,"title":"One"}}]}}"#
+            )
+        };
+        std::fs::write(&path, album("")).unwrap();
+        assert!(names_lack_release(&path));
+        std::fs::write(
+            &path,
+            album(r#""musicbrainz_release_id":"ad96923b-54ba-353a-9c22-7703743dbfaf","#),
+        )
+        .unwrap();
+        assert!(!names_lack_release(&path));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(
+            !names_lack_release(&path),
+            "an unreadable file is not judged here"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_choice_names_its_source_and_defaults_to_musicbrainz() {
         let fake = Fake::new();
         reply_with(
@@ -3030,12 +3084,15 @@ mod tests {
     #[test]
     fn a_saved_cover_is_planned_without_a_request_with_or_without_names() {
         for uses_names in [false, true] {
-            let (request, note) = rip_cover_plan(uses_names, true);
+            let (request, note) = rip_cover_plan(uses_names, false, true);
             assert_eq!(request, None);
             assert!(note.unwrap().contains("already saved"));
         }
-        assert!(rip_cover_plan(true, false).0.is_some());
-        assert_eq!(rip_cover_plan(false, false).0, None);
+        assert!(rip_cover_plan(true, false, false).0.is_some());
+        assert_eq!(rip_cover_plan(false, false, false).0, None);
+        let (request, note) = rip_cover_plan(true, true, false);
+        assert_eq!(request, None, "no release, nothing to ask the Archive");
+        assert!(note.unwrap().contains("no MusicBrainz release"));
     }
 
     #[test]

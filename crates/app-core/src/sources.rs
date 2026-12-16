@@ -75,11 +75,17 @@ pub struct Chain<T> {
     pub found: Option<(Source, Vec<T>)>,
     /// The sources that could not help, and why.
     pub misses: Vec<(Source, String)>,
-    /// Whether any source could be asked at all; false when every one failed.
-    pub answered: bool,
+    /// The sources that could not be asked, or gave an answer that could not be read.
+    pub failed: Vec<Source>,
 }
 
 impl<T> Chain<T> {
+    /// Nothing was found and MusicBrainz, which may well know the disc, could not be asked. That
+    /// is a failure to report, not an unknown disc, whatever the other sources said.
+    pub fn is_outage(&self) -> bool {
+        self.found.is_none() && self.failed.contains(&Source::MusicBrainz)
+    }
+
     /// Each source that could not help, with its reason, one to a line.
     pub fn reasons(&self) -> String {
         self.misses
@@ -98,22 +104,21 @@ pub fn lookup_chain<T>(
     let mut chain = Chain {
         found: None,
         misses: Vec::new(),
-        answered: false,
+        failed: Vec::new(),
     };
     for &source in order {
         match ask(source) {
             Ok(list) if !list.is_empty() => {
-                chain.answered = true;
                 chain.found = Some((source, list));
                 break;
             }
-            Ok(_) => {
-                chain.answered = true;
-                chain
-                    .misses
-                    .push((source, "no release for this disc".to_string()));
+            Ok(_) => chain
+                .misses
+                .push((source, "no release for this disc".to_string())),
+            Err(why) => {
+                chain.failed.push(source);
+                chain.misses.push((source, why));
             }
-            Err(why) => chain.misses.push((source, why)),
         }
     }
     chain
@@ -292,7 +297,7 @@ mod tests {
         });
         assert_eq!(asked, [Source::MusicBrainz]);
         assert_eq!(chain.found, Some((Source::MusicBrainz, vec![1])));
-        assert!(chain.misses.is_empty() && chain.answered);
+        assert!(chain.misses.is_empty() && !chain.is_outage());
     }
 
     #[test]
@@ -302,16 +307,22 @@ mod tests {
             Source::Ctdb => Ok(vec![2]),
         });
         assert_eq!(chain.found, Some((Source::Ctdb, vec![2])));
-        assert!(chain.answered);
+        assert!(!chain.is_outage());
 
         let chain = lookup_chain::<u8>(&ORDER, &mut |s| match s {
             Source::MusicBrainz => Err("HTTP status 503".to_string()),
             Source::Ctdb => Ok(vec![]),
         });
         assert_eq!(chain.found, None);
-        assert!(chain.answered, "CTDB answered, though it knew nothing");
-        let dead = lookup_chain::<u8>(&ORDER, &mut |_| Err("down".to_string()));
-        assert!(!dead.answered);
+        assert!(
+            chain.is_outage(),
+            "CTDB knowing nothing does not make up for it"
+        );
+        let ctdb_down = lookup_chain::<u8>(&ORDER, &mut |s| match s {
+            Source::MusicBrainz => Ok(vec![]),
+            Source::Ctdb => Err("down".to_string()),
+        });
+        assert!(!ctdb_down.is_outage(), "MusicBrainz answered");
         assert_eq!(
             chain.reasons(),
             "MusicBrainz: HTTP status 503\nCTDB: no release for this disc"
