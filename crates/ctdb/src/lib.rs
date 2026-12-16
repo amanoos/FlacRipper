@@ -8,6 +8,7 @@
 mod compare;
 mod crc;
 mod id;
+mod metadata;
 mod response;
 
 pub use compare::{
@@ -18,4 +19,5 @@ pub use id::{
     ctdb_id, ctdb_id_from_starts, lookup_url, lookup_url_from_starts, metadata_url_from_starts,
     IdError,
 };
+pub use metadata::{parse_metadata_answer, Metadata, Named};
 pub use response::{parse_response, Entry, Response, ResponseError, MAX_RESPONSE_BYTES};

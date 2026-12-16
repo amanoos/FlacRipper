@@ -36,7 +36,7 @@ pub enum ResponseError {
 }
 
 /// Index of the `>` that ends the tag whose attributes start at `from`, skipping quoted values.
-fn tag_end(text: &str, from: usize) -> Result<usize, ResponseError> {
+pub(crate) fn tag_end(text: &str, from: usize) -> Result<usize, ResponseError> {
     let mut quote: Option<char> = None;
     for (i, c) in text[from..].char_indices() {
         match quote {
@@ -51,7 +51,7 @@ fn tag_end(text: &str, from: usize) -> Result<usize, ResponseError> {
 }
 
 /// The `name="value"` pairs inside a tag (the part after the element name).
-fn attributes(tag: &str) -> Result<Vec<(&str, &str)>, ResponseError> {
+pub(crate) fn attributes(tag: &str) -> Result<Vec<(&str, &str)>, ResponseError> {
     let bad = |what: &str| ResponseError::BadValue(format!("malformed attribute near {what:?}"));
     let mut out = Vec::new();
     let mut rest = tag.trim().trim_end_matches('/').trim();
@@ -104,7 +104,7 @@ fn entry_from(tag: &str, track_count: usize) -> Result<Entry, ResponseError> {
 
 /// Start of the next `<name` element at or after `from`, where the name is followed by white
 /// space, `/` or `>`.
-fn next_element(text: &str, from: usize, name: &str) -> Option<usize> {
+pub(crate) fn next_element(text: &str, from: usize, name: &str) -> Option<usize> {
     let open = format!("<{name}");
     let mut at = from;
     while let Some(i) = text[at..].find(&open) {

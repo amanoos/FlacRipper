@@ -5,7 +5,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
 
 ## Part 1: CTDB
 
-- [ ] **T1. CTDB metadata probe** (S)
+- [x] **T1. CTDB metadata probe** (S)
   - Do: build the metadata URL (`metadata=default&type=json`); with your go-ahead, send one request for a disc whose table of contents is already in `reports/`; save the answer as a test fixture, free of anything personal.
   - Accept: the fixture shows source, artist, album and track names. If it does not, stop and report.
   - Verify: unit test for the exact URL; inspect the fixture.
@@ -16,7 +16,7 @@ Spec: `SPEC-lookup-fallback.md` · Plan: `tasks/plan-lookup-fallback.md`.
   - Verify: Test + Page.
   - Depends on: none. Files: `crates/musicbrainz/src/answer.rs`, `crates/app-core/src/{ipc,names,musicbrainz_cmd}.rs`, `frontend/src/bridge.ts`.
 
-- [ ] **T2b. CTDB answer to album file** (M)
+- [x] **T2b. CTDB answer to album file** (M)
   - Accept: parses the fixture and hand-built cases (none, wrong track count, missing titles, compilation, truncated, hostile); a mapped candidate passes `parse_metadata`; `musicbrainz_release_id` is written only for a MusicBrainz result with a UUID.
   - Verify: Test.
   - Depends on: T1, T2a. Files: `crates/ctdb/src/{lib,metadata}.rs`, `crates/app-core/src/sources.rs`.

@@ -1,0 +1,79 @@
+<ctdb xmlns="http://db.cuetools.net/ns/mmd-1.0#" xmlns:ext="http://db.cuetools.net/ns/ext-1.0#">
+ <entry />
+ <metadata album="Violin Concerto" artist="Beethoven; Anne‐Sophie Mutter, Berliner Philharmoniker, Herbert von Karajan" barcode="028941381828" disccount="1" discname="" discnumber="1" id="ad96923b-54ba-353a-9c22-7703743dbfaf" infourl="https://www.amazon.de/gp/product/B000001G5L" source="musicbrainz" year="1980">
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, Op. 61: I. Allegro ma non troppo" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, Op. 61: II. Larghetto" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, Op. 61: III. Rondo. Allegro" />
+  <label catno="413 818-2" name="Deutsche Grammophon" />
+  <release country="DE" date="1985-01-14" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525359166.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525359166-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525359731.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525359731-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360184.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360184-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360601.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360601-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525361811.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525361811-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363592.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363592-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525365385.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525365385-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360894.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525360894-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525361178.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525361178-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525362252.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525362252-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525362761.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525362761-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363280.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363280-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363878.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525363878-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525364582.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525364582-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525365054.jpg" uri150="http://coverartarchive.org/release/ad96923b-54ba-353a-9c22-7703743dbfaf/36525365054-250.jpg" />
+ </metadata>
+ <metadata album="Violin Concerto" artist="Beethoven; Anne‐Sophie Mutter, Berliner Philharmoniker, Herbert von Karajan" barcode="028947771654" disccount="1" discname="" discnumber="1" id="a21b17ca-02ae-4740-9a0e-4f06b287837b" infourl="https://www.amazon.de/gp/product/B000W99IKW" source="musicbrainz" year="1980">
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, op. 61: I. Allegro ma non troppo" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, op. 61: II. Larghetto" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major, op. 61: III. Rondo. Allegro" />
+  <label catno="477 7165" name="Deutsche Grammophon" />
+  <release country="DE" date="2007-11-01" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978142560.jpg" uri150="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978142560-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978145988.jpg" uri150="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978145988-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978148562.jpg" uri150="http://coverartarchive.org/release/a21b17ca-02ae-4740-9a0e-4f06b287837b/9978148562-250.jpg" />
+ </metadata>
+ <metadata album="Master Recordings" artist="Herbert von Karajan" barcode="028947771555" disccount="10" discname="Beethoven: Violin Concerto Op.61" discnumber="10" id="2e610f34-7911-31bd-8dcf-d4ff673f8af4" infourl="https://www.amazon.de/gp/product/B000W99IIO" source="musicbrainz" year="2007">
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major: I. Allegro ma non troppo" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major: II. Larghetto" />
+  <track artist="Ludwig van Beethoven" name="Concerto for Violin and Orchestra in D major: III. Rondo (Allegro)" />
+  <label catno="477 7155" name="Deutsche Grammophon" />
+  <release country="DE" date="2007-11-01" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9978178942.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9978178942-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9963050810.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9963050810-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9978181967.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/9978181967-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841725032.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841725032-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841726082.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841726082-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841727043.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841727043-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841738831.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841738831-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841740929.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841740929-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841742519.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841742519-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841752956.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841752956-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841755823.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841755823-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841758180.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841758180-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841866525.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841866525-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841837766.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841837766-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841838685.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841838685-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841840048.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841840048-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841852084.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841852084-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841853173.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841853173-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841854430.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841854430-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841863314.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841863314-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841864768.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841864768-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841902631.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841902631-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841903884.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841903884-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841905005.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841905005-250.jpg" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841399238.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841399238-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841766201.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841766201-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841767640.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841767640-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841768924.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841768924-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841778797.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841778797-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841779667.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841779667-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841780954.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841780954-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841791776.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841791776-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841793107.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841793107-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841794432.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/21841794432-250.jpg" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380404799.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380404799-250.jpg" />
+  <coverart primary="1" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380414154.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380414154-250.jpg" />
+  <coverart primary="0" uri="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380415379.jpg" uri150="http://coverartarchive.org/release/2e610f34-7911-31bd-8dcf-d4ff673f8af4/39380415379-250.jpg" />
+ </metadata>
+</ctdb>
