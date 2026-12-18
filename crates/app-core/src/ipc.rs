@@ -1409,13 +1409,10 @@ impl DriveBackend {
     }
 
     /// The tag of the disc in this drive (see `names::disc_tag`).
+    /// The disc's tag, from its table of contents alone: a disc with a data track has no
+    /// MusicBrainz ID here, and the cover, a dropped picture and the rip must still work for it.
     fn tag_of(&self, letter: char) -> Result<String, String> {
-        let disc = self.disc_of(letter)?;
-        let toc = disc
-            .toc
-            .as_ref()
-            .ok_or("the disc has no table of contents")?;
-        Ok(names::disc_tag(toc))
+        Ok(names::disc_tag(&self.toc_of(letter)?))
     }
 
     fn toc_of(&self, letter: char) -> Result<drive_discovery::Toc, String> {
@@ -1591,15 +1588,11 @@ impl Backend for DriveBackend {
 
     fn plan_rip(&self, letter: char, cover: bool, subchannel: bool) -> Result<RipPlanView, String> {
         let settings = self.store.load()?;
-        let disc = self.disc_of(letter)?;
-        let toc = disc
-            .toc
-            .as_ref()
-            .ok_or("the disc has no table of contents")?;
-        let tag = names::disc_tag(toc);
+        let toc = self.toc_of(letter)?;
+        let tag = names::disc_tag(&toc);
         let key = self.drive_key(letter);
         let (speeds, basis, history_note) = self.speeds_for(key.as_deref());
-        let est = estimate::estimate(&estimate::audio_ranges(toc), subchannel, &speeds, basis);
+        let est = estimate::estimate(&estimate::audio_ranges(&toc), subchannel, &speeds, basis);
         let album = names::album_path(std::path::Path::new(&settings.out_dir), &tag);
         let uses_names = album.is_file();
         let mut requests = Vec::new();
@@ -1630,14 +1623,10 @@ impl Backend for DriveBackend {
     fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String> {
         let settings = self.store.load()?;
         let out_dir = PathBuf::from(&settings.out_dir);
-        let disc = self.disc_of(options.drive)?;
-        let toc = disc
-            .toc
-            .as_ref()
-            .ok_or("the disc has no table of contents")?;
-        let tag = names::disc_tag(toc);
-        let tracks = estimate::audio_tracks(toc);
-        let ranges = estimate::audio_ranges(toc);
+        let toc = self.toc_of(options.drive)?;
+        let tag = names::disc_tag(&toc);
+        let tracks = estimate::audio_tracks(&toc);
+        let ranges = estimate::audio_ranges(&toc);
         let key = self.drive_key(options.drive);
         let (speeds, basis, _) = self.speeds_for(key.as_deref());
         let pre = estimate::estimate(&ranges, options.subchannel, &speeds, basis);
