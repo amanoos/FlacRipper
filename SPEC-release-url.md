@@ -1,6 +1,6 @@
 # Spec Delta: Name a disc from a MusicBrainz release address
 
-Status: proposed
+Status: approved (2026-12-17)
 
 **Changes:** `SPEC-musicbrainz.md` (Behavior 2 to 4) and the window's names step in `SPEC-desktop-ui.md`. Everything not listed here is inherited, including `SPEC-lookup-fallback.md`.
 
@@ -56,8 +56,8 @@ A release with several discs of the same track count gives the first such disc, 
 - **Choosing which disc of a multi-disc release:** first matching disc, as today.
 - **Attaching the disc's ID to a MusicBrainz release** (submitting): the program never submits.
 
-## Open Questions (need you)
-1. **Release-group addresses:** refuse with an explanation (recommended), or support them (another request and a list)?
-2. **Where:** the window and `auto --release` (recommended), or the window only?
-3. **Shown, not kept:** show the pasted release first and wait for **Use this release** (recommended, since you can check the track names), or keep it at once as you pasted it deliberately?
-4. **Always visible:** show the field in every names step (recommended), or only after the lookups fail?
+## Decisions at approval (2026-12-17, user: "all as recommended")
+1. Release-group addresses are refused with an explanation.
+2. The window and `auto --release`; `musicbrainz-lookup` unchanged.
+3. The pasted release is shown first and kept only on **Use this release**.
+4. The address field is shown in every names step.
