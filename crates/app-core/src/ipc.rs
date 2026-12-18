@@ -366,6 +366,12 @@ pub trait Backend {
     /// Keep result `index` (from 1) of the last search as the disc's names; asks MusicBrainz once
     /// for that release's track list unless it is already saved.
     fn choose_found(&self, letter: char, index: usize) -> Result<ChosenView, String>;
+    /// The release at the address (or ID) the person pasted, as a candidate for the disc: one
+    /// request to MusicBrainz for that release, unless it is already saved. The dispatcher calls
+    /// this only after the page said the person pasted it and pressed the button that sends it.
+    fn lookup_release(&self, letter: char, text: &str) -> Result<CandidateView, String>;
+    /// Keep the release [`Backend::lookup_release`] found as the disc's names. Sends nothing.
+    fn choose_release(&self, letter: char, release_id: &str) -> Result<ChosenView, String>;
     fn list_drives(&self) -> Vec<DriveView>;
     /// The disc in the drive, or why there is none to describe (no disc, not ready, ...).
     fn read_disc(&self, letter: char) -> Result<DiscView, String>;
@@ -845,6 +851,66 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 _ => return reply_err(Some(id), "index must be a number from 1 to 1000"),
             };
             match backend.choose_found(letter, index) {
+                Ok(c) => reply_ok(id, chosen_json(&c)),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "lookup_release" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "text", "confirmed"]) {
+                return reply_err(Some(id), &e);
+            }
+            // The release's ID goes to MusicBrainz: only after the person pressed the button that
+            // says so.
+            if object.get("confirmed") != Some(&Value::Bool(true)) {
+                return reply_err(
+                    Some(id),
+                    "a release lookup needs confirmed:true after the person pasted the address and pressed the button",
+                );
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "lookup_release needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let text = match object.get("text").and_then(Value::as_str) {
+                Some(t) if !t.trim().is_empty() && t.chars().count() <= 300 => t,
+                _ => {
+                    return reply_err(
+                        Some(id),
+                        "text must be a release address or ID of 1 to 300 characters",
+                    )
+                }
+            };
+            match backend.lookup_release(letter, text) {
+                Ok(c) => reply_ok(
+                    id,
+                    json!({ "candidates": [candidate_json(&c)], "notes": [] }),
+                ),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "choose_release" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "drive", "release_id"]) {
+                return reply_err(Some(id), &e);
+            }
+            let letter = match object
+                .get("drive")
+                .ok_or_else(|| "choose_release needs a drive".to_string())
+                .and_then(drive_letter)
+            {
+                Ok(l) => l,
+                Err(e) => return reply_err(Some(id), &e),
+            };
+            let release_id = match object.get("release_id").and_then(Value::as_str) {
+                Some(r) if r.len() == 36 => r,
+                _ => {
+                    return reply_err(Some(id), "release_id must be a release ID of 36 characters")
+                }
+            };
+            match backend.choose_release(letter, release_id) {
                 Ok(c) => reply_ok(id, chosen_json(&c)),
                 Err(e) => reply_err(Some(id), &e),
             }
@@ -1806,6 +1872,47 @@ impl Backend for DriveBackend {
         })
     }
 
+    fn lookup_release(&self, letter: char, text: &str) -> Result<CandidateView, String> {
+        let release_id = musicbrainz::release_id_from_address(text).map_err(|e| e.to_string())?;
+        let settings = self.store.load()?;
+        let contact = settings.effective_contact()?;
+        let disc = self.disc_of(letter)?;
+        let found = names::lookup_release(
+            &disc,
+            std::path::Path::new(&settings.out_dir),
+            &release_id,
+            &contact,
+            &mut |url, c| {
+                musicbrainz_fetch::fetch_release(url, c, &musicbrainz_fetch::FetchLimits::default())
+                    .map_err(names::release_fetch_error)
+            },
+        )?;
+        Ok(CandidateView {
+            from: format!("{} (by address)", Source::MusicBrainz.label()),
+            ..CandidateView::from(&found)
+        })
+    }
+
+    fn choose_release(&self, letter: char, release_id: &str) -> Result<ChosenView, String> {
+        let settings = self.store.load()?;
+        let disc = self.disc_of(letter)?;
+        let tag = names::disc_tag(
+            disc.toc
+                .as_ref()
+                .ok_or("the disc has no table of contents")?,
+        );
+        let out_dir = std::path::Path::new(&settings.out_dir);
+        let (path, c) = names::choose_release(&disc, &tag, out_dir, release_id)?;
+        Self::follow_names(out_dir, &tag)?;
+        Ok(ChosenView {
+            album_path: path.display().to_string(),
+            title: c.title,
+            artist: c.artist,
+            date: c.date,
+            tracks: c.tracks.into_iter().map(|t| (t.number, t.title)).collect(),
+        })
+    }
+
     fn list_drives(&self) -> Vec<DriveView> {
         mmc_transport::optical_drive_letters()
             .into_iter()
@@ -1913,6 +2020,8 @@ mod tests {
         /// The texts searched for (each would be one request) and the result chosen from one.
         searches: RefCell<Vec<String>>,
         found_chosen: Cell<Option<usize>>,
+        release_lookups: RefCell<Vec<String>>,
+        release_chosen: RefCell<Vec<String>>,
         settings: RefCell<Settings>,
         started: RefCell<Vec<JobOptions>>,
         cancels: Cell<u32>,
@@ -1969,6 +2078,8 @@ mod tests {
                 chosen: Cell::new(None),
                 searches: RefCell::new(Vec::new()),
                 found_chosen: Cell::new(None),
+                release_lookups: RefCell::new(Vec::new()),
+                release_chosen: RefCell::new(Vec::new()),
                 started: RefCell::new(Vec::new()),
                 cancels: Cell::new(0),
                 cover: RefCell::new(None),
@@ -2161,6 +2272,38 @@ mod tests {
             Ok(ChosenView {
                 album_path: "C:\\Music\\album.json".into(),
                 title: "Found".into(),
+                artist: "Band".into(),
+                date: None,
+                tracks: vec![(1, "One".into())],
+            })
+        }
+        fn lookup_release(&self, _letter: char, text: &str) -> Result<CandidateView, String> {
+            self.release_lookups.borrow_mut().push(text.to_string());
+            Ok(CandidateView {
+                index: 1,
+                source: Source::MusicBrainz,
+                from: "MusicBrainz (by address)".into(),
+                approximate: true,
+                release_id: Some("a0bb2d20-1b46-490f-8a17-d823603fa36a".into()),
+                title: "Pasted".into(),
+                artist: "Band".into(),
+                date: None,
+                country: None,
+                barcode: None,
+                labels: vec![],
+                format: None,
+                disc: 1,
+                disc_total: 1,
+                track_count: 3,
+            })
+        }
+        fn choose_release(&self, _letter: char, release_id: &str) -> Result<ChosenView, String> {
+            self.release_chosen
+                .borrow_mut()
+                .push(release_id.to_string());
+            Ok(ChosenView {
+                album_path: "C:\\Music\\album.json".into(),
+                title: "Pasted".into(),
                 artist: "Band".into(),
                 date: None,
                 tracks: vec![(1, "One".into())],
@@ -2668,6 +2811,72 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(fake.found_chosen.get(), Some(1));
         assert_eq!(r["result"]["title"], "Found");
+    }
+
+    #[test]
+    fn a_release_lookup_is_refused_unless_confirmed_and_given_a_sensible_text() {
+        let fake = Fake::new();
+        for text in [
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":"x"}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":"x","confirmed":false}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":"x","confirmed":"true"}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":" ","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":5,"confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","text":"x","confirmed":true}"#,
+            r#"{"v":1,"id":1,"type":"lookup_release","drive":"G","text":"x","confirmed":true,"extra":1}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        let long = "a".repeat(301);
+        let text = format!(
+            r#"{{"v":1,"id":1,"type":"lookup_release","drive":"G","text":"{long}","confirmed":true}}"#
+        );
+        assert_eq!(reply_with(&fake, &text)["ok"], false);
+        assert!(
+            fake.release_lookups.borrow().is_empty(),
+            "nothing may be asked"
+        );
+
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"lookup_release","drive":"g","text":"https://musicbrainz.org/release/a0bb2d20-1b46-490f-8a17-d823603fa36a","confirmed":true}"#,
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(fake.release_lookups.borrow().len(), 1);
+        assert_eq!(r["result"]["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(r["result"]["candidates"][0]["title"], "Pasted");
+        assert_eq!(r["result"]["candidates"][0]["approximate"], true);
+        assert_eq!(
+            r["result"]["candidates"][0]["from"],
+            "MusicBrainz (by address)"
+        );
+        assert_eq!(r["result"]["notes"], json!([]));
+    }
+
+    #[test]
+    fn choosing_a_looked_up_release_needs_its_id_and_sends_nothing() {
+        let fake = Fake::new();
+        for text in [
+            r#"{"v":1,"id":1,"type":"choose_release","drive":"G"}"#,
+            r#"{"v":1,"id":1,"type":"choose_release","drive":"G","release_id":"short"}"#,
+            r#"{"v":1,"id":1,"type":"choose_release","drive":"G","release_id":7}"#,
+            r#"{"v":1,"id":1,"type":"choose_release","release_id":"a0bb2d20-1b46-490f-8a17-d823603fa36a"}"#,
+            r#"{"v":1,"id":1,"type":"choose_release","drive":"G","release_id":"a0bb2d20-1b46-490f-8a17-d823603fa36a","text":"x"}"#,
+        ] {
+            assert_eq!(reply_with(&fake, text)["ok"], false, "{text}");
+        }
+        assert!(fake.release_chosen.borrow().is_empty());
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"choose_release","drive":"G","release_id":"a0bb2d20-1b46-490f-8a17-d823603fa36a"}"#,
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(
+            *fake.release_chosen.borrow(),
+            ["a0bb2d20-1b46-490f-8a17-d823603fa36a"]
+        );
+        assert_eq!(r["result"]["title"], "Pasted");
     }
 
     // ---- the rip requests and events ----

@@ -13,7 +13,7 @@ Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
   - Verify: Test (fake fetch).
   - Depends on: T1. Files: `crates/app-core/src/names.rs`, `crates/musicbrainz/src/answer.rs`.
 
-- [ ] **T3. Window messages** (M)
+- [x] **T3. Window messages** (M)
   - Accept: `lookup_release` refused unless `confirmed:true` and `text` is 1 to 300 characters; returns `{candidates:[one], notes}` in the `lookup` shape; `choose_release` writes the draft and returns the `choose_names` shape; refusals reach the page as messages; `docs/ipc-protocol.md` names both.
   - Verify: Test (`ipc` fake backend and real-backend plan).
   - Depends on: T2. Files: `crates/app-core/src/ipc.rs`, `docs/ipc-protocol.md`.
