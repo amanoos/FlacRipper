@@ -3,7 +3,7 @@
 Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
 "Test" = `cargo test --workspace`; "Lint" = `cargo clippy --workspace --all-targets -- -D warnings` + `cargo fmt --all --check`; "Page" = `npm run lint`, `npm test`, `npm run build` in `frontend/`. Every code task ends with Test + Lint green.
 
-- [ ] **T1. Parse a release address** (S)
+- [x] **T1. Parse a release address** (S)
   - Accept: `release_id_from_address(text)` returns the lower-case 36-character ID for the full address (with or without trailing path, query or fragment), and for a bare ID, ignoring surrounding spaces; refuses a release-group address and another host with their own sentences, and everything else with the accepted forms; refuses `userinfo@`, ports, encoded slashes, two IDs, `http://`, control characters.
   - Verify: Test (table of accepted and hostile inputs).
   - Depends on: none. Files: `crates/musicbrainz/src/url.rs`, `crates/musicbrainz/src/lib.rs`.
