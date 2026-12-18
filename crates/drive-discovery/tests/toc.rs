@@ -52,13 +52,17 @@ fn mixed_mode_disc_marks_the_data_track() {
 /// track sized to the data track made the rip read 11400 unreadable sectors, eight times each.
 #[test]
 fn an_audio_track_before_a_data_track_ends_before_the_session_gap() {
-    let data = common::toc_response(
-        &[(0, 0), (0, 213_015), (4, 246_019)],
-        260_000,
-    );
+    let data = common::toc_response(&[(0, 0), (0, 213_015), (4, 246_019)], 260_000);
     let toc = parse_toc(&data).unwrap();
-    assert_eq!(toc.tracks[0].length_sectors, Some(213_015), "audio then audio");
-    assert_eq!(toc.tracks[1].length_sectors, Some(246_019 - 11_400 - 213_015));
+    assert_eq!(
+        toc.tracks[0].length_sectors,
+        Some(213_015),
+        "audio then audio"
+    );
+    assert_eq!(
+        toc.tracks[1].length_sectors,
+        Some(246_019 - 11_400 - 213_015)
+    );
     assert_eq!(toc.tracks[1].length_sectors, Some(21_604));
     assert_eq!(
         toc.tracks[2].length_sectors,

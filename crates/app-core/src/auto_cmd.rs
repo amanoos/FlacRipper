@@ -25,7 +25,7 @@ use crate::events::{Event, EventSink};
 use crate::musicbrainz_cmd::{self, Disc};
 use crate::names;
 use crate::read_test::Failure;
-use crate::rip_cmd::{FlacArgs, RipArgs};
+use crate::rip_cmd::{FailedTrack, FlacArgs, RipArgs};
 use crate::sources::{lookup_chain, render_sourced, Pick, Source, Sourced, ORDER};
 
 /// What the user asked for.
@@ -67,6 +67,8 @@ pub struct RipSummary {
     pub files: Vec<String>,
     /// The folder the tracks were written to; the summary goes there.
     pub album_dir: Option<PathBuf>,
+    /// The tracks that did not come out, and why.
+    pub failed: Vec<FailedTrack>,
 }
 
 type MbFetch<'a> = Box<dyn FnMut(&str, &Contact) -> Result<String, String> + 'a>;
@@ -867,6 +869,10 @@ pub struct AutoOutcome {
     pub summary_path: Option<PathBuf>,
     /// Why the run stopped early (a choice is needed, or a step failed), in the step's words.
     pub end_message: Option<String>,
+    /// The tracks that were tried and did not come out (given up on for time, sectors that could
+    /// not be read, a FLAC file that failed its check, an error), or were never started because
+    /// the disc's time ran out, each with why. Empty when every track came out.
+    pub failed: Vec<FailedTrack>,
 }
 
 fn track_summary_exit(ctx: &Ctx<'_>) -> u8 {
@@ -936,6 +942,7 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
             summary: None,
             summary_path: None,
             end_message: None,
+            failed: Vec::new(),
         });
     }
 
@@ -970,6 +977,12 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
             requests: ctx.requests.clone(),
         });
         text.push_str(&format!("\nDisc state: {}\n", summary.state_text));
+        if !rip.failed.is_empty() {
+            text.push_str("\nTracks that failed:\n");
+            for f in &rip.failed {
+                text.push_str(&format!("  Track {}: {}\n", f.number, f.reason));
+            }
+        }
         let dir = rip
             .album_dir
             .clone()
@@ -1006,6 +1019,7 @@ pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure
         summary: summary_out,
         summary_path,
         end_message,
+        failed: ctx.rip.as_ref().map_or_else(Vec::new, |r| r.failed.clone()),
     })
 }
 
@@ -1038,7 +1052,7 @@ fn rip_summary(all: &crate::rip_cmd::AllOutcome) -> RipSummary {
         .iter()
         .map(|(_, o)| o.log.run_status.as_str())
         .collect();
-    let run_status = ["cancelled", "output_failed"]
+    let run_status = ["cancelled", "output_failed", "timed_out"]
         .into_iter()
         .find(|s| statuses.contains(s))
         .unwrap_or("completed");
@@ -1055,6 +1069,7 @@ fn rip_summary(all: &crate::rip_cmd::AllOutcome) -> RipSummary {
             .ripped
             .first()
             .and_then(|(_, o)| o.json.parent().map(Path::to_path_buf)),
+        failed: all.failed.clone(),
     }
 }
 
@@ -1262,6 +1277,7 @@ mod tests {
                 .collect(),
             files: vec!["track01.rip.json".to_string()],
             album_dir: Some(dir),
+            failed: Vec::new(),
         }
     }
 

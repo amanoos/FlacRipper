@@ -33,15 +33,24 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 - **A scan that cannot be had** (the drive cannot return Q) is recorded as skipped and the rip goes on without it.
 - **Any other failed step** stops the run, with what was finished left in place and listed.
 
+## Time limits
+A track that cannot be read does not hold the rip up for ever. The rip stops reading a track after **30 minutes** (counted from its first sector) and the whole disc after **10 hours** (counted from the start of the rip step, not from the lookups and the scan before it).
+- A track that runs out of time is **given up on**: it stays `trackNN.pcm.partial`, its log says `run_status: timed_out`, no FLAC file is made for it, and the rip goes on with the next track. The sectors read so far are kept and valid; the rest of the track was not read.
+- When the **disc's** time runs out, the track being read is stopped the same way and no further track starts; those are listed as not started.
+- The time is checked between reads, so a read that is already running finishes first (a read command is given up on after 15 seconds plus 5 seconds' grace at the most); a limit is therefore met a little late, never early.
+- A track that cannot be started for a reason of its own (its working file cannot be made) is reported and skipped too; the others are still ripped, and a run in which every track fails ends with that error as before.
+- At the end the run lists **the tracks that failed**, each with why: given up on for time, sectors that could not be read (written as silence), a FLAC file that failed its decode-back check, an error, or never started because the disc's time ran out. In a terminal this is the "Tracks that failed" block, in the window the "tracks failed" list on the result screen (`failed_tracks` in the `finished` event). A track you cancelled is not a failure, and neither is one whose reads merely disagreed (`uncertain`); that one is already a reason for "Needs attention". The `.pcm` files are kept unless every track came out.
+- The limits are constants of the program (`TRACK_TIME_LIMIT`, `DISC_TIME_LIMIT` in `rip_cmd.rs`); there is no setting for them.
+
 ## Exit codes
-0 every step finished and every track `secure`; 1 a track `uncertain` or `incomplete`; 2 a choice is needed (candidates, existing output); 3 a step failed or an output could not be written; 130 cancelled (`rip`'s codes, passed through).
+0 every step finished and every track `secure`; 1 a track `uncertain`, `incomplete`, given up on or not started for time; 2 a choice is needed (candidates, existing output); 3 a step failed, an output could not be written, or a track could not be started; 130 cancelled (`rip`'s codes, passed through).
 
 ## The disc summary
 `<disc folder>/disc-summary.json` and `.md`, written only when tracks were ripped. See `docs/disc-summary-schema.md`. The state follows fixed rules from the per-track rip logs:
 
 | State | When |
 |---|---|
-| Needs attention | any track `uncertain` or `incomplete`, a FLAC file that failed its decode-back check, fewer tracks than the disc has, or a cancelled or failed run |
+| Needs attention | any track `uncertain` or `incomplete`, a FLAC file that failed its decode-back check, fewer tracks than the disc has, or a cancelled, timed-out or failed run |
 | Recovered, unverified | some track `secure_after_retries`, none worse |
 | Securely extracted, not database verified | all tracks `secure`, no database match on every track |
 | Securely extracted; every track matches a database entry | all tracks `secure`, a saved AccurateRip or CTDB answer matched **every** track, and the offset is validated |

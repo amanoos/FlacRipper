@@ -17,7 +17,7 @@ pub struct RunInput {
     /// How many audio tracks the disc has.
     pub expected_tracks: usize,
     pub tracks: Vec<TrackInput>,
-    /// The rip log's run status: `completed`, `cancelled`, `output_failed`.
+    /// The rip log's run status: `completed`, `cancelled`, `timed_out`, `output_failed`.
     pub run_status: String,
     /// The drive's read offset is validated (an owner-accepted measurement, not a database).
     pub offset_validated: bool,

@@ -93,12 +93,13 @@ pub fn parse_toc(data: &[u8]) -> Result<Toc, ParseError> {
             let control = adr_control & 0x0F;
             let is_audio = control & 0x04 == 0;
             let before_data = listed.get(i + 1).is_some_and(|e| e.1 & 0x04 != 0);
-            let length_sectors = next.and_then(|n| n.checked_sub(lba_start)).map(|plain| {
-                match plain.checked_sub(SESSION_GAP_SECTORS) {
-                    Some(audio) if is_audio && before_data && audio > 0 => audio,
-                    _ => plain,
-                }
-            });
+            let length_sectors =
+                next.and_then(|n| n.checked_sub(lba_start)).map(|plain| {
+                    match plain.checked_sub(SESSION_GAP_SECTORS) {
+                        Some(audio) if is_audio && before_data && audio > 0 => audio,
+                        _ => plain,
+                    }
+                });
             TocTrack {
                 number,
                 adr: adr_control >> 4,

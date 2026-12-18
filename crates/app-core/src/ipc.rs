@@ -566,6 +566,9 @@ pub fn end_json_with(
             "offset_validated": summary.offset_validated,
             "took_seconds": took_seconds,
             "note": summary.note,
+            "failed_tracks": out.failed.iter()
+                .map(|f| json!({"number": f.number, "reason": f.reason}))
+                .collect::<Vec<_>>(),
             "activity": crate::rip_activity::report_json(
                 timings,
                 path.as_ref().and_then(|p| p.parent()),
@@ -3062,6 +3065,7 @@ mod tests {
             summary: Some(summary),
             summary_path: Some(PathBuf::from("D:\\Rips\\Band\\Album\\disc-summary.json")),
             end_message: None,
+            failed: vec![],
         };
         let v: Value = serde_json::from_str(&end_json(&out, 702)).unwrap();
         assert_eq!(v["event"], "finished");
@@ -3097,6 +3101,7 @@ mod tests {
             summary: Some(cancelled),
             summary_path: None,
             end_message: None,
+            failed: vec![],
         };
         let v: Value = serde_json::from_str(&end_json(&out, 11)).unwrap();
         assert_eq!(v["activity"]["tracks"], json!([]), "nothing was timed");
@@ -3122,7 +3127,7 @@ mod tests {
             .starts_with("Cancelled by you."));
         assert_eq!(
             v["tracks"][0]["flac_check"],
-            "not run (the rip was cancelled)"
+            "not run (the track did not finish)"
         );
 
         let stopped = AutoOutcome {
@@ -3131,6 +3136,7 @@ mod tests {
             summary: None,
             summary_path: None,
             end_message: Some("output already exists".into()),
+            failed: vec![],
         };
         let v: Value = serde_json::from_str(&end_json(&stopped, 0)).unwrap();
         assert_eq!(v["event"], "stopped");
@@ -3143,6 +3149,54 @@ mod tests {
         };
         let v: Value = serde_json::from_str(&end_json(&failed, 0)).unwrap();
         assert_eq!(v["kind"], "failed");
+    }
+
+    #[test]
+    fn the_end_of_a_rip_names_the_tracks_that_failed_and_why() {
+        use workflow::{DiscSummary, SummaryInput, TrackEntry};
+        let summary = DiscSummary::build(SummaryInput {
+            tool_name: "FlacRipper".into(),
+            tool_version: "0.1.0".into(),
+            generated_utc: "2026-11-05T12:00:00Z".into(),
+            drive: "TEST Drive".into(),
+            offset_validated: false,
+            audio_tracks_expected: 2,
+            run_status: "timed_out".into(),
+            tracks: vec![TrackEntry {
+                number: 1,
+                status: "secure".into(),
+                flac_ok: true,
+                database_match: false,
+                file: "01 - A.flac".into(),
+            }],
+            steps: vec![],
+            requests: vec![],
+        });
+        let out = AutoOutcome {
+            text: String::new(),
+            exit_code: 1,
+            summary: Some(summary),
+            summary_path: None,
+            end_message: None,
+            failed: vec![crate::rip_cmd::FailedTrack {
+                number: 2,
+                reason: "it did not finish within the time allowed for a track (30 minutes)".into(),
+            }],
+        };
+        let v: Value = serde_json::from_str(&end_json(&out, 1900)).unwrap();
+        assert_eq!(v["run_status"], "timed_out");
+        assert!(v["run_text"].as_str().unwrap().contains("took too long"));
+        assert_eq!(v["failed_tracks"][0]["number"], 2);
+        assert!(v["failed_tracks"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("30 minutes"));
+        let clean = AutoOutcome {
+            failed: vec![],
+            ..out
+        };
+        let v: Value = serde_json::from_str(&end_json(&clean, 1900)).unwrap();
+        assert_eq!(v["failed_tracks"], json!([]));
     }
 
     #[test]
@@ -3371,6 +3425,7 @@ mod tests {
             summary: Some(summary),
             summary_path: None,
             end_message: None,
+            failed: vec![],
         };
         let v: Value = serde_json::from_str(&end_json(&out, 702)).unwrap();
         assert_eq!(v["took_seconds"], 702);

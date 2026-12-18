@@ -6,6 +6,7 @@
 //! time after a flush, until one value has been read often enough and more often than any other,
 //! or the read limit is reached. Nothing here uses C2 data or a database.
 
+use std::cell::Cell;
 use std::io;
 
 use cd_extraction::{read_range, PcmChecksums, PcmHasher, ReadError, ReadOptions};
@@ -41,6 +42,26 @@ impl Default for RetryPolicy {
             min_matches: 2,
             max_reads: 8,
             chunk_sectors: 26,
+        }
+    }
+}
+
+/// What can end a read before its range is done: the person cancelling, and the time running out.
+#[derive(Clone, Copy)]
+pub struct RunControl<'a> {
+    pub cancel: &'a CancelToken,
+    /// Says whether the time allowed for the range has run out. Asked between reads, so a read
+    /// already in progress finishes first (a drive gives up on a command in at most the
+    /// transport's own time-out); then the run stops with [`Stop::TimedOut`].
+    pub expired: &'a dyn Fn() -> bool,
+}
+
+impl<'a> RunControl<'a> {
+    /// No time limit: only a cancel ends the run early.
+    pub fn untimed(cancel: &'a CancelToken) -> Self {
+        Self {
+            cancel,
+            expired: &|| false,
         }
     }
 }
@@ -91,6 +112,9 @@ pub struct ReadProblem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Cancelled,
+    /// The time allowed for the range ran out. The sectors written so far stay valid, the rest
+    /// were not read, and the run goes no further. Unlike a cancel it ends this read only.
+    TimedOut,
     /// The output sink refused bytes; nothing further was read.
     OutputFailed(String),
 }
@@ -128,6 +152,9 @@ enum BlockError {
 struct Engine<'a, T: Transport + ?Sized> {
     transport: &'a T,
     cancel: &'a CancelToken,
+    /// True once the time allowed has run out; asked between reads, never during one.
+    expired: &'a dyn Fn() -> bool,
+    timed_out: Cell<bool>,
     opts: ReadOptions,
     policy: RetryPolicy,
     flush: FlushRegion,
@@ -138,6 +165,23 @@ struct Engine<'a, T: Transport + ?Sized> {
 }
 
 impl<T: Transport + ?Sized> Engine<'_, T> {
+    /// Has the time allowed run out? Remembered, so that the stop is named for what it was.
+    fn out_of_time(&self) -> bool {
+        if !self.timed_out.get() && (self.expired)() {
+            self.timed_out.set(true);
+        }
+        self.timed_out.get()
+    }
+
+    /// Why a read that returned `false` or a cancelled block stopped.
+    fn stop(&self) -> Stop {
+        if self.timed_out.get() && !self.cancel.is_cancelled() {
+            Stop::TimedOut
+        } else {
+            Stop::Cancelled
+        }
+    }
+
     fn read_block(&self, lba: u32, count: u32) -> Result<Vec<u8>, BlockError> {
         let mut buf = Vec::with_capacity(count as usize * SECTOR_BYTES);
         read_range(
@@ -166,8 +210,12 @@ impl<T: Transport + ?Sized> Engine<'_, T> {
         }
     }
 
-    /// Read the flush region and throw the data away. `false` means the run was cancelled.
+    /// Read the flush region and throw the data away. `false` means the run was cancelled or ran
+    /// out of time (see [`Engine::stop`]).
     fn flush_cache(&mut self) -> bool {
+        if self.out_of_time() {
+            return false;
+        }
         self.flush_reads += 1;
         let outcome = read_range(
             self.transport,
@@ -190,7 +238,7 @@ impl<T: Transport + ?Sized> Engine<'_, T> {
     }
 
     /// Read a questionable sector again, after a flush, until it is decided or out of reads.
-    /// `false` means the run was cancelled.
+    /// `false` means the run was cancelled or ran out of time.
     fn retry_sector(
         &mut self,
         lba: u32,
@@ -200,6 +248,9 @@ impl<T: Transport + ?Sized> Engine<'_, T> {
         while reads.accepted(self.policy.min_matches).is_none()
             && reads.total_reads() < self.policy.max_reads
         {
+            if self.out_of_time() {
+                return false;
+            }
             progress(Progress::Retrying { lba });
             if !self.flush_cache() {
                 return false;
@@ -239,9 +290,11 @@ fn issue_for(lba: u32, reads: &SectorReads, outcome: SectorOutcome, silence: boo
 ///
 /// The sink receives exactly one chunk per call; whatever it has received stays valid if the run
 /// is cancelled. An unreadable sector is written as silence and listed, never counted as verified.
+///
+/// `control` carries the cancel token and the time check; see [`RunControl`].
 pub fn secure_read<T: Transport + ?Sized>(
     transport: &T,
-    cancel: &CancelToken,
+    control: RunControl<'_>,
     range: LbaRange,
     leadout_lba: u32,
     policy: &RetryPolicy,
@@ -269,7 +322,9 @@ pub fn secure_read<T: Transport + ?Sized>(
 
     let mut engine = Engine {
         transport,
-        cancel,
+        cancel: control.cancel,
+        expired: control.expired,
+        timed_out: Cell::new(false),
         opts: ReadOptions {
             chunk_sectors: policy.chunk_sectors,
             ..ReadOptions::default()
@@ -295,6 +350,10 @@ pub fn secure_read<T: Transport + ?Sized>(
         let mut first: Vec<Option<Digest>> = Vec::with_capacity(range.sectors as usize);
         let mut done = 0;
         while done < range.sectors {
+            if engine.out_of_time() {
+                stopped = Some(engine.stop());
+                break 'run;
+            }
             let count = policy.chunk_sectors.min(range.sectors - done);
             match engine.read_block(range.first + done, count) {
                 Ok(bytes) => first.extend(
@@ -305,7 +364,7 @@ pub fn secure_read<T: Transport + ?Sized>(
                         .map(|s| Some(digest(s))),
                 ),
                 Err(BlockError::Cancelled) => {
-                    stopped = Some(Stop::Cancelled);
+                    stopped = Some(engine.stop());
                     break 'run;
                 }
                 Err(BlockError::Failed(message)) => {
@@ -323,18 +382,22 @@ pub fn secure_read<T: Transport + ?Sized>(
 
         // Push the range out of the cache before the second read of any of it.
         if !engine.flush_cache() {
-            stopped = Some(Stop::Cancelled);
+            stopped = Some(engine.stop());
             break 'run;
         }
 
         // Pass 2: read again, compare, retry what does not match, and write in order.
         let mut done = 0;
         while done < range.sectors {
+            if engine.out_of_time() {
+                stopped = Some(engine.stop());
+                break 'run;
+            }
             let count = policy.chunk_sectors.min(range.sectors - done);
             let block = match engine.read_block(range.first + done, count) {
                 Ok(bytes) => Some(bytes),
                 Err(BlockError::Cancelled) => {
-                    stopped = Some(Stop::Cancelled);
+                    stopped = Some(engine.stop());
                     break 'run;
                 }
                 Err(BlockError::Failed(message)) => {
@@ -358,7 +421,7 @@ pub fn secure_read<T: Transport + ?Sized>(
                     None => reads.record_failure(),
                 }
                 if !engine.retry_sector(lba, &mut reads, progress) {
-                    stopped = Some(Stop::Cancelled);
+                    stopped = Some(engine.stop());
                     break 'run;
                 }
 
