@@ -250,6 +250,15 @@ struct TrackPlan {
     read: ReadPlan,
 }
 
+/// Is the track an audio track that the next track on the disc, a data track, follows?
+fn before_data_track(toc: &Toc, number: u8) -> bool {
+    toc.tracks
+        .iter()
+        .position(|t| t.number == number)
+        .and_then(|i| toc.tracks.get(i + 1))
+        .is_some_and(|next| !next.is_audio)
+}
+
 /// Locate `args.track` and plan its read. Frames the drive cannot return at this offset are an
 /// error, never zero-filled.
 fn plan_track(toc: &Toc, leadout: u32, args: &RipArgs) -> Result<TrackPlan, Failure> {
@@ -261,11 +270,19 @@ fn plan_track(toc: &Toc, leadout: u32, args: &RipArgs) -> Result<TrackPlan, Fail
         .map(|t| t.pre_emphasis);
     let offset = SampleOffset(args.offset.unwrap_or(0));
     let frames = u64::from(sectors) * u64::from(FRAMES_PER_SECTOR);
+    // The audio stops at the lead-out, or, when a data track follows it (an enhanced CD), where
+    // the session gap begins: past that the drive refuses every read, so an offset that needs
+    // frames there cannot be applied.
+    let audio_end = if before_data_track(toc, args.track) {
+        first_lba + sectors
+    } else {
+        leadout
+    };
     let read = plan_read(
         lba_to_frame(i64::from(first_lba)),
         u32::try_from(frames).map_err(|_| Failure::Usage("the track is too long".into()))?,
         offset,
-        0..i64::from(leadout) * i64::from(FRAMES_PER_SECTOR),
+        0..i64::from(audio_end) * i64::from(FRAMES_PER_SECTOR),
     )
     .map_err(|e| {
         Failure::Usage(format!(
@@ -2406,6 +2423,54 @@ mod tests {
         );
         assert!(disc.reads().is_empty());
         assert!(!dir.exists());
+    }
+
+    /// An enhanced CD: audio tracks 1 and 2 (track 2 ends where the session gap starts, 11400
+    /// sectors before the data track), then data track 3.
+    fn enhanced_disc() -> Vec<u8> {
+        toc_bytes(&[(1, 0, 0), (2, 0, 20_000), (3, 4, 40_000)], 45_000)
+    }
+
+    #[test]
+    fn an_offset_the_last_audio_track_cannot_take_is_refused_before_any_read_on_an_enhanced_disc() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(enhanced_disc());
+        let a = RipArgs {
+            offset: Some(6),
+            ..all_args(&dir)
+        };
+        // Track 2's audio ends at 28600; +6 needs frames past it, which lie in the unreadable gap
+        // and not in the lead-out at 45000, which is where the check used to stop.
+        let err = rip_everything(&disc, &CancelToken::new(), &a)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Usage(m) if m.contains("track 2")),
+            "{err}"
+        );
+        assert!(disc.reads().is_empty());
+        assert!(!dir.exists());
+        let single = rip(&disc, &CancelToken::new(), &RipArgs { track: 2, ..a });
+        assert!(matches!(&single, Err(Failure::Usage(m)) if m.contains("track 2")));
+        assert!(disc.reads().is_empty());
+    }
+
+    #[test]
+    fn an_offset_that_fits_is_still_applied_on_an_enhanced_disc() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(enhanced_disc());
+        // Track 1 has the rest of the disc behind it, so +6 is fine; and -6 only needs frames
+        // before the last track's start.
+        for (track, offset) in [(1u8, 6), (2, -6)] {
+            let a = RipArgs {
+                track,
+                offset: Some(offset),
+                out_dir: dir.join(format!("t{track}")),
+                ..all_args(&dir)
+            };
+            assert!(rip(&disc, &CancelToken::new(), &a).is_ok(), "track {track}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
