@@ -38,6 +38,8 @@ pub struct AutoArgs {
     pub metadata: Option<PathBuf>,
     pub cd_text: bool,
     pub pick: Option<Pick>,
+    /// A MusicBrainz release address (or ID) the person named for this disc. Needs `online`.
+    pub release: Option<String>,
     pub no_cover: bool,
     pub no_subchannel: bool,
     pub no_cue: bool,
@@ -102,6 +104,8 @@ struct Ctx<'a> {
     scan: Option<PathBuf>,
     offset: Option<i32>,
     offset_validated: bool,
+    /// The release ID taken from `args.release`, checked before anything was read or sent.
+    release_id: Option<String>,
     /// The tag of the disc in the drive (set by the disc step).
     tag: String,
     rip: Option<RipSummary>,
@@ -262,6 +266,9 @@ impl<'a> Step<Ctx<'a>> for LookupStep {
         let Some(toc) = ctx.toc.clone() else {
             return StepOutcome::Skipped("no table of contents".to_string());
         };
+        if let Some(id) = ctx.release_id.clone() {
+            return pick_from_release(ctx, &id);
+        }
         let out = album_path(&ctx.args.out, &ctx.tag);
         if out.exists() && !ctx.args.overwrite {
             ctx.metadata = Some(out.clone());
@@ -279,6 +286,62 @@ impl<'a> Step<Ctx<'a>> for LookupStep {
             pick => pick_from_chain(ctx, &disc, pick.map(|p| p.index)),
         }
     }
+}
+
+/// `--release`: the release the person named, asked for once (or read from its saved answer) and
+/// taken for this disc when its discs fit. A hand-edited album file is not replaced.
+fn pick_from_release(ctx: &mut Ctx<'_>, release_id: &str) -> StepOutcome {
+    let Some(toc) = ctx.toc.clone() else {
+        return StepOutcome::Skipped("no table of contents".to_string());
+    };
+    let disc = match musicbrainz_cmd::disc_for_release(toc) {
+        Ok(d) => d,
+        Err(e) => return StepOutcome::Failed(format!("cannot use a release for this disc: {e}")),
+    };
+    let contact = match contact_for(&ctx.args) {
+        Ok(c) => c,
+        Err(e) => return StepOutcome::Failed(e.to_string()),
+    };
+    let mut sent = false;
+    let fetch = &mut ctx.ports.mb_fetch;
+    let found = names::lookup_release(
+        &disc,
+        &ctx.args.out,
+        release_id,
+        &contact,
+        &mut |url, contact| {
+            sent = true;
+            announce_release(url);
+            fetch(url, contact)
+        },
+    );
+    if sent {
+        ctx.requests.push(RequestEntry {
+            host: Source::MusicBrainz.host().to_string(),
+            purpose: "one release lookup".to_string(),
+        });
+    }
+    // A release that cannot be used (wrong track count, unknown ID, a hand-edited album file in
+    // the way) needs the person to name another or to move the file: exit code 2. Only a
+    // MusicBrainz that could not be asked at all is a failure.
+    let refused = |e: String| {
+        StepOutcome::NeedsChoice(format!(
+            "{e}. Nothing was written; name another release with --release."
+        ))
+    };
+    match found {
+        Err(e) if e.starts_with("could not ask MusicBrainz") => return StepOutcome::Failed(e),
+        Err(e) => return refused(e),
+        Ok(_) => {}
+    }
+    match names::choose_release(&disc, &ctx.tag, &ctx.args.out, release_id) {
+        Ok((path, _)) => names_written(ctx, path, "the MusicBrainz release you named"),
+        Err(e) => refused(e),
+    }
+}
+
+fn announce_release(url: &str) {
+    println!("Asking MusicBrainz for the release you named (one request):\n  {url}");
 }
 
 /// Ask CTDB (or read its saved answer), and note the request if one went out.
@@ -747,6 +810,13 @@ pub fn plan_text(args: &AutoArgs, toc: &Toc) -> String {
     t.push_str("1. disc: check the table of contents (an offset is applied only with --offset)\n");
     if args.metadata.is_some() || args.cd_text {
         t.push_str("2. musicbrainz: not needed, the names come from the metadata given\n");
+    } else if let (true, Some(text)) = (args.online, args.release.as_deref()) {
+        let id = musicbrainz::release_id_from_address(text)
+            .unwrap_or_else(|e| format!("(refused: {e})"));
+        t.push_str(&format!(
+            "2. musicbrainz: ONE request to musicbrainz.org for the release you named ({id}); nothing about the disc is sent; writes {} if its discs fit this one\n",
+            album_path(&args.out, &disc_tag(toc)).display()
+        ));
     } else if args.online {
         t.push_str(&format!(
             "2. musicbrainz: ONE request to musicbrainz.org (the disc ID); writes {} and a saved answer. \
@@ -817,14 +887,35 @@ fn write_new_file(path: &Path, text: &str, overwrite: bool) -> Result<(), String
 }
 
 /// Run the whole thing with the given ports.
+/// The release ID of `--release`, with the options it cannot be used without or beside checked.
+/// A refusal is a usage error, found before the drive is opened or anything is sent.
+fn checked_release(args: &AutoArgs) -> Result<Option<String>, Failure> {
+    match args.release.as_deref() {
+        None => Ok(None),
+        Some(_) if !args.online => Err(Failure::Usage(
+            "--release asks musicbrainz.org, so it needs --online. Nothing was read or sent."
+                .to_string(),
+        )),
+        Some(_) if args.metadata.is_some() || args.cd_text => Err(Failure::Usage(
+            "--release names the disc, so it cannot be combined with --metadata or --cd-text. Nothing was read or sent."
+                .to_string(),
+        )),
+        Some(text) => musicbrainz::release_id_from_address(text)
+            .map(Some)
+            .map_err(|e| Failure::Usage(format!("--release: {e}. Nothing was read or sent."))),
+    }
+}
+
 pub fn run_with(args: AutoArgs, ports: Ports<'_>) -> Result<AutoOutcome, Failure> {
     // Checked before the drive is touched.
     if args.online {
         contact_for(&args)?;
     }
+    let release_id = checked_release(&args)?;
     let mut ctx = Ctx {
         args,
         ports,
+        release_id,
         toc: None,
         metadata: None,
         cover: None,
@@ -994,6 +1085,10 @@ pub fn run_auto_with(
     use mmc_transport::SptiTransport;
     use musicbrainz_fetch::{fetch_lookup, FetchLimits};
 
+    if args.online {
+        contact_for(&args)?;
+    }
+    checked_release(&args)?;
     let transport = SptiTransport::open(drive).map_err(|e| Failure::Device(e.to_string()))?;
     let identity = read_inquiry(&transport, cancel)
         .ok()
@@ -1114,6 +1209,7 @@ mod tests {
             metadata: None,
             cd_text: false,
             pick: None,
+            release: None,
             no_cover: false,
             no_subchannel: false,
             no_cue: false,
@@ -1303,6 +1399,142 @@ mod tests {
     }
 
     const NAMES_NOTHING: &str = "<ctdb><entry /></ctdb>";
+
+    const RELEASE_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const RELEASE_ANSWER: &str = r#"{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Named By You",
+        "artist-credit":[{"name":"Some Band","artist":{"name":"Some Band"}}],
+        "media":[{"format":"CD","tracks":[{"title":"One"},{"title":"Two"},{"title":"Three"}]}]}"#;
+
+    fn named(dir: &Path, text: &str) -> AutoArgs {
+        AutoArgs {
+            release: Some(text.to_string()),
+            ..online(dir, None)
+        }
+    }
+
+    fn with_release() -> Fakes {
+        Fakes {
+            mb_answer: Some(RELEASE_ANSWER.to_string()),
+            ..Fakes::default()
+        }
+    }
+
+    #[test]
+    fn a_named_release_is_asked_for_once_and_taken_without_the_disc_lookup() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let address = format!("https://musicbrainz.org/release/{RELEASE_ID}");
+        let out = run_with(named(&dir, &address), ports(&spy, &dir, with_release())).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!((spy.mb_requests.get(), spy.ctdb_requests.get()), (1, 0));
+        let written = fs::read_to_string(album_path(&dir, &disc_tag(&toc()))).unwrap();
+        assert!(written.contains("Named By You"), "{written}");
+        let summary = out.summary.expect("a summary");
+        let sent = format!("{:?}", summary.requests);
+        assert!(
+            sent.contains("musicbrainz.org") && sent.contains("release"),
+            "{sent}"
+        );
+    }
+
+    #[test]
+    fn a_named_release_that_was_already_saved_sends_nothing() {
+        let dir = scratch();
+        fs::write(
+            dir.join(format!("musicbrainz-release-{RELEASE_ID}.json")),
+            RELEASE_ANSWER,
+        )
+        .unwrap();
+        let spy = Spy::default();
+        let out = run_with(named(&dir, RELEASE_ID), ports(&spy, &dir, Fakes::default())).unwrap();
+        assert_eq!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(spy.mb_requests.get(), 0);
+    }
+
+    #[test]
+    fn a_bad_address_is_refused_before_the_drive_is_touched() {
+        for bad in [
+            "https://example.org/release/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "https://musicbrainz.org/release-group/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "not an address",
+        ] {
+            let dir = scratch();
+            let spy = Spy::default();
+            let err = run_with(named(&dir, bad), ports(&spy, &dir, with_release()))
+                .err()
+                .expect("refused");
+            assert!(matches!(err, Failure::Usage(_)), "{bad}: {err}");
+            assert_eq!(crate::read_test::exit_code(&err), 2);
+            assert_eq!(
+                (spy.toc_reads.get(), spy.mb_requests.get()),
+                (0, 0),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_named_release_needs_online() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            online: false,
+            ..named(&dir, RELEASE_ID)
+        };
+        let err = run_with(a, ports(&spy, &dir, with_release()))
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("--online"), "{err}");
+        assert_eq!(spy.toc_reads.get(), 0);
+    }
+
+    #[test]
+    fn a_named_release_with_the_wrong_track_count_is_refused_and_nothing_is_written() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let two = RELEASE_ANSWER.replace(r#",{"title":"Three"}"#, "");
+        let fakes = Fakes {
+            mb_answer: Some(two),
+            ..Fakes::default()
+        };
+        let out = run_with(named(&dir, RELEASE_ID), ports(&spy, &dir, fakes)).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        assert!(hosts(&out).contains("3 tracks"), "{}", hosts(&out));
+        assert_eq!(spy.rips.get(), 0);
+        assert!(!album_path(&dir, &disc_tag(&toc())).exists());
+        assert!(!dir
+            .join(format!("musicbrainz-release-{RELEASE_ID}.json"))
+            .exists());
+    }
+
+    #[test]
+    fn a_named_release_does_not_replace_an_album_file_edited_by_hand() {
+        let dir = scratch();
+        let path = album_path(&dir, &disc_tag(&toc()));
+        fs::write(&path, "my own names").unwrap();
+        let spy = Spy::default();
+        let out = run_with(named(&dir, RELEASE_ID), ports(&spy, &dir, with_release())).unwrap();
+        assert_eq!(out.exit_code, 2, "{}", out.text);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "my own names");
+        assert_eq!(spy.rips.get(), 0);
+    }
+
+    #[test]
+    fn the_plan_of_a_dry_run_names_the_release_request() {
+        let dir = scratch();
+        let spy = Spy::default();
+        let a = AutoArgs {
+            dry_run: true,
+            ..named(&dir, RELEASE_ID)
+        };
+        let out = run_with(a, ports(&spy, &dir, Fakes::default())).unwrap();
+        assert!(
+            out.text.contains("for the release you named"),
+            "{}",
+            out.text
+        );
+        assert_eq!(spy.mb_requests.get(), 0);
+    }
 
     #[test]
     fn a_musicbrainz_outage_stops_the_run_even_when_ctdb_knows_nothing() {

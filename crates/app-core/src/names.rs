@@ -342,6 +342,80 @@ fn is_our_draft(out_dir: &Path, disc: &Disc, tag: &str, existing: &str) -> bool 
             })
 }
 
+/// A release lookup's failure in words for the person: HTTP 404 means MusicBrainz has no release
+/// with that ID, which is a different thing from the service being down.
+pub fn release_fetch_error(error: musicbrainz_fetch::FetchError) -> String {
+    match error {
+        musicbrainz_fetch::FetchError::Status { status: 404, .. } => {
+            "no release has that ID (HTTP 404)".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The saved answer for one release, after checking that `release_id` is only what a release ID
+/// can be: it becomes part of a file name, so nothing else may get that far.
+fn release_answer_path(out_dir: &Path, release_id: &str) -> Result<(String, PathBuf), String> {
+    let url = release_url(release_id)
+        .ok_or_else(|| "that is not a release ID (36 letters, digits and dashes)".to_string())?;
+    Ok((url, release_path(out_dir, release_id)))
+}
+
+/// The candidate a saved release answer makes for the disc, if the file it would write is one
+/// the rip accepts.
+fn usable_release(answer: &str, disc: &Disc) -> Result<Candidate, String> {
+    let chosen = parse_release(answer, &disc.audio_tracks).map_err(|e| e.to_string())?;
+    parse_metadata(&album_file(&chosen), &disc.audio_tracks).map_err(|e| {
+        let which = chosen.release_id.as_deref().unwrap_or(&chosen.title);
+        format!("release {which} cannot be used as it is: {e}")
+    })?;
+    Ok(chosen)
+}
+
+/// One release by its ID, as a candidate for the disc, from the person's pasted address. Uses the
+/// answer saved by an earlier lookup of it when there is one (no request); otherwise sends exactly
+/// one request through `fetch`, for that release only. The answer is saved only when the release
+/// fits the disc, so a refusal leaves nothing behind. The candidate is marked approximate: it was
+/// named by the person, not found by the disc's ID.
+pub fn lookup_release(
+    disc: &Disc,
+    out_dir: &Path,
+    release_id: &str,
+    contact: &Contact,
+    fetch: &mut dyn FnMut(&str, &Contact) -> Result<String, String>,
+) -> Result<Candidate, String> {
+    let (url, saved) = release_answer_path(out_dir, release_id)?;
+    match fs::read_to_string(&saved) {
+        Ok(text) => usable_release(&text, disc),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let text =
+                fetch(&url, contact).map_err(|e| format!("could not ask MusicBrainz: {e}"))?;
+            let chosen = usable_release(&text, disc)?;
+            fs::create_dir_all(out_dir)
+                .and_then(|()| fs::write(&saved, &text))
+                .map_err(|e| format!("cannot save {}: {e}", saved.display()))?;
+            Ok(chosen)
+        }
+        Err(e) => Err(format!("cannot read {}: {e}", saved.display())),
+    }
+}
+
+/// Write the release looked up by [`lookup_release`] as the album file of the disc with this tag.
+/// Sends nothing: the answer is the saved one. An album file changed by hand is never replaced.
+pub fn choose_release(
+    disc: &Disc,
+    tag: &str,
+    out_dir: &Path,
+    release_id: &str,
+) -> Result<(PathBuf, Candidate), String> {
+    let (_, saved) = release_answer_path(out_dir, release_id)?;
+    let answer = fs::read_to_string(&saved)
+        .map_err(|_| "look the release up first: there is no saved answer for it".to_string())?;
+    let chosen = usable_release(&answer, disc)?;
+    let path = write_draft(out_dir, disc, tag, &album_file(&chosen), false)?;
+    Ok((path, chosen))
+}
+
 /// Write the release the person chose from the saved search (`index` as in the hit list) as the
 /// album file of the disc with this tag. Asks MusicBrainz once for that release's track list
 /// through `fetch`, unless the answer for it is already saved. The result is marked approximate:
@@ -861,6 +935,109 @@ mod tests {
         .unwrap();
         assert!(fs::read_to_string(path).unwrap().contains("Other"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const RELEASE_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+    #[test]
+    fn a_release_by_id_sends_one_request_for_that_release_only_and_saves_the_answer() {
+        let dir = scratch();
+        let mut asked = Vec::new();
+        let found = lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |url, _| {
+            asked.push(url.to_string());
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].starts_with("https://musicbrainz.org/ws/2/release/aaaaaaaa-"));
+        assert!(!asked[0].contains(ID), "the disc ID is not sent");
+        assert!(found.approximate);
+        assert_eq!(found.release_id.as_deref(), Some(RELEASE_ID));
+        assert!(dir
+            .join(format!("musicbrainz-release-{RELEASE_ID}.json"))
+            .exists());
+        // Asked again, the saved answer is read: no second request.
+        lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |_, _| {
+            panic!("no second request")
+        })
+        .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_that_cannot_be_used_or_fetched_is_refused_and_saves_nothing() {
+        let dir = scratch();
+        let err = lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |_, _| {
+            Err("no release has that ID (HTTP 404)".to_string())
+        })
+        .unwrap_err();
+        assert!(err.contains("404"), "{err}");
+        let four = RELEASE_ANSWER.replace(
+            r#"{"title":"Three"}"#,
+            r#"{"title":"Three"},{"title":"Four"}"#,
+        );
+        let err = lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |_, _| {
+            Ok(four.clone())
+        })
+        .unwrap_err();
+        assert!(err.contains("3 tracks"), "{err}");
+        for bad in ["../x", "not-an-id", "", &"a".repeat(40)] {
+            assert!(
+                lookup_release(&disc(), &dir, bad, &contact(), &mut |_, _| panic!(
+                    "nothing sent"
+                ))
+                .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(!dir.exists(), "nothing was saved");
+    }
+
+    #[test]
+    fn choosing_a_looked_up_release_writes_a_draft_with_no_request() {
+        let dir = scratch();
+        let err = choose_release(&disc(), TAG, &dir, RELEASE_ID).unwrap_err();
+        assert!(err.contains("look the release up first"), "{err}");
+        lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |_, _| {
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .unwrap();
+        let (path, chosen) = choose_release(&disc(), TAG, &dir, RELEASE_ID).unwrap();
+        assert_eq!(chosen.title, "Found By Name");
+        let album = parse_metadata(&fs::read_to_string(&path).unwrap(), &[1, 2, 3]).unwrap();
+        assert_eq!(album.title, "Found By Name");
+        // A hand-edited file is kept; one of our own drafts is swapped.
+        fs::write(album_path(&dir, TAG), "my own notes").unwrap();
+        let err = choose_release(&disc(), TAG, &dir, RELEASE_ID).unwrap_err();
+        assert!(err.contains("not replaced"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_by_address_may_replace_names_chosen_from_the_disc_lookup() {
+        let dir = scratch();
+        lookup(&disc(), &dir, &contact(), &mut |_, _| {
+            Ok(FIXTURE.to_string())
+        })
+        .unwrap();
+        choose(&disc(), TAG, &dir, 1).unwrap();
+        lookup_release(&disc(), &dir, RELEASE_ID, &contact(), &mut |_, _| {
+            Ok(RELEASE_ANSWER.to_string())
+        })
+        .unwrap();
+        let (path, _) = choose_release(&disc(), TAG, &dir, RELEASE_ID).unwrap();
+        assert!(fs::read_to_string(path).unwrap().contains("Found By Name"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_release_is_worded_for_the_person() {
+        let gone = musicbrainz_fetch::FetchError::Status {
+            status: 404,
+            message: String::new(),
+        };
+        let message = release_fetch_error(gone);
+        assert!(message.contains("no release has that ID"), "{message}");
     }
 
     #[test]

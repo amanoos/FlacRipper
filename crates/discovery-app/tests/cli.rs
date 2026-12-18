@@ -1080,3 +1080,49 @@ fn eta_with_an_invalid_drive_is_a_usage_error() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("not a drive letter"), "stderr was: {err}");
 }
+
+#[test]
+fn auto_help_documents_the_release_option() {
+    let out = discovery()
+        .args(["auto", "--help"])
+        .output()
+        .expect("run discovery");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--release"), "help was: {text}");
+    assert!(text.contains("musicbrainz.org/release"), "help was: {text}");
+}
+
+#[test]
+fn a_release_address_that_is_not_one_is_refused_before_the_drive_is_touched() {
+    for bad in [
+        "https://example.org/release/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "https://musicbrainz.org/release-group/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "nonsense",
+    ] {
+        let out = discovery()
+            .args(["auto", "--drive", "Z", "--online", "--release", bad])
+            .output()
+            .expect("run discovery");
+        assert_eq!(out.status.code(), Some(2), "{bad}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("--release"), "{bad}: {err}");
+        assert!(err.contains("Nothing was read or sent"), "{bad}: {err}");
+    }
+}
+
+#[test]
+fn a_release_without_online_is_refused() {
+    let out = discovery()
+        .args([
+            "auto",
+            "--drive",
+            "Z",
+            "--release",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ])
+        .output()
+        .expect("run discovery");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--online"));
+}

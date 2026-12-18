@@ -39,6 +39,27 @@ pub fn disc_from_toc(toc: Toc) -> Result<Disc, Failure> {
     })
 }
 
+/// The disc for a release the person named. The release is checked against the disc's audio
+/// tracks only, so a disc whose MusicBrainz ID this tool does not compute (one with a data track)
+/// is still usable; its `id` is then empty, and nothing that needs the ID (the saved disc-ID
+/// answer) is looked for. Any other reason the ID cannot be made still refuses the disc.
+pub fn disc_for_release(toc: Toc) -> Result<Disc, Failure> {
+    let audio_tracks = audio_tracks_of(&toc);
+    match musicbrainz_id(&toc) {
+        Ok(id) => Ok(Disc {
+            id,
+            audio_tracks,
+            toc: Some(toc),
+        }),
+        Err(musicbrainz::IdError::DataTrack(_)) if !audio_tracks.is_empty() => Ok(Disc {
+            id: String::new(),
+            audio_tracks,
+            toc: Some(toc),
+        }),
+        Err(e) => Err(Failure::Usage(e.to_string())),
+    }
+}
+
 fn read_disc(drive: char) -> Result<Disc, Failure> {
     let transport = SptiTransport::open(drive).map_err(|e| Failure::Device(e.to_string()))?;
     let info = probe_toc(&transport, &CancelToken::new());
@@ -308,6 +329,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// An enhanced CD: twelve audio tracks and a data track 13.
+    fn enhanced_toc() -> Toc {
+        let mut out = vec![0, 0, 1, 13];
+        for number in 1u8..=13 {
+            let control = if number == 13 { 4 } else { 0 };
+            out.extend([0, 0x10 | control, number, 0]);
+            out.extend((u32::from(number) * 10_000).to_be_bytes());
+        }
+        out.extend([0, 0x10, 0xAA, 0]);
+        out.extend(150_000u32.to_be_bytes());
+        let len = out.len() - 2;
+        out[0] = (len >> 8) as u8;
+        out[1] = len as u8;
+        drive_discovery::parse_toc(&out).unwrap()
+    }
+
+    #[test]
+    fn a_disc_with_a_data_track_has_no_id_but_can_still_be_used_for_a_named_release() {
+        let toc = enhanced_toc();
+        assert!(disc_from_toc(toc.clone()).is_err(), "no ID for such a disc");
+        let disc = disc_for_release(toc).unwrap();
+        assert_eq!(disc.audio_tracks.len(), 12, "the data track is not counted");
+        assert_eq!(disc.id, "");
+    }
+
+    #[test]
+    fn a_disc_that_has_an_id_keeps_it_for_a_named_release() {
+        let toc = enhanced_toc();
+        let plain = drive_discovery::Toc {
+            tracks: toc.tracks[..12].to_vec(),
+            ..toc
+        };
+        assert_eq!(
+            disc_for_release(plain.clone()).unwrap().id,
+            disc_from_toc(plain).unwrap().id
+        );
     }
 
     fn disc() -> Disc {

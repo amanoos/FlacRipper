@@ -112,3 +112,88 @@ pub fn release_url(release_id: &str) -> Option<String> {
         format!("{SEARCH_SERVICE}{release_id}?fmt=json&inc=artist-credits+recordings+release-groups+labels")
     })
 }
+
+/// Why a pasted text is not the address of a release. No reason repeats the text: it may be
+/// long, and it came from outside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AddressError {
+    #[error(
+        "paste the address of a MusicBrainz release, for example \
+         https://musicbrainz.org/release/<id>, or just its ID"
+    )]
+    NotARelease,
+    #[error("that is a group of releases; open one release and copy its address")]
+    ReleaseGroup,
+    #[error(
+        "only addresses on musicbrainz.org are accepted: https://musicbrainz.org/release/<id>"
+    )]
+    OtherHost,
+}
+
+/// The longest text looked at; a real address is about 80 characters.
+const MAX_ADDRESS: usize = 300;
+
+/// Whether `text` has the shape of a release ID: 8-4-4-4-12 hexadecimal digits.
+fn is_release_id(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// The release ID in a pasted release address, or in a bare ID, in lower case. Accepted:
+/// `https://musicbrainz.org/release/<id>`, optionally followed by a path of words such as
+/// `/disc-ids`, a query and a fragment. Nothing else of the text is used, so only what
+/// [`release_url`] builds from the ID can reach the network; the pasted address itself is never
+/// fetched.
+pub fn release_id_from_address(text: &str) -> Result<String, AddressError> {
+    let text = text.trim();
+    if text.is_empty()
+        || text.chars().count() > MAX_ADDRESS
+        || text.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(AddressError::NotARelease);
+    }
+    if is_release_id(text) {
+        return Ok(text.to_ascii_lowercase());
+    }
+    let rest = text
+        .get(.."https://".len())
+        .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        .map(|_| &text["https://".len()..])
+        .ok_or(AddressError::NotARelease)?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, after) = rest.split_at(end);
+    if !host.eq_ignore_ascii_case("musicbrainz.org") {
+        return Err(AddressError::OtherHost);
+    }
+    let path = after.split(['?', '#']).next().unwrap_or_default();
+    if path.contains('%') {
+        return Err(AddressError::NotARelease);
+    }
+    let mut segments = path.strip_prefix('/').unwrap_or_default().split('/');
+    match segments.next() {
+        Some("release") => {}
+        Some("release-group") => return Err(AddressError::ReleaseGroup),
+        _ => return Err(AddressError::NotARelease),
+    }
+    let id = segments
+        .next()
+        .filter(|id| is_release_id(id))
+        .ok_or(AddressError::NotARelease)?;
+    // What may follow is a page of the release (`disc-ids`), or a closing slash; never another ID
+    // or anything that could be a path.
+    let tail: Vec<&str> = segments.collect();
+    let tail_ok = match tail.as_slice() {
+        [] | [""] => true,
+        [page] | [page, ""] => {
+            !page.is_empty() && page.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        }
+        _ => false,
+    };
+    if !tail_ok {
+        return Err(AddressError::NotARelease);
+    }
+    Ok(id.to_ascii_lowercase())
+}

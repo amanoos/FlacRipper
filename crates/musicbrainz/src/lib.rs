@@ -12,4 +12,7 @@ pub use answer::{
     Candidate, CandidateTrack, SearchHit,
 };
 pub use id::{musicbrainz_id, musicbrainz_id_from_starts, IdError};
-pub use url::{cdtoc_page, lookup_url, lookup_url_fuzzy, release_url, search_url};
+pub use url::{
+    cdtoc_page, lookup_url, lookup_url_fuzzy, release_id_from_address, release_url, search_url,
+    AddressError,
+};
