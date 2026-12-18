@@ -294,7 +294,7 @@ fn pick_from_release(ctx: &mut Ctx<'_>, release_id: &str) -> StepOutcome {
     let Some(toc) = ctx.toc.clone() else {
         return StepOutcome::Skipped("no table of contents".to_string());
     };
-    let disc = match musicbrainz_cmd::disc_from_toc(toc) {
+    let disc = match musicbrainz_cmd::disc_for_release(toc) {
         Ok(d) => d,
         Err(e) => return StepOutcome::Failed(format!("cannot use a release for this disc: {e}")),
     };

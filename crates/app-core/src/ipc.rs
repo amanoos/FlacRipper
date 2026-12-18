@@ -1418,15 +1418,23 @@ impl DriveBackend {
         Ok(names::disc_tag(toc))
     }
 
-    fn disc_of(&self, letter: char) -> Result<crate::musicbrainz_cmd::Disc, String> {
+    fn toc_of(&self, letter: char) -> Result<drive_discovery::Toc, String> {
         let transport = mmc_transport::SptiTransport::open(letter)
             .map_err(|e| format!("cannot open drive {letter}: {e}"))?;
         let info = drive_discovery::probe_toc(&transport, &mmc_transport::CancelToken::new());
-        let toc = info
-            .toc
+        info.toc
             .value
-            .ok_or_else(|| format!("no table of contents: {}", info.toc.source))?;
-        crate::musicbrainz_cmd::disc_from_toc(toc).map_err(|e| e.to_string())
+            .ok_or_else(|| format!("no table of contents: {}", info.toc.source))
+    }
+
+    fn disc_of(&self, letter: char) -> Result<crate::musicbrainz_cmd::Disc, String> {
+        crate::musicbrainz_cmd::disc_from_toc(self.toc_of(letter)?).map_err(|e| e.to_string())
+    }
+
+    /// The disc for a release the person named: usable even when it has a data track, as that
+    /// is the kind of disc whose own lookup cannot work.
+    fn release_disc_of(&self, letter: char) -> Result<crate::musicbrainz_cmd::Disc, String> {
+        crate::musicbrainz_cmd::disc_for_release(self.toc_of(letter)?).map_err(|e| e.to_string())
     }
 }
 
@@ -1877,7 +1885,7 @@ impl Backend for DriveBackend {
         let release_id = musicbrainz::release_id_from_address(text).map_err(|e| e.to_string())?;
         let settings = self.store.load()?;
         let contact = settings.effective_contact()?;
-        let disc = self.disc_of(letter)?;
+        let disc = self.release_disc_of(letter)?;
         let found = names::lookup_release(
             &disc,
             std::path::Path::new(&settings.out_dir),
@@ -1896,7 +1904,7 @@ impl Backend for DriveBackend {
 
     fn choose_release(&self, letter: char, release_id: &str) -> Result<ChosenView, String> {
         let settings = self.store.load()?;
-        let disc = self.disc_of(letter)?;
+        let disc = self.release_disc_of(letter)?;
         let tag = names::disc_tag(
             disc.toc
                 .as_ref()
