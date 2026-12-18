@@ -1651,6 +1651,7 @@ impl Backend for DriveBackend {
             metadata: uses_names.then_some(album),
             cd_text: false,
             pick: None,
+            release: None,
             no_cover: !options.cover,
             no_subchannel: !options.subchannel,
             no_cue: !options.cue,

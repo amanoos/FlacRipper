@@ -283,6 +283,9 @@ enum Cmd {
         /// Which candidate to use: N for MusicBrainz's list, ctdb:N for CTDB's
         #[arg(long)]
         pick: Option<app_core::sources::Pick>,
+        /// Name the disc from one MusicBrainz release: its musicbrainz.org/release/... address, or its ID. One request is sent for that release alone (needs --online)
+        #[arg(long, conflicts_with_all = ["metadata", "cd_text"])]
+        release: Option<String>,
         /// Do not fetch or embed a cover
         #[arg(long)]
         no_cover: bool,
@@ -700,6 +703,7 @@ fn main() -> ExitCode {
             metadata,
             cd_text,
             pick,
+            release,
             no_cover,
             no_subchannel,
             no_cue,
@@ -721,6 +725,7 @@ fn main() -> ExitCode {
                     metadata,
                     cd_text,
                     pick,
+                    release,
                     no_cover,
                     no_subchannel,
                     no_cue,

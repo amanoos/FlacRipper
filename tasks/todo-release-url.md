@@ -23,7 +23,7 @@ Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
   - Verify: Page (page tests for each state).
   - Depends on: T3. Files: `frontend/src/app.ts`, `frontend/src/bridge.ts`, `frontend/src/screens/names.ts`, `frontend/tests/`.
 
-- [ ] **T5. `auto --release`** (M)
+- [x] **T5. `auto --release`** (M)
   - Accept: with `--online`, the names step uses that release instead of the lookups; a refusal stops with exit code 2 and the reason; a hand-edited album file is not replaced; the summary and dry-run plan list `musicbrainz.org` (release lookup); `--release` without `--online` is refused.
   - Verify: `auto_cmd` and CLI tests.
   - Depends on: T2. Files: `crates/app-core/src/auto_cmd.rs`, `crates/discovery-app/src/main.rs`, `crates/discovery-app/tests/cli.rs`.
