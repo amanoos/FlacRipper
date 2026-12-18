@@ -33,6 +33,10 @@ How to use it
      say where they come from and are never chosen for you. "Try other sources" asks CTDB when
      MusicBrainz's releases are not the right one. If neither can be asked, "Look up names
      online" appears for trying again; it shows what would be sent and asks first.
+     Found the right release on musicbrainz.org yourself? Paste its address (or its ID) into
+     "MusicBrainz release address" and press "Look up this release": one request for that
+     release alone is sent (only its ID leaves the program), the release is shown, and "Use
+     this release" keeps it if its discs fit this one.
   4. As soon as a release is chosen (by you, or by itself when there is one exact match) the
      window asks the Cover Art Archive for its front cover and shows it before ripping; the
      rip then uses that cover as it is. If that fails, "Get the cover now" appears for trying

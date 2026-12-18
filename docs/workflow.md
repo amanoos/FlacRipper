@@ -5,7 +5,7 @@ Spec: `SPEC-workflow.md`. Nothing here is a new way of reading the disc or of us
 ## Command
 ```
 discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album.json | --cd-text]
-               [--pick N|ctdb:N] [--no-cover] [--no-subchannel] [--no-cue] [--dry-run] [--overwrite]
+               [--pick N|ctdb:N] [--release ADDRESS|ID] [--no-cover] [--no-subchannel] [--no-cue] [--dry-run] [--overwrite]
                [--offset N] [--max-reads N] [--flac-level 0-8]
                [--accuraterip-entry FILE] [--ctdb-response FILE]
 ```
@@ -28,6 +28,7 @@ discovery auto --drive G: --out DIR [--online --contact "..."] [--metadata album
 - **Offset.** Only `--offset N` applies one. By default none is applied (the drive's native alignment) and the output says so: the DUD1N MDM2's validated +6 cannot be applied to a disc's last track (the drive cannot read into the lead-out; `rip` refuses rather than lose the end of the disc), so `auto` does not use it by itself (owner's decision, 2026-11-04). A disc ripped without a validated offset can never reach the database-match state.
 - **Several MusicBrainz candidates.** The run stops after the lookup, lists them and exits with code 2. Nothing is ripped. Run again with `--pick N`: the saved raw answer is read again, so no second request is sent.
 - **Names from CTDB.** When MusicBrainz fails or lists nothing, CTDB's releases are listed and the run exits with code 2, even for a single one. Run again with `--pick ctdb:N`. A `--pick ctdb:N` for a list no run has shown yet only shows it. If MusicBrainz cannot be asked and CTDB names nothing, the run stops and gives both reasons; if MusicBrainz answers that it does not know the disc, the run goes on without names, even when CTDB cannot be asked.
+- **A release you name (`--release`).** `--online --release https://musicbrainz.org/release/<id>` (or the bare 36-character ID) skips the disc lookups and asks MusicBrainz for that one release (one request to `musicbrainz.org`; only the ID is sent, never the rest of what you pasted and nothing about the disc). The release must have a disc with this disc's number of tracks; it is then written as the draft `album-<tag>.json` and the run goes on. The answer is saved as `musicbrainz-release-<id>.json`, so a second run sends nothing. An address that is not a release address (a release-group page, another site, anything with extra parts) and `--release` without `--online` or beside `--metadata`/`--cd-text` are refused before the drive is opened (exit code 2). A release that does not fit (the message names both track counts), an ID MusicBrainz does not know (HTTP 404) and an album file edited by hand (never replaced) stop the run with exit code 2 and write nothing. The summary and `--dry-run` list the request as `musicbrainz.org` (release lookup).
 - **Existing output.** An existing `album.json`, cover or scan is used as it is (a scan must be valid for this disc, else the run stops); existing rip output stops the run with code 2 and nothing is replaced. `--overwrite` allows replacing.
 - **A scan that cannot be had** (the drive cannot return Q) is recorded as skipped and the rip goes on without it.
 - **Any other failed step** stops the run, with what was finished left in place and listed.

@@ -321,12 +321,22 @@ fn pick_from_release(ctx: &mut Ctx<'_>, release_id: &str) -> StepOutcome {
             purpose: "one release lookup".to_string(),
         });
     }
-    if let Err(e) = found {
-        return StepOutcome::Failed(e);
+    // A release that cannot be used (wrong track count, unknown ID, a hand-edited album file in
+    // the way) needs the person to name another or to move the file: exit code 2. Only a
+    // MusicBrainz that could not be asked at all is a failure.
+    let refused = |e: String| {
+        StepOutcome::NeedsChoice(format!(
+            "{e}. Nothing was written; name another release with --release."
+        ))
+    };
+    match found {
+        Err(e) if e.starts_with("could not ask MusicBrainz") => return StepOutcome::Failed(e),
+        Err(e) => return refused(e),
+        Ok(_) => {}
     }
     match names::choose_release(&disc, &ctx.tag, &ctx.args.out, release_id) {
         Ok((path, _)) => names_written(ctx, path, "the MusicBrainz release you named"),
-        Err(e) => StepOutcome::Failed(e),
+        Err(e) => refused(e),
     }
 }
 
@@ -1488,7 +1498,7 @@ mod tests {
             ..Fakes::default()
         };
         let out = run_with(named(&dir, RELEASE_ID), ports(&spy, &dir, fakes)).unwrap();
-        assert_ne!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(out.exit_code, 2, "{}", out.text);
         assert!(hosts(&out).contains("3 tracks"), "{}", hosts(&out));
         assert_eq!(spy.rips.get(), 0);
         assert!(!album_path(&dir, &disc_tag(&toc())).exists());
@@ -1504,7 +1514,7 @@ mod tests {
         fs::write(&path, "my own names").unwrap();
         let spy = Spy::default();
         let out = run_with(named(&dir, RELEASE_ID), ports(&spy, &dir, with_release())).unwrap();
-        assert_ne!(out.exit_code, 0, "{}", out.text);
+        assert_eq!(out.exit_code, 2, "{}", out.text);
         assert_eq!(fs::read_to_string(&path).unwrap(), "my own names");
         assert_eq!(spy.rips.get(), 0);
     }
