@@ -16,6 +16,9 @@ pub enum AnswerError {
     Shape(String),
     #[error("MusicBrainz answered with an error: {0}")]
     Service(String),
+    /// The release was read, but none of its discs fits this disc.
+    #[error("that release does not fit this disc: {0}")]
+    NoFit(String),
 }
 
 /// One release that has a medium carrying this disc ID and as many tracks as the disc has audio
@@ -411,7 +414,7 @@ pub fn parse_release(json: &str, audio_tracks: &[u8]) -> Result<Candidate, Answe
         return Err(AnswerError::Service(message.to_string()));
     }
     let mut candidate = candidate_from(&root, "", audio_tracks, true)
-        .ok_or_else(|| AnswerError::Shape(no_matching_medium(&root, audio_tracks.len())))?;
+        .ok_or_else(|| AnswerError::NoFit(no_matching_medium(&root, audio_tracks.len())))?;
     candidate.index = 1;
     candidate.approximate = true;
     Ok(candidate)
