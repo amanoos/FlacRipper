@@ -98,3 +98,15 @@ fn the_reasons_say_what_is_accepted_and_never_repeat_the_text() {
     let group = AddressError::ReleaseGroup.to_string();
     assert!(group.contains("one release"), "{group}");
 }
+
+#[test]
+fn a_release_with_no_disc_of_the_right_length_says_both_lengths() {
+    let release = r#"{"id":"a0bb2d20-1b46-490f-8a17-d823603fa36a","title":"T",
+        "artist-credit":[{"name":"A","artist":{"name":"A"}}],
+        "media":[{"tracks":[{"title":"1"},{"title":"2"}]},{"tracks":[{"title":"1"},{"title":"2"},{"title":"3"},{"title":"4"}]}]}"#;
+    let message = musicbrainz::parse_release(release, &[1, 2, 3])
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("3 tracks"), "{message}");
+    assert!(message.contains("2 and 4"), "{message}");
+}

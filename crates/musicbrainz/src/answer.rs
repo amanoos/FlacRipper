@@ -374,6 +374,33 @@ fn hit_from(release: &Value, audio_track_count: usize) -> Option<SearchHit> {
     })
 }
 
+/// Why no medium of the release fits: the disc's length and the lengths the release has.
+fn no_matching_medium(release: &Value, wanted: usize) -> String {
+    let mut sizes: Vec<usize> = release
+        .get("media")
+        .and_then(Value::as_array)
+        .map(|media| {
+            media
+                .iter()
+                .filter_map(|m| m.get("tracks").and_then(Value::as_array).map(Vec::len))
+                .collect()
+        })
+        .unwrap_or_default();
+    sizes.dedup();
+    if sizes.contains(&wanted) {
+        return format!("the release has no medium with {wanted} tracks and titles");
+    }
+    let has = match sizes.as_slice() {
+        [] => "the release lists no tracks".to_string(),
+        [one] => format!("its disc has {one} tracks"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+            format!("its discs have {} and {last} tracks", rest.join(", "))
+        }
+    };
+    format!("this disc has {wanted} tracks, but {has}")
+}
+
 /// The answer to the lookup of one release, as a candidate for a disc with these audio tracks.
 /// It was found by name, not by the disc's ID, so it is marked `approximate`: nothing says this
 /// release's medium is this disc. The medium taken is the first with as many tracks as the disc.
@@ -383,12 +410,8 @@ pub fn parse_release(json: &str, audio_tracks: &[u8]) -> Result<Candidate, Answe
     if let Some(message) = root.get("error").and_then(Value::as_str) {
         return Err(AnswerError::Service(message.to_string()));
     }
-    let mut candidate = candidate_from(&root, "", audio_tracks, true).ok_or_else(|| {
-        AnswerError::Shape(format!(
-            "the release has no medium with {} tracks and titles",
-            audio_tracks.len()
-        ))
-    })?;
+    let mut candidate = candidate_from(&root, "", audio_tracks, true)
+        .ok_or_else(|| AnswerError::Shape(no_matching_medium(&root, audio_tracks.len())))?;
     candidate.index = 1;
     candidate.approximate = true;
     Ok(candidate)

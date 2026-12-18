@@ -8,7 +8,7 @@ Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
   - Verify: Test (table of accepted and hostile inputs).
   - Depends on: none. Files: `crates/musicbrainz/src/url.rs`, `crates/musicbrainz/src/lib.rs`.
 
-- [ ] **T2. Look up and choose a release by ID** (M)
+- [x] **T2. Look up and choose a release by ID** (M)
   - Accept: `names::lookup_release` sends one request (the `release_url` for the ID, contact in the header only) or reads the saved answer, saves `musicbrainz-release-<id>.json`, and returns an approximate candidate; a wrong track count is refused with both counts; a 404 and other failures give a clear message and save nothing; `names::choose_release` writes the draft from the saved answer with no request and never replaces a hand-edited file.
   - Verify: Test (fake fetch).
   - Depends on: T1. Files: `crates/app-core/src/names.rs`, `crates/musicbrainz/src/answer.rs`.
