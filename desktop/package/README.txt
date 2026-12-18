@@ -44,7 +44,9 @@ How to use it
      You can also drop your own JPEG or PNG (up to 5 MB) on the window to use it as the
      cover; nothing is sent.
   5. Press "Rip this disc". If it would still need to fetch the cover it asks first, the same way.
-  6. Watch the progress; Cancel stops it at the next safe point. At the end the window shows
+  6. Watch the progress; Cancel stops it at the next safe point. A track that will not read is
+     given up on after 30 minutes and the rip moves on to the next one (the whole disc gets 10
+     hours); the result lists the tracks that failed and why. At the end the window shows
      what happened to every track and where the files are, and an activity report: per track
      the reading time, read speed, FLAC and check time, re-reads, and how small the FLAC file
      is next to the audio, with a total row.

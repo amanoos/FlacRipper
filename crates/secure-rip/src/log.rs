@@ -403,7 +403,7 @@ pub struct CueRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct RipLog {
     pub schema_version: String,
-    /// `completed`, `cancelled`, or `output_failed`.
+    /// `completed`, `cancelled`, `timed_out`, or `output_failed`.
     pub run_status: String,
     pub stop_reason: Option<String>,
     pub tool: ToolInfo,
@@ -670,6 +670,10 @@ impl RipLog {
         let (run_status, stop_reason) = match &r.stopped {
             None => ("completed", None),
             Some(Stop::Cancelled) => ("cancelled", Some("cancelled by the user".to_string())),
+            Some(Stop::TimedOut) => (
+                "timed_out",
+                Some("gave up: the time allowed for this track ran out".to_string()),
+            ),
             Some(Stop::OutputFailed(why)) => (
                 "output_failed",
                 Some(format!("the output file could not be written: {why}")),

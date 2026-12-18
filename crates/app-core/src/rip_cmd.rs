@@ -4,7 +4,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use accuraterip::ChecksumStream;
 use cd_extraction::{
@@ -19,7 +20,7 @@ use mmc_transport::{
 };
 use secure_rip::{
     flac_check_meaning, render_rip_markdown, secure_read, to_json, FlacRecord, LbaRange,
-    OffsetApplied, OutputFile, Progress, RetryPolicy, RipLog, RipLogInput, TrackInfo,
+    OffsetApplied, OutputFile, Progress, RetryPolicy, RipLog, RipLogInput, RunControl, TrackInfo,
 };
 
 use crate::accuraterip_cmd::{build_record, load_entry, position_in, require_entry_for};
@@ -93,6 +94,55 @@ pub fn real_ctdb_fetcher() -> CtdbFetcher {
     })
 }
 
+/// How long one track may take, counted from the moment its first sector is read.
+pub const TRACK_TIME_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long a whole-disc rip may take, counted from the start of `rip_all` (not from the scans and
+/// lookups before it, which are bounded by their own limits).
+pub const DISC_TIME_LIMIT: Duration = Duration::from_secs(10 * 60 * 60);
+
+/// Where the time comes from. A test hands in a clock it moves by hand.
+pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// How long a rip may take before it is given up on. A track that runs out of its time is stopped,
+/// kept as a partial file and reported as failed, and the rip goes on with the next track. When the
+/// time for the whole disc runs out the track being read is stopped and no further track starts.
+///
+/// The time is checked between reads, so a read already in progress finishes first.
+#[derive(Clone)]
+pub struct RipLimits {
+    /// Per track; `None` sets no limit.
+    pub track: Option<Duration>,
+    /// For the whole disc; `None` sets no limit.
+    pub disc: Option<Duration>,
+    /// When the disc's time runs out. Set by [`rip_all`] from `disc`; a single-track rip has none.
+    pub disc_deadline: Option<Instant>,
+    pub now: Clock,
+}
+
+impl Default for RipLimits {
+    fn default() -> Self {
+        Self {
+            track: Some(TRACK_TIME_LIMIT),
+            disc: Some(DISC_TIME_LIMIT),
+            disc_deadline: None,
+            now: Arc::new(Instant::now),
+        }
+    }
+}
+
+/// A limit in words: "30 minutes", "10 hours".
+pub fn limit_text(limit: Duration) -> String {
+    let s = limit.as_secs();
+    let (n, unit) = if s >= 3600 && s.is_multiple_of(3600) {
+        (s / 3600, "hour")
+    } else if s >= 60 && s.is_multiple_of(60) {
+        (s / 60, "minute")
+    } else {
+        (s, "second")
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 /// Who and when, supplied by the caller so the same input gives the same log.
 #[derive(Clone)]
 pub struct RipContext {
@@ -105,6 +155,8 @@ pub struct RipContext {
     pub cd_text: Option<CdText>,
     /// Where progress and notices go; the command line prints them, a window shows them.
     pub events: EventSink,
+    /// How long a track and the disc may take.
+    pub limits: RipLimits,
 }
 
 pub struct RipOutcome {
@@ -367,9 +419,22 @@ pub fn rip_track<T: Transport + ?Sized>(
         last_lba: first_lba + track_sectors - 1,
         sectors: track_sectors,
     });
+    // The track's own time starts now, with the first sector; the disc's time started earlier.
+    let deadline = [
+        context.limits.track.map(|d| (context.limits.now)() + d),
+        context.limits.disc_deadline,
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    let now = context.limits.now.clone();
+    let expired = move || deadline.is_some_and(|d| now() >= d);
     let result = secure_read(
         transport,
-        cancel,
+        RunControl {
+            cancel,
+            expired: &expired,
+        },
         range,
         leadout,
         &policy,
@@ -736,6 +801,13 @@ fn finish_cue(
     )
 }
 
+/// A track that did not come out, and why, in words for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedTrack {
+    pub number: u8,
+    pub reason: String,
+}
+
 /// What `rip --all` did.
 pub struct AllOutcome {
     pub ripped: Vec<(u8, RipOutcome)>,
@@ -743,6 +815,14 @@ pub struct AllOutcome {
     pub skipped_data: Vec<u8>,
     /// Audio tracks never started because the run stopped first.
     pub not_started: Vec<u8>,
+    /// Audio tracks that could not be started or finished for a reason of their own (the output
+    /// file could not be made, say): they have no outcome in `ripped`, and the run went on.
+    pub errored: Vec<u8>,
+    /// The tracks that did not come out, each with why: given up on for time, sectors that could
+    /// not be read, a FLAC file that failed its check, an error, or not started because the
+    /// disc's time ran out. A track the person cancelled is not a failure, and neither is one
+    /// that was read but only `uncertain`.
+    pub failed: Vec<FailedTrack>,
     /// The worst result: 130 cancelled, then 3, then 1, else 0.
     pub exit_code: u8,
     /// What happened to the CUE sheet, when one was asked for.
@@ -759,7 +839,7 @@ pub fn rip_all<T: Transport + ?Sized>(
     transport: &T,
     cancel: &CancelToken,
     base: &RipArgs,
-    context: RipContext,
+    mut context: RipContext,
 ) -> Result<AllOutcome, Failure> {
     let (toc, leadout) = read_disc(transport, cancel)?;
     let audio: Vec<u8> = toc
@@ -849,16 +929,70 @@ pub fn rip_all<T: Transport + ?Sized>(
         check_outputs(&args, &flac_path)?;
     }
 
+    // The disc's time starts here, when the first sector is about to be read.
+    let now = context.limits.now.clone();
+    let disc_deadline = context.limits.disc.map(|d| now() + d);
+    context.limits.disc_deadline = disc_deadline;
+    let disc_over = || disc_deadline.is_some_and(|d| now() >= d);
+    let disc_limit = context.limits.disc.map_or_else(String::new, limit_text);
+    let track_limit = context.limits.track.map_or_else(String::new, limit_text);
+    let note = |text: String| (context.events)(&Event::Note(text));
+
     let mut ripped = Vec::new();
     let mut not_started = Vec::new();
+    let mut errors: Vec<(u8, Failure)> = Vec::new();
+    let mut failed: Vec<FailedTrack> = Vec::new();
     for (i, &track) in audio.iter().enumerate() {
-        let outcome = rip_track(transport, cancel, &per_track(track), context.clone())?;
+        if disc_over() {
+            not_started = audio[i..].to_vec();
+            note(format!(
+                "The time allowed for the whole disc ({disc_limit}) has run out; track(s) {} will not be ripped.",
+                join_numbers(&not_started)
+            ));
+            for &t in &not_started {
+                failed.push(FailedTrack {
+                    number: t,
+                    reason: format!(
+                        "not started: the time allowed for the disc ({disc_limit}) ran out"
+                    ),
+                });
+            }
+            break;
+        }
+        let outcome = match rip_track(transport, cancel, &per_track(track), context.clone()) {
+            Ok(outcome) => outcome,
+            // One track that cannot be ripped does not end the others, and the tracks already
+            // ripped keep their files, their logs and their place in the summary.
+            Err(f) => {
+                note(format!("Track {track} could not be ripped: {f}"));
+                failed.push(FailedTrack {
+                    number: track,
+                    reason: f.to_string(),
+                });
+                errors.push((track, f));
+                if cancel.is_cancelled() {
+                    not_started = audio[i + 1..].to_vec();
+                    break;
+                }
+                continue;
+            }
+        };
         // Only a cancel or an output that cannot be written ends the run; a FLAC file that
         // failed its check does not, because the disc is the part that is costly to read again.
+        // A track that ran out of time does not either: it is reported and the next one starts.
         let stop = matches!(
             outcome.log.run_status.as_str(),
             "cancelled" | "output_failed"
         );
+        if let Some(reason) = failure_of(&outcome, disc_over(), &track_limit, &disc_limit) {
+            if outcome.log.run_status == "timed_out" {
+                note(format!("Track {track} was given up on: {reason}."));
+            }
+            failed.push(FailedTrack {
+                number: track,
+                reason,
+            });
+        }
         (context.events)(&Event::TrackDone {
             track,
             status: outcome.log.result.status.clone(),
@@ -869,22 +1003,69 @@ pub fn rip_all<T: Transport + ?Sized>(
             break;
         }
     }
+    if ripped.is_empty() && !errors.is_empty() {
+        return Err(errors.swap_remove(0).1);
+    }
+    failed.sort_by_key(|f| f.number);
 
     let cue_note = cue_plan.map(|(path, sheet)| {
         finish_cue(&path, &sheet, &mut ripped, &not_started, audio.len(), &base)
     });
     let codes: Vec<u8> = ripped.iter().map(|(_, o)| o.exit_code).collect();
-    let exit_code = [130u8, 3, 1]
+    let mut exit_code = [130u8, 3, 1]
         .into_iter()
         .find(|c| codes.contains(c))
         .unwrap_or(0);
+    if exit_code != 130 && !errors.is_empty() {
+        exit_code = 3;
+    }
+    if exit_code == 0 && !failed.is_empty() {
+        exit_code = 1;
+    }
     Ok(AllOutcome {
         ripped,
         skipped_data,
         not_started,
+        errored: errors.iter().map(|(t, _)| *t).collect(),
+        failed,
         exit_code,
         cue_note,
     })
+}
+
+/// Why a track that was ripped still counts as failed, or `None` when it did not fail: it ran out
+/// of time, some sectors could not be read, or its FLAC file did not pass the check. A cancelled
+/// track is the person's doing, and `uncertain` (reads that disagreed) is a caution, not a failure.
+fn failure_of(
+    outcome: &RipOutcome,
+    disc_over: bool,
+    track_limit: &str,
+    disc_limit: &str,
+) -> Option<String> {
+    let log = &outcome.log;
+    match log.run_status.as_str() {
+        "timed_out" if disc_over => Some(format!(
+            "the time allowed for the disc ({disc_limit}) ran out while this track was being read"
+        )),
+        "timed_out" => Some(format!(
+            "it did not finish within the time allowed for a track ({track_limit})"
+        )),
+        "output_failed" => Some("the output file could not be written".to_string()),
+        "completed" => {
+            let c = &log.result.counts;
+            let lost = c.unreadable + c.unconfirmed;
+            if lost > 0 {
+                Some(format!(
+                    "{lost} sector(s) could not be read and were written as silence"
+                ))
+            } else if log.flac.as_ref().is_some_and(|f| f.decode_back != "passed") {
+                Some("the FLAC file did not pass its check".to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Delete the PCM working files of a whole-disc rip, but only once every audio track was ripped,
@@ -897,6 +1078,7 @@ pub fn delete_pcm_after_album(all: &mut AllOutcome) -> Option<String> {
         return None;
     }
     let complete = all.not_started.is_empty()
+        && all.errored.is_empty()
         && all.ripped.iter().all(|(_, o)| {
             o.log.run_status == "completed"
                 && o.log
@@ -986,6 +1168,12 @@ pub fn render_all(all: &AllOutcome) -> String {
             "Not started: track(s) {}\n",
             join_numbers(&all.not_started)
         ));
+    }
+    if !all.failed.is_empty() {
+        text.push_str("Failed track(s):\n");
+        for f in &all.failed {
+            text.push_str(&format!("  Track {}: {}\n", f.number, f.reason));
+        }
     }
     if let Some(note) = &all.cue_note {
         text.push_str(note);
@@ -1389,6 +1577,7 @@ pub fn run(drive: char, args: &RipArgs) -> Result<RipOutcome, Failure> {
         ctdb_fetch: real_ctdb_fetcher(),
         cd_text,
         events: text_sink(),
+        limits: RipLimits::default(),
     };
     let outcome = rip_track(&transport, &cancel, args, context)?;
     print!("{}", render_outcome(&outcome));
@@ -1433,6 +1622,7 @@ pub fn run_all_with(
         ctdb_fetch: real_ctdb_fetcher(),
         cd_text,
         events,
+        limits: RipLimits::default(),
     };
     rip_all(&transport, cancel, args, context)
 }
@@ -1440,7 +1630,7 @@ pub fn run_all_with(
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     use std::sync::Mutex;
 
     use drive_discovery::parse_inquiry;
@@ -1505,6 +1695,10 @@ mod tests {
         bad: HashSet<u32>,
         state: Mutex<(usize, Vec<(u32, u32)>)>,
         cancel_after: Option<(usize, CancelToken)>,
+        /// The clock a test hands to the rip: it only moves when a read below makes it.
+        elapsed: Arc<AtomicU64>,
+        /// At the n-th READ CD, the clock moves forward by this many seconds.
+        slow_at: Vec<(usize, u64)>,
     }
 
     impl SimDisc {
@@ -1514,6 +1708,25 @@ mod tests {
                 bad: HashSet::new(),
                 state: Mutex::default(),
                 cancel_after: None,
+                elapsed: Arc::new(AtomicU64::new(0)),
+                slow_at: Vec::new(),
+            }
+        }
+
+        /// A context whose clock is this disc's: time passes only where `slow_at` says.
+        fn timed_context(&self, track: Option<Duration>, disc: Option<Duration>) -> RipContext {
+            let base = Instant::now();
+            let elapsed = self.elapsed.clone();
+            RipContext {
+                limits: RipLimits {
+                    track,
+                    disc,
+                    disc_deadline: None,
+                    now: Arc::new(move || {
+                        base + Duration::from_secs(elapsed.load(Ordering::SeqCst))
+                    }),
+                },
+                ..context()
             }
         }
 
@@ -1543,6 +1756,11 @@ mod tests {
                     let mut st = self.state.lock().unwrap();
                     st.0 += 1;
                     st.1.push((lba, count));
+                    for (n, seconds) in &self.slow_at {
+                        if st.0 == *n {
+                            self.elapsed.fetch_add(*seconds, Ordering::SeqCst);
+                        }
+                    }
                     if let Some((n, token)) = &self.cancel_after {
                         if st.0 >= *n {
                             token.cancel();
@@ -1590,6 +1808,7 @@ mod tests {
             }),
             cd_text: None,
             events: crate::events::discard_sink(),
+            limits: RipLimits::default(),
         }
     }
 
@@ -2233,6 +2452,214 @@ mod tests {
             render_all(&all)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- time limits ----
+
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+
+    /// Track 1 is 3000 sectors = 116 commands per pass plus 97 for the flush: commands 1 to 329.
+    /// Track 2 is 1000 sectors = 39 per pass plus 97: commands 330 to 502. Track 3 follows.
+    const TRACK_2_FIRST_COMMAND: usize = 330;
+    const TRACK_2_PASS_2: usize = TRACK_2_FIRST_COMMAND + 39 + 97;
+
+    #[test]
+    fn a_track_that_runs_out_of_time_is_given_up_on_and_the_next_track_is_ripped() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        // Track 2 stalls: 31 minutes pass in the middle of its second pass.
+        disc.slow_at = vec![(TRACK_2_PASS_2 + 5, 31 * MINUTE)];
+        let context = disc.timed_context(Some(Duration::from_secs(30 * MINUTE)), None);
+        let all = rip_all(&disc, &CancelToken::new(), &all_args(&dir), context).unwrap();
+
+        let run: Vec<(u8, &str)> = all
+            .ripped
+            .iter()
+            .map(|(t, o)| (*t, o.log.run_status.as_str()))
+            .collect();
+        assert_eq!(
+            run,
+            vec![(1, "completed"), (2, "timed_out"), (3, "completed")]
+        );
+        assert!(all.not_started.is_empty(), "the rip went on to track 3");
+        assert_eq!(
+            fs::read(dir.join("track03.pcm")).unwrap(),
+            expected(4000, 3000)
+        );
+        assert!(dir.join("track02.pcm.partial").exists() && !dir.join("track02.pcm").exists());
+        assert_eq!(all.failed.len(), 1);
+        assert_eq!(all.failed[0].number, 2);
+        assert!(
+            all.failed[0].reason.contains("30 minutes"),
+            "{:?}",
+            all.failed
+        );
+        assert_eq!(all.exit_code, 1);
+        let log = log_json(&dir, "track02.rip.json");
+        assert_eq!(log["run_status"], "timed_out");
+        assert_eq!(validate_rip_log_json(&log), Ok(()));
+        let text = render_all(&all);
+        assert!(
+            text.contains("Failed track(s):") && text.contains("Track 2:"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_track_has_all_of_its_time_even_when_the_disc_has_used_a_lot_of_its_own() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        // 29 minutes pass inside each of the first two tracks: each is inside its 30 minutes,
+        // together they are not, and that must not matter with no limit on the disc.
+        disc.slow_at = vec![
+            (100, 29 * MINUTE),
+            (TRACK_2_FIRST_COMMAND + 10, 29 * MINUTE),
+        ];
+        let context = disc.timed_context(Some(Duration::from_secs(30 * MINUTE)), None);
+        let all = rip_all(&disc, &CancelToken::new(), &all_args(&dir), context).unwrap();
+        assert!(all.failed.is_empty(), "{:?}", all.failed);
+        assert_eq!(all.exit_code, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_time_for_the_whole_disc_stops_the_track_being_read_and_starts_no_other() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        // Track 1 stalls: 10 hours and a minute pass in its first pass.
+        disc.slow_at = vec![(50, 10 * HOUR + MINUTE)];
+        let context = disc.timed_context(
+            Some(Duration::from_secs(30 * MINUTE)),
+            Some(Duration::from_secs(10 * HOUR)),
+        );
+        let all = rip_all(&disc, &CancelToken::new(), &all_args(&dir), context).unwrap();
+
+        assert_eq!(all.ripped.len(), 1);
+        assert_eq!(all.ripped[0].1.log.run_status, "timed_out");
+        assert_eq!(all.not_started, vec![2, 3]);
+        assert!(
+            !dir.join("track02.pcm.partial").exists() && !dir.join("track03.rip.json").exists()
+        );
+        let failed: Vec<u8> = all.failed.iter().map(|f| f.number).collect();
+        assert_eq!(failed, vec![1, 2, 3]);
+        assert!(
+            all.failed[0].reason.contains("10 hours"),
+            "{:?}",
+            all.failed
+        );
+        assert!(
+            all.failed[1].reason.contains("not started"),
+            "{:?}",
+            all.failed
+        );
+        assert_eq!(all.exit_code, 1);
+        let text = render_all(&all);
+        assert!(
+            text.contains("Failed track(s):") && text.contains("Not started"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_limit_means_no_time_out() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.slow_at = vec![(50, 100 * HOUR)];
+        let context = disc.timed_context(None, None);
+        let all = rip_all(&disc, &CancelToken::new(), &all_args(&dir), context).unwrap();
+        assert!(all.failed.is_empty() && all.exit_code == 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_track_with_unreadable_sectors_is_listed_as_failed_and_an_uncertain_one_is_not() {
+        let dir = scratch_dir();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.bad.insert(3500);
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+        assert_eq!(all.failed.len(), 1);
+        assert_eq!(all.failed[0].number, 2);
+        assert!(
+            all.failed[0].reason.contains("could not be read"),
+            "{:?}",
+            all.failed
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_run_reports_no_failed_track() {
+        let dir = scratch_dir();
+        let cancel = CancelToken::new();
+        let mut disc = SimDisc::new(audio_disc());
+        disc.cancel_after = Some((2 * 116 + 97 + 39 + 97 + 10, cancel.clone()));
+        let all = rip_everything(&disc, &cancel, &all_args(&dir)).unwrap();
+        assert!(all.failed.is_empty(), "{:?}", all.failed);
+        assert_eq!(all.exit_code, 130);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_track_that_cannot_be_started_is_reported_and_the_others_are_still_ripped() {
+        let dir = scratch_dir();
+        // A folder where track 2's working file must go: only that track cannot be started.
+        fs::create_dir_all(dir.join("track02.pcm.partial")).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let all = rip_everything(&disc, &CancelToken::new(), &all_args(&dir)).unwrap();
+
+        assert_eq!(
+            all.ripped.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert_eq!(all.errored, vec![2]);
+        assert_eq!(all.failed.len(), 1);
+        assert!(
+            all.failed[0].reason.contains("cannot create"),
+            "{:?}",
+            all.failed
+        );
+        assert_eq!(all.exit_code, 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_is_deleted_after_the_album_when_a_track_could_not_be_started() {
+        let dir = scratch_dir();
+        fs::create_dir_all(dir.join("track02.pcm.partial")).unwrap();
+        let disc = SimDisc::new(audio_disc());
+        let mut all =
+            rip_everything(&disc, &CancelToken::new(), &with_flac(&dir, 0, false)).unwrap();
+        let line = delete_pcm_after_album(&mut all).unwrap();
+        assert!(line.contains("kept"), "{line}");
+        assert!(dir.join("track01.pcm").exists() && dir.join("track03.pcm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_track_that_fails_every_time_ends_the_run_with_its_error() {
+        let dir = scratch_dir();
+        let disc = SimDisc::new(toc_bytes(&[(1, 0, 0)], 3000));
+        fs::create_dir_all(dir.join("track01.pcm.partial")).unwrap();
+        let err = rip_everything(&disc, &CancelToken::new(), &all_args(&dir))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Failure::Device(m) if m.contains("cannot create")),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn limits_are_said_in_words() {
+        assert_eq!(limit_text(TRACK_TIME_LIMIT), "30 minutes");
+        assert_eq!(limit_text(DISC_TIME_LIMIT), "10 hours");
+        assert_eq!(limit_text(Duration::from_secs(3600)), "1 hour");
+        assert_eq!(limit_text(Duration::from_secs(90 * 60)), "90 minutes");
+        assert_eq!(limit_text(Duration::from_secs(45)), "45 seconds");
     }
 
     // ---- FLAC output ----

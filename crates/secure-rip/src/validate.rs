@@ -27,7 +27,7 @@ const REQUIRED_KEYS: [&str; 15] = [
     "notes",
 ];
 
-const RUN_STATUSES: [&str; 3] = ["completed", "cancelled", "output_failed"];
+const RUN_STATUSES: [&str; 4] = ["completed", "cancelled", "timed_out", "output_failed"];
 const TRACK_STATUSES: [&str; 4] = ["secure", "secure_after_retries", "uncertain", "incomplete"];
 const OUTCOMES: [&str; 4] = ["verified", "inconsistent", "unconfirmed", "unreadable"];
 const EVIDENCE_STATES: [&str; 6] = [

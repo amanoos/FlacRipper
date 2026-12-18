@@ -74,11 +74,11 @@ fn a_cancelled_track_that_never_reached_the_encoder_says_not_run_and_not_failed(
     let s = DiscSummary::build(cancelled_input());
     assert_eq!(
         s.tracks[0].flac_check_text(),
-        "not run (the rip was cancelled)"
+        "not run (the track did not finish)"
     );
     let md = s.to_markdown();
     assert!(
-        md.contains("FLAC check not run (the rip was cancelled)"),
+        md.contains("FLAC check not run (the track did not finish)"),
         "{md}"
     );
     assert!(!md.contains("FAILED"), "{md}");
@@ -104,6 +104,25 @@ fn the_run_text_names_a_cancelled_run_and_is_absent_otherwise() {
     );
     assert!(s.to_markdown().contains("Cancelled by you."));
     assert_eq!(DiscSummary::build(input()).run_text(), None);
+}
+
+#[test]
+fn a_run_with_a_track_given_up_on_for_time_is_a_valid_summary_that_needs_attention() {
+    let mut i = cancelled_input();
+    i.run_status = "timed_out".into();
+    let s = DiscSummary::build(i);
+    assert_eq!(s.state, DiscState::NeedsAttention.key());
+    assert_eq!(
+        s.tracks[0].flac_check_text(),
+        "not run (the track did not finish)",
+        "a track given up on was not cancelled by anyone"
+    );
+    let text = s.run_text().expect("a timed-out run says so");
+    assert!(
+        text.contains("took too long") && !text.contains("Cancelled"),
+        "{text}"
+    );
+    assert_eq!(parse_summary(&s.to_json()).unwrap(), s);
 }
 
 fn json_with(edit: impl Fn(&mut serde_json::Value)) -> String {

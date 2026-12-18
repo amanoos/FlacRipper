@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use cd_extraction::{read_range, ReadOptions};
 use mmc_transport::{CancelToken, Command, Response, Sense, Transport, TransportError};
 use secure_rip::{
-    digest, secure_read, LbaRange, Progress, RetryPolicy, SectorOutcome, SecureReadError, Stop,
-    TrackStatus, SECTOR_BYTES,
+    digest, secure_read, LbaRange, Progress, RetryPolicy, RunControl, SectorOutcome,
+    SecureReadError, Stop, TrackStatus, SECTOR_BYTES,
 };
 
 const LEADOUT: u32 = 60_000;
@@ -171,7 +171,7 @@ fn rip(drive: &SimDrive, range: LbaRange, cancel: &CancelToken, policy: &RetryPo
     let mut pcm = Vec::new();
     let result = secure_read(
         drive,
-        cancel,
+        RunControl::untimed(cancel),
         range,
         LEADOUT,
         policy,
@@ -183,6 +183,29 @@ fn rip(drive: &SimDrive, range: LbaRange, cancel: &CancelToken, policy: &RetryPo
     )
     .unwrap();
     Run { result, pcm }
+}
+
+/// Like [`rip`], with the time allowed decided by `expired` (asked between reads).
+fn rip_until(drive: &SimDrive, r: LbaRange, expired: &dyn Fn() -> bool) -> (Run, CancelToken) {
+    let cancel = CancelToken::new();
+    let mut pcm = Vec::new();
+    let result = secure_read(
+        drive,
+        RunControl {
+            cancel: &cancel,
+            expired,
+        },
+        r,
+        LEADOUT,
+        &RetryPolicy::default(),
+        &mut |b| {
+            pcm.extend_from_slice(b);
+            Ok(())
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    (Run { result, pcm }, cancel)
 }
 
 fn range(first: u32, sectors: u32) -> LbaRange {
@@ -370,6 +393,64 @@ fn cancelling_keeps_what_was_written_and_marks_the_track_incomplete() {
 }
 
 #[test]
+fn time_that_has_run_out_before_the_first_read_reads_nothing() {
+    let drive = SimDrive::healthy();
+    let (run, _) = rip_until(&drive, range(1000, 100), &|| true);
+    assert_eq!(run.result.stopped, Some(Stop::TimedOut));
+    assert_eq!(run.result.status(), TrackStatus::Incomplete);
+    assert!(drive.commands().is_empty());
+    assert!(run.pcm.is_empty());
+}
+
+#[test]
+fn running_out_of_time_in_the_second_pass_keeps_what_was_written_and_is_not_a_cancel() {
+    let drive = SimDrive::healthy();
+    // 100 sectors = 4 chunks per pass; the flush between them is 2500 sectors = 97 commands.
+    // Time runs out two reads into pass 2.
+    let (run, cancel) = rip_until(&drive, range(1000, 100), &|| {
+        drive.commands().len() >= 4 + 97 + 2
+    });
+    assert_eq!(run.result.stopped, Some(Stop::TimedOut));
+    assert!(
+        !cancel.is_cancelled(),
+        "a time-out ends this read only; it must never cancel the whole run"
+    );
+    assert_eq!(run.result.status(), TrackStatus::Incomplete);
+    assert!(!run.pcm.is_empty() && run.pcm.len() < 100 * SECTOR_BYTES);
+    assert_eq!(
+        run.pcm,
+        expected_pcm(range(1000, (run.pcm.len() / SECTOR_BYTES) as u32))
+    );
+    assert_eq!(run.result.bytes_written, run.pcm.len() as u64);
+}
+
+#[test]
+fn a_sector_that_will_not_read_cannot_keep_the_run_past_its_time() {
+    // Sector 1010 never reads: eight reads, each after a flush, if nothing stops it.
+    let bad = || {
+        SimDrive::new(
+            Box::new(|lba, _| if lba == 1010 { Err(()) } else { Ok(truth(lba)) }),
+            0,
+        )
+    };
+    let full = bad();
+    let (whole, _) = rip_until(&full, range(1000, 52), &|| false);
+    assert_eq!(whole.result.stopped, None);
+    assert_eq!(whole.result.counts.unreadable, 1);
+    let all_commands = full.commands().len();
+
+    // Time runs out once the retrying has started: far fewer reads than the full ladder.
+    let limited = bad();
+    let (run, _) = rip_until(&limited, range(1000, 52), &|| limited.commands().len() >= 8);
+    assert_eq!(run.result.stopped, Some(Stop::TimedOut));
+    assert!(
+        limited.commands().len() < all_commands,
+        "{} reads, the full ladder is {all_commands}",
+        limited.commands().len()
+    );
+}
+
+#[test]
 fn a_cancel_before_the_first_read_reads_nothing() {
     let drive = SimDrive::healthy();
     let cancel = CancelToken::new();
@@ -442,7 +523,7 @@ fn the_progress_callback_reports_both_passes_and_retries() {
     let mut seen = Vec::new();
     secure_read(
         &drive,
-        &CancelToken::new(),
+        RunControl::untimed(&CancelToken::new()),
         range(1000, 52),
         LEADOUT,
         &RetryPolicy::default(),
@@ -468,7 +549,7 @@ fn a_sink_that_fails_stops_the_run_and_says_why() {
     let drive = SimDrive::healthy();
     let result = secure_read(
         &drive,
-        &CancelToken::new(),
+        RunControl::untimed(&CancelToken::new()),
         range(1000, 100),
         LEADOUT,
         &RetryPolicy::default(),
@@ -487,7 +568,7 @@ fn bad_arguments_are_rejected_before_any_read() {
     let go = |r: LbaRange, leadout: u32, p: &RetryPolicy| {
         secure_read(
             &drive,
-            &CancelToken::new(),
+            RunControl::untimed(&CancelToken::new()),
             r,
             leadout,
             p,

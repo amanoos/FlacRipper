@@ -243,9 +243,15 @@ export function renderResult(
   const details = el("details");
   details.append(el("summary", "What each step did"), steps);
 
+  const failed = result.failed_tracks ?? [];
+  const failedList = el("ul");
+  for (const f of failed) failedList.append(el("li", `Track ${f.number}: ${f.reason}`));
   const parts: HTMLElement[] = [
     el("h3", result.state_text),
     ...(result.run_text ? [el("p", result.run_text, { class: "cancelled" })] : []),
+    ...(failed.length > 0
+      ? [el("h4", failed.length === 1 ? "1 track failed" : `${failed.length} tracks failed`), failedList]
+      : []),
     el("p", `Took ${formatDuration(result.took_seconds)}.`, { class: "took" }),
     el("p", result.note, { class: "note" }),
     table,

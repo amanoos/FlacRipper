@@ -10,6 +10,11 @@ const LEADOUT_TRACK: u8 = 0xAA;
 const SECTORS_PER_SECOND: u32 = 75;
 /// MSF addresses count from 2 seconds before LBA 0.
 const MSF_OFFSET_SECTORS: u32 = 150;
+/// On a disc with a second session (an enhanced CD: audio first, a data track after), the audio
+/// ends this many sectors before the data track starts: the first session's lead-out (6750), the
+/// second session's lead-in (4500) and its pre-gap (150). The drive cannot read them; a READ CD
+/// there is answered ILLEGAL REQUEST. MusicBrainz and AccurateRip treat the disc the same way.
+pub const SESSION_GAP_SECTORS: u32 = 11_400;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TocTrack {
@@ -17,6 +22,8 @@ pub struct TocTrack {
     pub adr: u8,
     pub control: u8,
     pub lba_start: u32,
+    /// The sectors up to the next track or the lead-out, or, for an audio track followed by a
+    /// data track, up to where the audio ends ([`SESSION_GAP_SECTORS`] before the data track).
     /// `None` when the next track or the lead-out is not known.
     pub length_sectors: Option<u32>,
     pub is_audio: bool,
@@ -85,12 +92,20 @@ pub fn parse_toc(data: &[u8]) -> Result<Toc, ParseError> {
             let next = listed.get(i + 1).map(|e| e.2).or(leadout_lba);
             let control = adr_control & 0x0F;
             let is_audio = control & 0x04 == 0;
+            let before_data = listed.get(i + 1).is_some_and(|e| e.1 & 0x04 != 0);
+            let length_sectors =
+                next.and_then(|n| n.checked_sub(lba_start)).map(|plain| {
+                    match plain.checked_sub(SESSION_GAP_SECTORS) {
+                        Some(audio) if is_audio && before_data && audio > 0 => audio,
+                        _ => plain,
+                    }
+                });
             TocTrack {
                 number,
                 adr: adr_control >> 4,
                 control,
                 lba_start,
-                length_sectors: next.and_then(|n| n.checked_sub(lba_start)),
+                length_sectors,
                 is_audio,
                 pre_emphasis: is_audio && control & 0x01 != 0,
                 copy_permitted: control & 0x02 != 0,

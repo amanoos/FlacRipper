@@ -13,8 +13,8 @@ pub mod validate;
 pub use classify::{classify, Counts, TrackStatus};
 pub use compare::{digest, Digest, Observed, SectorOutcome, SectorReads, SECTOR_BYTES};
 pub use engine::{
-    secure_read, LbaRange, Progress, ReadProblem, RetryPolicy, SectorIssue, SecureReadError,
-    SecureReadResult, Stop, ValueSeen,
+    secure_read, LbaRange, Progress, ReadProblem, RetryPolicy, RunControl, SectorIssue,
+    SecureReadError, SecureReadResult, Stop, ValueSeen,
 };
 pub use flush::{choose_flush_region, FlushRegion, FLUSH_SECTORS};
 pub use log::{

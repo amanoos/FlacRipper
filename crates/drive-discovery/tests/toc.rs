@@ -45,6 +45,43 @@ fn mixed_mode_disc_marks_the_data_track() {
     assert_eq!(toc.tracks[1].length_sectors, Some(20000));
 }
 
+/// An enhanced CD: the audio is in the first session, the data track in the second, and between
+/// them lie the first session's lead-out and the second session's lead-in. The drive cannot read
+/// that gap (READ CD answers ILLEGAL REQUEST, "illegal mode for this track"), so the last audio
+/// track must end 11400 sectors before the data track, not at it. Starts are from a real disc: a
+/// track sized to the data track made the rip read 11400 unreadable sectors, eight times each.
+#[test]
+fn an_audio_track_before_a_data_track_ends_before_the_session_gap() {
+    let data = common::toc_response(&[(0, 0), (0, 213_015), (4, 246_019)], 260_000);
+    let toc = parse_toc(&data).unwrap();
+    assert_eq!(
+        toc.tracks[0].length_sectors,
+        Some(213_015),
+        "audio then audio"
+    );
+    assert_eq!(
+        toc.tracks[1].length_sectors,
+        Some(246_019 - 11_400 - 213_015)
+    );
+    assert_eq!(toc.tracks[1].length_sectors, Some(21_604));
+    assert_eq!(
+        toc.tracks[2].length_sectors,
+        Some(260_000 - 246_019),
+        "the data track keeps the plain distance to the lead-out"
+    );
+    // The starts and the lead-out are what the disc IDs use; they stay as the drive said.
+    assert_eq!(toc.tracks[2].lba_start, 246_019);
+    assert_eq!(toc.leadout_lba, Some(260_000));
+}
+
+#[test]
+fn an_audio_track_shorter_than_the_session_gap_keeps_the_plain_distance() {
+    // Not a real disc shape; the correction must never make a length zero or wrap around.
+    let data = common::toc_response(&[(0, 0), (4, 5_000)], 9_000);
+    let toc = parse_toc(&data).unwrap();
+    assert_eq!(toc.tracks[0].length_sectors, Some(5_000));
+}
+
 #[test]
 fn ninety_nine_tracks_parse_in_a_804_byte_response() {
     let tracks: Vec<(u8, u32)> = (0..99).map(|i| (0, i * 1000)).collect();

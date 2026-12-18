@@ -290,6 +290,35 @@ describe("renderResult", () => {
     expect(el.textContent).not.toContain("FAILED");
   });
 
+  it("lists the tracks that failed, with the engine's reason for each", () => {
+    const el = document.createElement("div");
+    renderResult(
+      el,
+      finished({
+        state: "needs_attention",
+        state_text: "Needs attention",
+        run_status: "timed_out",
+        run_text: "At least one track took too long and was given up on.",
+        failed_tracks: [
+          { number: 12, reason: "it did not finish within the time allowed for a track (30 minutes)" },
+          { number: 13, reason: "not started: the time allowed for the disc (10 hours) ran out" },
+        ],
+      }),
+      () => {},
+    );
+    expect(el.textContent).toContain("2 tracks failed");
+    expect(el.textContent).toContain("Track 12: it did not finish within the time allowed for a track (30 minutes)");
+    expect(el.textContent).toContain("Track 13: not started");
+  });
+
+  it("says nothing about failures when none failed, or when an older engine sends no list", () => {
+    const el = document.createElement("div");
+    renderResult(el, finished({ failed_tracks: [] }), () => {});
+    expect(el.textContent).not.toContain("failed");
+    renderResult(el, finished(), () => {});
+    expect(el.textContent).not.toContain("failed");
+  });
+
   it("shows no cancelled line when the engine sends none", () => {
     const el = document.createElement("div");
     renderResult(el, finished(), () => {});

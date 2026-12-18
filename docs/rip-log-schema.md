@@ -11,7 +11,7 @@ A track is called **secure** when every sector was read at least twice, with the
 | Field | Type | Meaning |
 |---|---|---|
 | `schema_version` | string | `"1.0"`; `"1.1"` when the log has a `flac` block; `"1.2"` when it has an `accuraterip` block (with or without `flac`); `"1.3"` when it has a `ctdb` block (with or without the others); `"1.4"` when the offset is validated (`offset.validation` present; the other blocks may be present too); `"1.5"` when the tags and names came from album metadata (`metadata` present); `"1.6"` when the run wrote a CUE sheet (`cue` present, in the last track's log); `"1.7"` when a cover picture was stored in the FLAC file (`cover` present); `"1.8"` when a sub-channel scan was used (`subchannel` present). Major bump = breaking change, minor = additions |
-| `run_status` | string | `completed`, `cancelled`, or `output_failed`. Anything but `completed` means the log and the output file are partial |
+| `run_status` | string | `completed`, `cancelled`, `timed_out` (the time allowed for the track, or for the disc, ran out and the track was given up on; the sectors written so far stay valid), or `output_failed`. Anything but `completed` means the log and the output file are partial. `timed_out` was added without a version bump, because the schema version follows the blocks a log holds; a validator from before it rejects such a log |
 | `stop_reason` | string or null | Why the run stopped early |
 | `tool`, `system` | object | Same shape as in the capability report |
 | `generated_utc` | string | `YYYY-MM-DDTHH:MM:SSZ` |

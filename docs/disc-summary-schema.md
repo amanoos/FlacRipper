@@ -12,7 +12,7 @@ Written by `discovery auto` as `disc-summary.json` (this schema) and `disc-summa
 | `state_text` | string | the words for the state, fixed per state |
 | `offset_validated` | bool | the offset used is validated by a recorded measurement for this drive model and firmware |
 | `audio_tracks_expected` | number | audio tracks on the disc |
-| `run_status` | string | `completed`, `cancelled`, `output_failed` (worst of the tracks) |
+| `run_status` | string | `completed`, `cancelled`, `output_failed`, `timed_out` (worst of the tracks, in that order) |
 | `tracks` | array | `{number, status, flac_ok, database_match, file}` per ripped track; `status` is the rip log's track status |
 | `steps` | array | `{name, outcome, detail, files}`; `outcome` is `done`, `skipped`, `needs_choice` or `failed` |
 | `requests` | array | `{host, purpose}` for each network request sent: a plain host name, never an address or the contact |

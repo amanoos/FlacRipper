@@ -30,7 +30,7 @@ impl TrackEntry {
         if self.flac_ok {
             "passed"
         } else if self.file.ends_with(".pcm.partial") {
-            "not run (the rip was cancelled)"
+            "not run (the track did not finish)"
         } else {
             "FAILED"
         }
@@ -150,11 +150,18 @@ impl DiscSummary {
         }
     }
 
-    /// A sentence for a run that was stopped by the user; `None` for any other run.
+    /// A sentence for a run that was stopped, by the user or by its time limit; `None` for any
+    /// other run.
     pub fn run_text(&self) -> Option<&'static str> {
-        (self.run_status == "cancelled").then_some(
-            "Cancelled by you. The rip stopped before it finished; unfinished files are marked partial.",
-        )
+        match self.run_status.as_str() {
+            "cancelled" => Some(
+                "Cancelled by you. The rip stopped before it finished; unfinished files are marked partial.",
+            ),
+            "timed_out" => Some(
+                "At least one track took too long and was given up on; the rip went on with the next track where it could. Unfinished files are marked partial.",
+            ),
+            _ => None,
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -231,7 +238,7 @@ pub fn parse_summary(text: &str) -> Result<DiscSummary, SummaryError> {
     if s.generated_utc.trim().is_empty() || s.drive.trim().is_empty() || s.note.trim().is_empty() {
         return invalid("generated_utc, drive and note need text");
     }
-    if !["completed", "cancelled", "output_failed"].contains(&s.run_status.as_str()) {
+    if !["completed", "cancelled", "timed_out", "output_failed"].contains(&s.run_status.as_str()) {
         return invalid(format!("unknown run status {}", s.run_status));
     }
     let mut last = 0u8;

@@ -244,6 +244,25 @@ fn a_cancelled_run_is_marked_partial_and_still_validates() {
 }
 
 #[test]
+fn a_track_given_up_on_for_time_is_marked_partial_says_why_and_still_validates() {
+    let mut result = clean_result();
+    result.stopped = Some(Stop::TimedOut);
+    result.counts = Counts {
+        expected: 100,
+        verified_clean: 40,
+        ..Counts::default()
+    };
+    result.bytes_written = 40 * 2352;
+    let log = log_for(&result, OffsetApplied::none());
+    assert_eq!(log.run_status, "timed_out");
+    assert_eq!(log.result.status, "incomplete");
+    assert!(log.stop_reason.as_deref().unwrap().contains("time"));
+    assert!(log.notes.iter().any(|n| n.contains("partial")));
+    assert_eq!(validate_rip_log_json(&json_of(&log)), Ok(()));
+    assert!(render_rip_markdown(&log).contains("timed_out"));
+}
+
+#[test]
 fn a_user_supplied_offset_is_recorded_as_unvalidated() {
     let log = log_for(&clean_result(), OffsetApplied::user_supplied(6));
     assert_eq!(log.offset.samples, 6);

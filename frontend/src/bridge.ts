@@ -195,9 +195,9 @@ export interface FinishedEvent {
   event: "finished";
   state: string;
   state_text: string;
-  /** `completed`, `cancelled` or `output_failed`, as the engine reports it. */
+  /** `completed`, `cancelled`, `timed_out` or `output_failed`, as the engine reports it. */
   run_status: string;
-  /** The engine's sentence for a cancelled run; null otherwise. */
+  /** The engine's sentence for a cancelled or timed-out run; null otherwise. */
   run_text: string | null;
   exit_code: number;
   summary_path: string | null;
@@ -210,6 +210,12 @@ export interface FinishedEvent {
   note: string;
   /** What each finished track took; absent from an engine that does not measure it. */
   activity?: ActivityReport;
+  /**
+   * The tracks that did not come out, each with the engine's reason (given up on for time,
+   * sectors that could not be read, a FLAC file that failed its check, never started because the
+   * disc's time ran out). Empty when every track came out; absent from an older engine.
+   */
+  failed_tracks?: Array<{ number: number; reason: string }>;
 }
 
 export interface StoppedEvent {
