@@ -28,7 +28,7 @@ Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
   - Verify: `auto_cmd` and CLI tests.
   - Depends on: T2. Files: `crates/app-core/src/auto_cmd.rs`, `crates/discovery-app/src/main.rs`, `crates/discovery-app/tests/cli.rs`.
 
-- [ ] **T6. Docs and hand check** (S)
+- [x] **T6. Docs and hand check** (S)
   - Accept: `README.md`, `desktop/package/README.txt`, `docs/workflow.md`, `docs/musicbrainz.md` and an acceptance note describe the field and the flag; spec success criteria 1-7 checked one by one; spec marked implemented.
   - Verify: hand run in the window with a real disc (your go-ahead for its one request).
   - Depends on: T3, T4, T5. Files: `README.md`, `desktop/package/README.txt`, `docs/`, `SPEC-release-url.md`.

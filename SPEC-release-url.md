@@ -1,6 +1,6 @@
 # Spec Delta: Name a disc from a MusicBrainz release address
 
-Status: approved (2026-12-17)
+Status: implemented (2026-12-17)
 
 **Changes:** `SPEC-musicbrainz.md` (Behavior 2 to 4) and the window's names step in `SPEC-desktop-ui.md`. Everything not listed here is inherited, including `SPEC-lookup-fallback.md`.
 
@@ -61,3 +61,6 @@ A release with several discs of the same track count gives the first such disc, 
 2. The window and `auto --release`; `musicbrainz-lookup` unchanged.
 3. The pasted release is shown first and kept only on **Use this release**.
 4. The address field is shown in every names step.
+
+## Found while building
+A disc with a data track has no MusicBrainz ID in this tool, and such a disc is the one most likely to need this feature. A named release is therefore checked against the disc's audio tracks only (`musicbrainz_cmd::disc_for_release`); the disc ID is empty and nothing that needs it is looked for. Found by the hand check.

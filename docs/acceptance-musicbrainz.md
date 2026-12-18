@@ -54,4 +54,9 @@ Spec `SPEC-release-url.md`, success criteria one by one. Checked by tests (no li
 6. **Confirmation:** `a_release_lookup_is_refused_unless_confirmed_and_given_a_sensible_text`.
 7. **Test, Lint, Page:** green at the last commit of the branch (see the pull request for CI).
 
-**Not demonstrated:** the one live request, made from the window with a real disc and a release the owner picks. It needs the owner's go-ahead; until it is made the real service's answer for a release looked up this way has not been seen (the parser is the one already checked against a real answer for the disc lookup, with the same `inc` list).
+**Hand check in the window (2026-12-17, owner's go-ahead for each request).** A real enhanced CD (12 audio tracks plus data track 13, so its own lookup fails) was in the drive; the window ran with a settings file of its own and no contact of the owner's (the project page is sent).
+1. First, **Look up this release** stopped without sending anything: the disc has a data track, so no disc ID, and the release path wanted one. Fixed: a named release is checked against the audio tracks only (`disc_for_release`).
+2. One request for release `ce07f7e5-...`: MusicBrainz answered, the release has one 11-track disc, the disc has 12 audio tracks, so it was refused and nothing was saved. The message was worded as a bad answer shape; it now reads "that release does not fit this disc: this disc has 12 tracks, but its disc has 11 tracks".
+3. One request for release `4a8cc19e-...`: answered with one 12-track disc ("Backstreet Boys", 1998); the window listed it, marked approximate, and kept nothing; `musicbrainz-release-4a8cc19e-....json` was saved and no album file existed.
+4. **Use this release**: `album-<tag>.json` was written (12 titles, release and release-group IDs, curly apostrophes intact); no new saved answer appeared, so it sent nothing.
+Criterion 7 is met. Not demonstrated: the rip itself from this file (the owner did not ask for one), and the cover lookup after choosing.
