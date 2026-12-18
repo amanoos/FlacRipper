@@ -40,6 +40,12 @@ const fromCtdb = {
   release_id: null as unknown as string,
 };
 
+/** The release a pasted address names. */
+const pasted = {
+  ...candidates[0]!, approximate: true, title: "Pasted", release_id: "a0bb2d20-1b46-490f-8a17-d823603fa36a",
+  from: "MusicBrainz (by address)",
+};
+
 /** A fake engine: answers each request by type, and keeps what was asked. */
 function engine(
   contactSet: boolean,
@@ -47,6 +53,7 @@ function engine(
   list: typeof candidates = candidates,
   found: typeof candidates = candidates,
   keepNames = false,
+  releaseError?: string,
 ) {
   const asked: Array<Record<string, unknown>> = [];
   const bridge: Bridge = new Bridge({
@@ -71,6 +78,11 @@ function engine(
         lookup: { candidates: list, notes: [], keep_names: keepNames },
         lookup_more: { candidates: [fromCtdb] },
         search_names: { candidates: found },
+        lookup_release: { candidates: [pasted], notes: [] },
+        choose_release: {
+          album_path: "D:\\Rips\\album.json", title: "Pasted", artist: "Band", date: null,
+          tracks: [{ number: 1, title: "Pasted One" }], note: "A draft, not checked against the disc.",
+        },
         choose_found: {
           album_path: "D:\\Rips\\album.json", title: "Found", artist: "Band", date: null,
           tracks: [{ number: 1, title: "Found One" }], note: "A draft, not checked against the disc.",
@@ -85,7 +97,9 @@ function engine(
       const reply =
         type === "lookup" && lookupError
           ? { v: 1, id: req["id"], ok: false, error: lookupError }
-          : type in table
+          : type === "lookup_release" && releaseError
+            ? { v: 1, id: req["id"], ok: false, error: releaseError }
+            : type in table
             ? result(table[type])
             : { v: 1, id: req["id"], ok: false, error: "unknown" };
       queueMicrotask(() => bridge.receive(JSON.stringify(reply)));
@@ -216,6 +230,77 @@ describe("the page flow", () => {
     await flush();
     expect(asked.filter((r) => r["type"] === "lookup")).toHaveLength(1);
     expect(document.getElementById("names")!.textContent).toContain("Look up names online");
+  });
+
+  // ---- a release named by its address ----
+
+  const pasteAddress = async (text: string) => {
+    const input = document.getElementById("release-address-text") as HTMLInputElement;
+    input.value = text;
+    input.form!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+  };
+  const address = "https://musicbrainz.org/release/a0bb2d20-1b46-490f-8a17-d823603fa36a";
+
+  it("offers the address field in every names step and sends nothing until it is used", async () => {
+    for (const setup of [
+      engine(true),
+      engine(true, undefined, []),
+      engine(true, "MusicBrainz did not answer"),
+      engine(true, undefined, [{ ...candidates[0]!, approximate: true }, candidates[0]!]),
+    ]) {
+      page();
+      await start(setup.bridge);
+      await flush();
+      expect(document.getElementById("release-address-text"), JSON.stringify(setup.asked.map((r) => r["type"]))).not.toBeNull();
+      expect(setup.asked.some((r) => r["type"] === "lookup_release")).toBe(false);
+    }
+  });
+
+  it("sends the pasted text, trimmed and confirmed, and shows the release without keeping it", async () => {
+    const { bridge, asked } = engine(true, undefined, []);
+    await start(bridge);
+    await flush();
+    await pasteAddress(`  ${address}  `);
+    expect(asked.find((r) => r["type"] === "lookup_release")).toMatchObject({
+      drive: "G", text: address, confirmed: true,
+    });
+    const box = document.getElementById("names")!;
+    expect(box.textContent).toContain("Band - Pasted");
+    expect(box.textContent).toContain("MusicBrainz (by address)");
+    expect(box.textContent).toContain("check that it is this disc");
+    expect(asked.some((r) => r["type"] === "choose_release" || r["type"] === "choose_names")).toBe(false);
+    expect(document.getElementById("release-address-text")).not.toBeNull();
+  });
+
+  it("keeps the release only when Use this release is pressed, and shows its names", async () => {
+    const { bridge, asked } = engine(true, undefined, []);
+    await start(bridge);
+    await flush();
+    await pasteAddress(address);
+    click("Use this release");
+    await flush();
+    expect(asked.find((r) => r["type"] === "choose_release")).toMatchObject({
+      drive: "G", release_id: pasted.release_id,
+    });
+    expect(asked.some((r) => r["type"] === "choose_names")).toBe(false);
+    expect(document.getElementById("names")!.textContent).toContain("Pasted One");
+  });
+
+  it("sends nothing for an empty address, and shows a refusal as a message", async () => {
+    const empty = engine(true);
+    await start(empty.bridge);
+    await flush();
+    await pasteAddress("   ");
+    expect(empty.asked.some((r) => r["type"] === "lookup_release")).toBe(false);
+
+    page();
+    const { bridge } = engine(true, undefined, candidates, candidates, false, "that is a group of releases; open one release and copy its address");
+    await start(bridge);
+    await flush();
+    await pasteAddress("https://musicbrainz.org/release-group/x");
+    expect(document.getElementById("status")!.textContent).toContain("group of releases");
+    expect(document.getElementById("names")!.textContent).not.toContain("Pasted");
   });
 
   // ---- the search by album name, for a disc the lookup found nothing for ----
@@ -388,7 +473,7 @@ describe("the page flow", () => {
     const { bridge, asked } = engine(true);
     await start(bridge);
     await flush();
-    (document.querySelector("form") as HTMLFormElement).dispatchEvent(new Event("submit", { cancelable: true }));
+    (document.querySelector("#settings form") as HTMLFormElement).dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     const set = asked.find((r) => r["type"] === "set_settings")!;
     expect(set).toMatchObject({ out_dir: "D:\\Rips", contact: "Me, https://example.org" });

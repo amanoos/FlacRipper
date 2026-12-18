@@ -39,6 +39,7 @@ import {
   renderStopped,
 } from "./screens/rip";
 import {
+  appendReleaseForm,
   appendSearchForm,
   appendTryOtherSources,
   renderCandidates,
@@ -73,6 +74,15 @@ export async function start(bridge: Bridge): Promise<void> {
     (() => {
       const made = document.createElement("div");
       made.id = "cover-lookup";
+      namesBox.insertAdjacentElement("afterend", made);
+      return made;
+    })();
+  // The release address field sits under the names too, and outlives what the names box shows.
+  const releaseBox =
+    document.getElementById("release-lookup") ??
+    (() => {
+      const made = document.createElement("div");
+      made.id = "release-lookup";
       namesBox.insertAdjacentElement("afterend", made);
       return made;
     })();
@@ -166,6 +176,50 @@ export async function start(bridge: Bridge): Promise<void> {
       say(message(e));
       offerLookup(letter);
       appendSearchForm(namesBox, (text) => void search(letter, text));
+    } finally {
+      if (mine === discGeneration) showReleaseForm(letter);
+    }
+  }
+
+  function showReleaseForm(letter: string): void {
+    appendReleaseForm(releaseBox, (text) => void lookupRelease(letter, text));
+  }
+
+  /**
+   * A release the person named by its address. Pressing the button is the confirmation for the
+   * one request. The release is shown, not kept: Use this release keeps it, and sends nothing.
+   */
+  async function lookupRelease(letter: string, text: string): Promise<void> {
+    const mine = discGeneration;
+    say("Asking MusicBrainz for that release ...");
+    try {
+      const { candidates } = await bridge.request<{ candidates: CandidateView[] }>(
+        "lookup_release",
+        { drive: letter, text, confirmed: true },
+      );
+      if (mine !== discGeneration) return;
+      renderCandidates(namesBox, candidates, (_, chosen) => void chooseRelease(letter, chosen));
+      say("MusicBrainz answered. Check the release, then press Use this release.");
+    } catch (e) {
+      if (mine !== discGeneration) return;
+      say(message(e));
+    }
+  }
+
+  async function chooseRelease(letter: string, release: CandidateView): Promise<void> {
+    const mine = discGeneration;
+    try {
+      const chosen = await bridge.request<ChosenView>("choose_release", {
+        drive: letter,
+        release_id: release.release_id,
+      });
+      if (mine !== discGeneration) return;
+      renderChosen(namesBox, chosen);
+      say("Names kept as a draft for the rip.");
+      void fetchCover(letter);
+    } catch (e) {
+      if (mine !== discGeneration) return;
+      say(message(e));
     }
   }
 
@@ -579,6 +633,7 @@ export async function start(bridge: Bridge): Promise<void> {
     say(`Reading the disc in ${letter}: ...`);
     discBox.replaceChildren();
     namesBox.replaceChildren();
+    releaseBox.replaceChildren();
     coverBox.replaceChildren();
     ripBox.replaceChildren();
     estimateBox.textContent = "";
@@ -694,6 +749,7 @@ export async function start(bridge: Bridge): Promise<void> {
     }
     // What was on screen belonged to the disc that has just left.
     namesBox.replaceChildren();
+    releaseBox.replaceChildren();
     coverBox.replaceChildren();
     ripBox.replaceChildren();
     resultBox.replaceChildren();

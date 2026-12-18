@@ -18,7 +18,7 @@ Spec: `SPEC-release-url.md` · Plan: `tasks/plan-release-url.md`.
   - Verify: Test (`ipc` fake backend and real-backend plan).
   - Depends on: T2. Files: `crates/app-core/src/ipc.rs`, `docs/ipc-protocol.md`.
 
-- [ ] **T4. Page: the address field** (M)
+- [x] **T4. Page: the address field** (M)
   - Accept: "MusicBrainz release address" and **Look up this release** appear in every names step (with candidates, none, or after an error), with a note saying what is sent; the result is one candidate "From MusicBrainz (by address)", marked approximate, not kept by itself; **Use this release** calls `choose_release` and shows the names and the cover step as other picks do; refusals are shown.
   - Verify: Page (page tests for each state).
   - Depends on: T3. Files: `frontend/src/app.ts`, `frontend/src/bridge.ts`, `frontend/src/screens/names.ts`, `frontend/tests/`.

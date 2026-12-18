@@ -94,8 +94,10 @@ export function renderCandidates(
     item.append(el("div", `From ${c.from}`, { class: "note" }));
     if (c.labels.length > 0) item.append(el("div", c.labels.join(", "), { class: "note" }));
     if (c.approximate) {
-      const why =
-        c.source === "musicbrainz"
+      const named = c.from.endsWith("(by address)");
+      const why = named
+        ? "You named this release by its address: check that it is this disc."
+        : c.source === "musicbrainz"
           ? "This is an approximate match: no medium carries this disc's ID."
           : "This is an approximate match from another source: check that it is this disc.";
       item.append(el("div", why, { class: "warning" }));
@@ -153,6 +155,38 @@ export function appendSearchForm(into: HTMLElement, onSearch: (text: string) => 
     if (text !== "") onSearch(text);
   });
   into.append(form);
+}
+
+/**
+ * The release address field, shown in every names step. Pressing the button is the person's
+ * go-ahead for the one request it names; only the release's ID is taken from what was pasted.
+ */
+export function appendReleaseForm(into: HTMLElement, onLookup: (text: string) => void): void {
+  const form = el("form", undefined, { class: "name-search" });
+  const input = el("input", undefined, {
+    id: "release-address-text",
+    type: "text",
+    name: "release",
+    autocomplete: "off",
+    maxlength: "300",
+    placeholder: "https://musicbrainz.org/release/...",
+  });
+  form.append(
+    el("label", "MusicBrainz release address", { for: "release-address-text" }),
+    input,
+    el(
+      "p",
+      "Found the right release on musicbrainz.org? Paste its address (or just its ID). Pressing the button sends one request to musicbrainz.org for that release, built from its ID alone: nothing else you pasted and nothing about the disc is sent. Using the release sends nothing more.",
+      { class: "note" },
+    ),
+    el("button", "Look up this release", { type: "submit", class: "primary" }),
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (text !== "") onLookup(text);
+  });
+  into.replaceChildren(form);
 }
 
 export function renderChosen(into: HTMLElement, chosen: ChosenView): void {
