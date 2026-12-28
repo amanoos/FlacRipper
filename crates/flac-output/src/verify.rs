@@ -43,7 +43,7 @@ pub fn decode_pcm(flac: &Path) -> Result<Vec<u8>, FlacError> {
     Ok(pcm)
 }
 
-fn read(flac: &Path) -> Result<Vec<u8>, FlacError> {
+pub(crate) fn read(flac: &Path) -> Result<Vec<u8>, FlacError> {
     std::fs::read(flac).map_err(|e| FlacError::io(format!("cannot read {}", flac.display()), e))
 }
 
