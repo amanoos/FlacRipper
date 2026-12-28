@@ -37,7 +37,7 @@ Spec: `SPEC-enhanced-flac.md`. Checked 2026-12-27 on the owner's Windows 11 PC, 
 - **Windows' own FLAC decoder** opened and played two processed tracks (muted) with the right lengths and no error.
 
 ## Not demonstrated, and known gaps
-- **Listening was one person's judgement.** The owner listened to Warm and Detail on 2026-12-28 and kept both as they are (Checkpoint C); it was not a blind test. A later change to them changes the audio of later exports, and the configuration hash with it.
+- **Listening was one person's judgement.** The owner listened to Warm and Detail on 2026-12-28 and kept both as they are (Checkpoint C); how they compared was not recorded. A later change to them changes the audio of later exports, and the configuration hash with it.
 - A program that is killed or closed during an export cannot clean up: its `.partial` folder stays until the next export to the same place. It is never taken for a finished one.
 - The screen was not tried with a screen reader.
 - Peaks between samples (true peak) are not measured; a converter can go slightly above the -1.0 dBFS ceiling.
