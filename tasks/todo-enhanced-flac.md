@@ -21,7 +21,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
   - Acceptance: every refusal in the spec, and a path that is too long, is reported before anything is written, including a destination that reaches the source through a junction; cancel and an injected failure at each stage leave no final or partial folder and unchanged sources (SC7); overwrite replaces only a folder with this tool's manifest and puts the old one back if the swap fails; a gap in track numbers is accepted and reported.
   - Verify: `cargo test -p enhance`.
   - Depends on: T3.
-- [ ] **T5. `discovery enhance`** (M, new `app-core/src/enhance_cmd.rs`, `events.rs`, `portable.rs`, `discovery-app/src/main.rs`, `tests/cli.rs`)
+- [x] **T5. `discovery enhance`** (done 2026-12-27; Reference export of a real 12-track album in 1 minute, originals unchanged; M, new `app-core/src/enhance_cmd.rs`, `events.rs`, `portable.rs`, `discovery-app/src/main.rs`, `tests/cli.rs`)
   - Acceptance: `--list-profiles` shows built-in and own profiles, and an invalid one with its error; `--album` with `--profile`, `--bits`, `--out` and `--overwrite` exports and prints what was done and where; Ctrl+C stops cleanly; a profile that needs processing is refused as "not available yet" until T8, never exported unprocessed.
   - Verify: `cargo test -p app-core -p discovery-app`; Reference export of one real album.
   - Depends on: T4.

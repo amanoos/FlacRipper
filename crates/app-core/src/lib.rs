@@ -10,6 +10,7 @@ pub mod cover_view;
 pub mod ctdb_cmd;
 pub mod cue_cmd;
 pub mod encode_cmd;
+pub mod enhance_cmd;
 pub mod estimate;
 pub mod eta_cmd;
 pub mod events;

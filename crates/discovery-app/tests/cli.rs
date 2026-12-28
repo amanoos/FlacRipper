@@ -1126,3 +1126,78 @@ fn a_release_without_online_is_refused() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--online"));
 }
+
+/// A folder with one ripped track, made by the tool's own encoder and writer.
+fn ripped_disc(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("cli-enhance-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let album = root.join("Rips").join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(root.join("t.pcm"), vec![9u8; 4 * 2000]).unwrap();
+    let options = flac_output::EncodeOptions {
+        tags: vec![("TRACKNUMBER".into(), "1".into())],
+        ..Default::default()
+    };
+    flac_output::encode_and_verify(&root.join("t.pcm"), &album.join("01 - A.flac"), &options)
+        .unwrap();
+    (root, album)
+}
+
+#[test]
+fn enhance_makes_a_copy_under_the_output_folder_and_refuses_to_replace_it() {
+    let (root, album) = ripped_disc("copy");
+    let original = std::fs::read(album.join("01 - A.flac")).unwrap();
+    let run = |extra: &[&str]| {
+        discovery()
+            .args(["enhance", "--profile", "reference", "--album"])
+            .arg(&album)
+            .arg("--out")
+            .arg(root.join("Rips"))
+            .args(extra)
+            .output()
+            .expect("run discovery")
+    };
+    let out = run(&[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(text.contains("Exported 1 track(s)") && text.contains("24 bits"));
+    assert!(text.contains("add no detail"), "{text}");
+    let copy = root.join("Rips/Enhanced/Artist/Album [reference]/01 - A.flac");
+    assert_eq!(flac_output::read_info(&copy).unwrap().bits_per_sample, 24);
+
+    let again = run(&["--bits", "16"]);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
+    assert!(run(&["--bits", "16", "--overwrite"]).status.success());
+    assert_eq!(flac_output::read_info(&copy).unwrap().bits_per_sample, 16);
+    assert_eq!(
+        std::fs::read(album.join("01 - A.flac")).unwrap(),
+        original,
+        "the original is not touched"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn enhance_lists_profiles_and_explains_a_wrong_one() {
+    let out = discovery()
+        .args(["enhance", "--list-profiles"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for id in ["reference", "warm", "detail", "sound-profiles"] {
+        assert!(text.contains(id), "{text}");
+    }
+    let out = discovery()
+        .args(["enhance", "--album", ".", "--profile", "nope"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no sound profile"));
+    let out = discovery()
+        .args(["enhance", "--profile", "warm"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "an album is needed");
+}

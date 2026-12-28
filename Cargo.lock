@@ -79,6 +79,7 @@ dependencies = [
  "cue",
  "drive-characterization",
  "drive-discovery",
+ "enhance",
  "flac-output",
  "metadata",
  "mmc-transport",
@@ -611,6 +612,7 @@ dependencies = [
  "clap",
  "cover-art",
  "drive-characterization",
+ "flac-output",
  "serde_json",
 ]
 
