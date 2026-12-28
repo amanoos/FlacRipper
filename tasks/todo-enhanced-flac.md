@@ -41,7 +41,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
   - Verify: `cargo test --workspace`; time a real album of about 60 minutes in a release build (SC8).
   - Depends on: T5, T7.
 
-**Checkpoint C: review with the owner (listen to Warm and Detail against the original, adjust the presets)**
+**Checkpoint C: review with the owner (listen to Warm and Detail against the original, adjust the presets): OPEN**
 
 - [x] **T9. IPC for export** (done 2026-12-27; M, `app-core/src/{ipc,jobs}.rs`, new `album_list.rs`, `docs/ipc-protocol.md`)
   - Acceptance: albums are listed by id, newest rip first, without `Enhanced\`, `.partial` folders or files with `DSP_` tags; unknown ids, unknown keys and bad values are refused, and no request carries a path; export and rip refuse to run together with wording that fits both; events arrive in order and end in exactly one `export_finished` or `export_stopped`; the PCM matches the command line's (SC9).
@@ -54,7 +54,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
 
 **Checkpoint D**
 
-- [ ] **T11. Docs and hand check** (M, new `docs/enhanced-flac.md`, new `docs/acceptance-enhanced-flac.md`, `README.md`, `desktop/package/README.txt`, `SPEC.md`)
+- [x] **T11. Docs and hand check** (done 2026-12-27, except listening by a person, see Checkpoint C; M, new `docs/enhanced-flac.md`, new `docs/acceptance-enhanced-flac.md`, `README.md`, `desktop/package/README.txt`, `SPEC.md`)
   - Acceptance: profile format, output layout, tags and limits documented; a real album exported from the window with Reference and Warm, played in a normal player, originals' hashes unchanged, results and timing recorded; `Cargo.lock` shows no new third-party crate (SC10); spec marked implemented and added to the module map.
   - Verify: full checks plus the hand check.
   - Depends on: T10.

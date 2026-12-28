@@ -51,6 +51,16 @@ How to use it
      the reading time, read speed, FLAC and check time, re-reads, and how small the FLAC file
      is next to the audio, with a total row.
 
+A processed copy (optional)
+  "Export with a sound profile", further down in the window, makes a second copy of a disc you
+  have ripped with its sound changed a little (gain and equaliser). Choose the album, the sound
+  profile and 24 or 16 bits per sample, and press Export. The copy goes to the Enhanced folder in
+  your output folder, and its tags say that it was processed. Your ripped files are only read,
+  never changed, and nothing is sent over the network. 24 bits keep the precision of the
+  processing; they add no detail that was not on the CD.
+  Reference changes nothing, Warm lifts the bass a little, Detail lifts the treble a little.
+  Your own profiles are .json files in a folder named sound-profiles in this folder.
+
 What "secure" means
   Every sector was read at least twice, with the drive's cache flushed between the reads, and
   the reads matched. It does not mean the audio is guaranteed accurate, and a missing database

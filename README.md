@@ -41,12 +41,17 @@ There are two programs, built from the same engine:
 4. Press **Rip this disc**. If it would still need to fetch the cover it asks first, the same way. You can switch the cover, the CUE sheet and the sub-channel scan (pre-gaps and ISRCs) on or off.
 5. Watch the progress; **Cancel** stops at the next safe point and marks anything unfinished as partial. A track that cannot be read is given up on after 30 minutes and the rip goes on with the next one (a whole disc is given 10 hours); the result screen lists the tracks that failed and why. The result screen lists every track, where the files are, and what was and was not checked, followed by a rip activity report: for each track its length, how long reading took, the read speed (as a CD multiple), how long the FLAC file and its check took, the number of re-reads, and the FLAC file's size next to the audio it holds, with a total row.
 
+### A processed copy
+
+**Export with a sound profile**, further down in the window, makes a second copy of a disc you have ripped with its sound changed: a little gain and equalising, from one of three built-in profiles or your own. The copy goes to an `Enhanced` folder of its own, in 24 or 16 bits, and its tags say that it was processed. The ripped files are only read, never changed. 24 bits keep the precision of the processing; they add no detail that was not on the CD. See `docs/enhanced-flac.md`.
+
 ### The command line
 
 ```
 discovery.exe auto --drive G: --dry-run
 discovery.exe auto --drive G: --out D:\Rips --online
 discovery.exe eta --drive G:
+discovery.exe enhance --album "D:\Rips\Artist\1999 - Album" --profile warm
 ```
 
 `--dry-run` reads only the table of contents and prints the plan. `auto` without `--online` never touches the network; names then come from `--metadata FILE` or `--cd-text`, and with neither the files get plain `trackNN` names. `--release ADDRESS` (with `--online`) names the disc from one MusicBrainz release you picked yourself. It stops at the first thing that needs you (several MusicBrainz candidates, names from CTDB, output that already exists) and exits with a code that says so. See `docs/workflow.md`.
@@ -143,6 +148,7 @@ In the window: one MusicBrainz lookup goes out by itself when a disc is loaded, 
 - `docs/acceptance-<module>.md`: what was run, on what, and what was not shown.
 - `docs/prd-17-decisions.md`: what the evidence says about the PRD's open drive questions (offset, cache, C2, Accurate Stream, and so on).
 - `docs/rip-log-schema.md`, `docs/drive-capability-report-schema.md`, `docs/disc-summary-schema.md`, `docs/ipc-protocol.md`: the file formats and the window's protocol.
+- `docs/enhanced-flac.md`: the processed copy, its tags and the sound profile format.
 - `docs/workflow.md`, `docs/desktop-ui.md`, `docs/drive-profile.md`, `docs/cue-sheet.md`, `docs/cover-art.md`, `docs/eta.md`: how the main parts behave.
 
 ## Limits worth knowing

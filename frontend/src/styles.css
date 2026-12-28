@@ -313,5 +313,6 @@ fieldset { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
 #export-album { width: 100%; }
 .path { overflow-wrap: anywhere; }
 #export > div + div:not(:empty) { margin-top: 24px; }
+#export .tracks { margin-top: 16px; }
 #export h3:focus { outline: none; }
 #export details + button { margin-top: 14px; }

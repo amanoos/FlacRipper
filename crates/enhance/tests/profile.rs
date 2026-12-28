@@ -311,3 +311,14 @@ fn own_profiles_are_listed_after_the_built_in_ones_and_bad_ones_with_the_reason(
         assert!(result.contains(want), "{file}: {result}");
     }
 }
+
+#[test]
+fn the_example_in_the_document_can_be_used_as_it_is() {
+    let doc = include_str!("../../../docs/enhanced-flac.md");
+    let example = doc.split("```json").nth(1).unwrap();
+    let p = Profile::parse(example.split("```").next().unwrap()).unwrap();
+    assert_eq!((p.id.as_str(), p.eq.len()), ("less-bass", 2));
+    for built_in in built_in_profiles() {
+        assert!(doc.contains(&format!("| `{}` |", built_in.id)));
+    }
+}

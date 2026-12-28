@@ -1,6 +1,6 @@
 # Spec: Enhanced FLAC export, V1
 
-Status: approved 2026-12-27, including the recommendation on each of the five questions below; not yet implemented
+Status: approved 2026-12-27, including the recommendation on each of the five questions below; implemented 2026-12-27 (`docs/acceptance-enhanced-flac.md`). Open: the owner's listening review of Warm and Detail
 
 Source: "Product Requirements & Technical Specifications: Rust-Based CD Ripping & Audiophile DSP Application", v1.0, 2026-12-27 (called "the PRD" below; section and FR numbers are its own). This spec covers only its Workflow C (§4.4, §11) and the parts of §9, §13 and §17 that workflow needs. It extends the existing ripper; where the PRD and the existing code disagree, this spec says which wins.
 
@@ -77,7 +77,7 @@ Decode, 32-bit float samples, input gain, EQ bands in file order (64-bit coeffic
 - Folder: `<output folder>\Enhanced\<album path> [<profile id>]`, with the source's file names.
 - Cover image files and the CUE sheet are copied (the sheet describes the disc layout and holds no rip status, and names and lengths are unchanged). Rip logs stay with the original.
 - Everything is written into `<folder>.partial` and renamed only when every track has been encoded, decoded back and matched against the rendered PCM, and the manifest is written. A cancelled or failed export never leaves the final folder.
-- An existing destination is refused unless overwrite is chosen, and only a folder holding this tool's manifest is ever replaced: the old one is moved aside, the new one renamed into place, then the old one deleted.
+- An existing destination is refused unless overwrite is chosen, and only a folder holding this tool's manifest, and no file the export did not put there (added while building, so that a person's own files are never deleted; files Windows makes by itself do not count), is ever replaced: the old one is moved aside, the new one renamed into place, then the old one deleted.
 - Refused: a destination equal to, inside or containing the source (compared after resolving the real paths); a source already carrying `DSP_` tags; a file without a track number, or two with the same one.
 
 ### Tags and record
