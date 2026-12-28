@@ -6,7 +6,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
   - Acceptance: a 24-bit and a 16-bit file written by `flac-codec` decode in `rusty_flac` to the exact samples written, including full scale, noise and a last short block; every comment (repeated and unknown fields too) and every picture (type, description, bytes) is read back; samples are streamed in blocks; existing `flac-output` tests pass unedited.
   - Verify: `cargo test -p flac-output`.
   - Depends on: none. **Stop and report if the libraries disagree.**
-- [ ] **T2. Sound profiles** (M, new crate `enhance`: `Cargo.toml`, `src/lib.rs`, `src/profile.rs`, `tests/profile.rs`)
+- [x] **T2. Sound profiles** (done 2026-12-27; M, new crate `enhance`: `Cargo.toml`, `src/lib.rs`, `src/profile.rs`, `tests/profile.rs`)
   - Acceptance: Reference, Warm and Detail load with the spec's values; unknown keys, wrong types, out-of-range values, an 11th band and a built-in id are refused with the field named; a profile that changes nothing is recognised as neutral; the configuration hash ignores key order and spacing and changes with any value, bit depth or ceiling.
   - Verify: `cargo test -p enhance`.
   - Depends on: none.

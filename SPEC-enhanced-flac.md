@@ -57,7 +57,7 @@ JSON, one file per profile, read strictly (unknown keys, wrong types and out-of-
 }
 ```
 
-- Filter types (PRD §9.2): `peaking`, `low_shelf`, `high_shelf`, `low_pass`, `high_pass`, `notch`, `band_pass`, using the RBJ Audio EQ Cookbook equations.
+- Filter types (PRD §9.2): `peaking`, `low_shelf`, `high_shelf`, `low_pass`, `high_pass`, `notch`, `band_pass`, using the RBJ Audio EQ Cookbook equations. The last four have no gain: `gain_db` is left out, and a value other than 0 is refused.
 - Limits: at most 10 bands; frequency 20 to 20000 Hz; band gain -12 to +12 dB; Q 0.1 to 10; input and output gain -24 to +12 dB.
 - Built in: **Reference** (no processing), **Warm** (above: the EQ and input gain of the PRD's Appendix A, without its saturation and limiter) and **Detail** (peaking 3000 Hz +1.0 dB Q 0.8; high shelf 9000 Hz +1.5 dB Q 0.7). The values of the last two are starting points to tune by ear.
 - A profile that changes nothing (no band with gain or filtering, 0 dB gains) behaves exactly like Reference. They are called *sound profiles* in the program, because it already has drive profiles.
@@ -69,7 +69,7 @@ Decode, 32-bit float samples, input gain, EQ bands in file order (64-bit coeffic
 - **Track joins.** Tracks are processed in track number order; filter and dither state carry from one track into the next, so gapless albums get no click. State resets at the start of the disc and at a gap in the track numbers (a track the rip gave up on); the gap is reported and the rest is exported.
 - **Length.** Every output track has exactly as many sample frames as its source.
 - **Clipping protection.** A first pass renders the whole album and measures the highest sample peak. If it is above -1.0 dBFS, one attenuation is applied to **all** tracks so it lands on -1.0 dBFS; it is reported and recorded. It never turns audio up. The ceiling is applied before dither, so the written samples may pass it by up to 2 steps of the output depth. This limits sample peaks only; peaks between samples (true peak) are not measured in V1.
-- **Dither.** TPDF at the output bit depth whenever samples were changed. The random seed is derived from the SHA-256 of the disc's source PCM taken as one continuous stream and the configuration hash (profile, bit depth, ceiling and dither). The same audio and settings therefore give the same PCM, however the audio is split into tracks and whatever its tags say.
+- **Dither.** TPDF at the output bit depth whenever samples were changed. The random seed is derived from the SHA-256 of the disc's source PCM taken as one continuous stream and the configuration hash (the profile's processing, bit depth, ceiling and dither; not its id or name). The same audio and settings therefore give the same PCM, however the audio is split into tracks and whatever its tags say.
 - **Reference.** No gain, no filters, no attenuation, no dither. 16-bit output has samples identical to the source; 24-bit output is the same values scaled by 256.
 
 ### Output
