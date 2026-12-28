@@ -1,6 +1,6 @@
 # Spec: Enhanced FLAC export, V1
 
-Status: approved 2026-12-27, including the recommendation on each of the five questions below; implemented 2026-12-27 (`docs/acceptance-enhanced-flac.md`). Open: the owner's listening review of Warm and Detail
+Status: approved 2026-12-27, including the recommendation on each of the five questions below; implemented 2026-12-27 (`docs/acceptance-enhanced-flac.md`). The owner listened to Warm and Detail and kept both as they are (2026-12-28)
 
 Source: "Product Requirements & Technical Specifications: Rust-Based CD Ripping & Audiophile DSP Application", v1.0, 2026-12-27 (called "the PRD" below; section and FR numbers are its own). This spec covers only its Workflow C (§4.4, §11) and the parts of §9, §13 and §17 that workflow needs. It extends the existing ripper; where the PRD and the existing code disagree, this spec says which wins.
 
@@ -59,7 +59,7 @@ JSON, one file per profile, read strictly (unknown keys, wrong types and out-of-
 
 - Filter types (PRD §9.2): `peaking`, `low_shelf`, `high_shelf`, `low_pass`, `high_pass`, `notch`, `band_pass`, using the RBJ Audio EQ Cookbook equations. The last four have no gain: `gain_db` is left out, and a value other than 0 is refused.
 - Limits: at most 10 bands; frequency 20 to 20000 Hz; band gain -12 to +12 dB; Q 0.1 to 10; input and output gain -24 to +12 dB.
-- Built in: **Reference** (no processing), **Warm** (above: the EQ and input gain of the PRD's Appendix A, without its saturation and limiter) and **Detail** (peaking 3000 Hz +1.0 dB Q 0.8; high shelf 9000 Hz +1.5 dB Q 0.7). The values of the last two are starting points to tune by ear.
+- Built in: **Reference** (no processing), **Warm** (above: the EQ and input gain of the PRD's Appendix A, without its saturation and limiter) and **Detail** (peaking 3000 Hz +1.0 dB Q 0.8; high shelf 9000 Hz +1.5 dB Q 0.7). The owner listened to the last two and kept these values (2026-12-28).
 - A profile that changes nothing (no band with gain or filtering, 0 dB gains) behaves exactly like Reference. They are called *sound profiles* in the program, because it already has drive profiles.
 - Your own profiles go in `sound-profiles\` beside the program. An invalid one is listed with its error, never silently skipped. A file cannot take a built-in id.
 

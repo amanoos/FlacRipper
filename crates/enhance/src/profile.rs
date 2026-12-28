@@ -274,7 +274,7 @@ fn band(filter: Filter, frequency_hz: f64, gain_db: f64, q: f64) -> Band {
     }
 }
 
-/// Reference, Warm and Detail. The last two are starting points to be tuned by ear.
+/// Reference, Warm and Detail. The owner approved the last two by ear (2026-12-28).
 pub fn built_in_profiles() -> Vec<Profile> {
     let profile = |id: &str, name: &str, input_gain_db, eq| Profile {
         schema_version: PROFILE_SCHEMA_VERSION,
