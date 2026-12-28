@@ -17,6 +17,8 @@ pub const DRIVES_FILE: &str = "drives.json";
 pub const WEB_VIEW_DATA_DIR: &str = "WebView2Data";
 /// The default output folder, beside the program.
 pub const RIPS_DIR: &str = "Rips";
+/// The person's own sound profiles for the export. Never made by the program.
+pub const SOUND_PROFILES_DIR: &str = "sound-profiles";
 
 /// The folder holding `exe`; the current folder (`.`) when that cannot be told.
 pub fn app_dir_of(exe: Option<&Path>) -> PathBuf {
@@ -51,6 +53,10 @@ pub fn web_view_data_in(dir: &Path) -> PathBuf {
     dir.join(WEB_VIEW_DATA_DIR)
 }
 
+pub fn sound_profiles_in(dir: &Path) -> PathBuf {
+    dir.join(SOUND_PROFILES_DIR)
+}
+
 pub fn rips_dir_in(dir: &Path) -> PathBuf {
     dir.join(RIPS_DIR)
 }
@@ -83,6 +89,7 @@ mod tests {
             (error_path_in(d), "error.txt"),
             (web_view_data_in(d), "WebView2Data"),
             (rips_dir_in(d), "Rips"),
+            (sound_profiles_in(d), "sound-profiles"),
         ] {
             assert_eq!(p.parent(), Some(d), "{p:?}");
             assert_eq!(p.file_name().unwrap(), name);

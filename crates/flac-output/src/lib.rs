@@ -7,13 +7,18 @@
 
 mod encode;
 mod error;
+mod read;
 mod tags;
 mod verify;
+mod write;
 
 pub use encode::{encode_and_verify, encode_and_verify_with, EncodeOptions};
 pub use error::FlacError;
+pub use flac_codec::metadata::{Picture, PictureType};
+pub use read::{read_info, read_samples, FlacInfo};
 pub use tags::{rip_tags, standard_tags};
 pub use verify::{decode_digest, decode_pcm};
+pub use write::{BitDepth, FlacWriter, WriteOptions, Written};
 
 /// The library that writes the FLAC file. Must match `Cargo.lock` (a test checks this).
 pub const ENCODER: &str = "flac-codec 1.3.3";

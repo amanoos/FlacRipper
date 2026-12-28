@@ -23,6 +23,8 @@ Every capability result carries an **evidence state**: `Confirmed` (demonstrated
 | `verification` | AccurateRip, later CTDB, result states | cd-extraction | *deferred* |
 | `app-core` | Job orchestration, SQLite profiles/history, logs, CUE | engine modules | *deferred* |
 | `desktop-ui` | WebUI Desktop / WebView2 host + TypeScript frontend | app-core | *deferred* |
+| `audio-dsp` | Gain, equaliser filters, peak, dither; pure computation (added 2026-12-27) | — | `SPEC-enhanced-flac.md` |
+| `enhance` | Processed copy of a ripped disc: sound profiles, export, record (added 2026-12-27) | audio-dsp, flac-encoding | `SPEC-enhanced-flac.md` |
 
 **Build order:** `mmc-transport` → (`drive-discovery` ∥ `cd-extraction`) → `drive-characterization` → `discovery-app` → **GATE: review real DUD1N report (PRD §17)** → `flac-encoding`, `metadata`, `verification` → `secure-rip` → `app-core` → `desktop-ui`.
 

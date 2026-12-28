@@ -1,5 +1,5 @@
-//! Running a rip for the window: one job at a time, on its own thread, with a cancel token the
-//! window can trip. The job reports through events; this module only starts it, refuses a
+//! Running a rip or an export for the window: one job at a time, on its own thread, with a cancel
+//! token the window can trip. The job reports through events; this module only starts it, refuses a
 //! second one, and cleans up when it ends, even if it panics.
 
 use std::sync::{Arc, Mutex};
@@ -45,7 +45,9 @@ impl JobRunner {
                 .lock()
                 .map_err(|_| "the job state is unavailable".to_string())?;
             if slot.is_some() {
-                return Err("a rip is already running; cancel it or wait for it".to_string());
+                return Err(
+                    "a rip or an export is already running; cancel it or wait for it".to_string(),
+                );
             }
             *slot = Some(token.clone());
         }

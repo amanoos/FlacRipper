@@ -116,19 +116,24 @@ fn partial_path(out: &Path) -> PathBuf {
 }
 
 /// Encoder settings for a level: 0 is the library's fastest, 8 its smallest, 5 its default.
-fn flac_options(
-    level: u8,
-    tags: &[(String, String)],
-    picture: Option<&[u8]>,
-) -> Result<Options, FlacError> {
+pub(crate) fn level_options(level: u8) -> Result<Options, FlacError> {
     let bad = |e: flac_codec::encode::OptionsError| FlacError::Encode(e.to_string());
-    let mut options = match level {
+    Ok(match level {
         0 => Options::fast(),
         1 | 2 => Options::default().max_lpc_order(Some(4)).map_err(bad)?,
         3..=5 => Options::default(),
         6 | 7 => Options::default().max_lpc_order(Some(10)).map_err(bad)?,
         _ => Options::best(),
-    };
+    })
+}
+
+/// The encoder settings, tags and front cover for a ripped track.
+fn flac_options(
+    level: u8,
+    tags: &[(String, String)],
+    picture: Option<&[u8]>,
+) -> Result<Options, FlacError> {
+    let mut options = level_options(level)?;
     for (field, value) in tags {
         options = options.tag(field, value);
     }

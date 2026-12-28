@@ -30,6 +30,7 @@ import {
   renderCoverResult,
 } from "./screens/cover";
 import { renderDisc, renderDrives } from "./screens/disc";
+import { ExportScreen } from "./screens/export";
 import { renderProfiles } from "./screens/profile";
 import {
   ProgressView,
@@ -587,6 +588,10 @@ export async function start(bridge: Bridge): Promise<void> {
     }
   }
 
+  // ---- the export of a ripped disc: a screen of its own, with its own events ----
+  const exportBox = document.getElementById("export");
+  const exportScreen = exportBox ? new ExportScreen(exportBox, bridge, say) : null;
+
   bridge.onEvent((event) => {
     if (event.event === "dropped") {
       void takeDrop();
@@ -691,6 +696,7 @@ export async function start(bridge: Bridge): Promise<void> {
     try {
       const saved = await bridge.request<SettingsView>("set_settings", values);
       renderSettings(settingsBox, saved, (v) => void saveSettings(v));
+      void exportScreen?.load();
       say("Settings saved.");
     } catch (e) {
       say(message(e));
@@ -770,6 +776,7 @@ export async function start(bridge: Bridge): Promise<void> {
   await refresh();
   await loadProfiles();
   await showSettings();
+  await exportScreen?.load();
 }
 
 if (typeof window !== "undefined" && window.ipc) {

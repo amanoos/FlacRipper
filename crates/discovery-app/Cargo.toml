@@ -9,6 +9,7 @@ license.workspace = true
 app-core = { version = "0.1.0", path = "../app-core" }
 cover-art = { version = "0.1.0", path = "../cover-art" }
 clap = { version = "4.6.7", features = ["derive"] }
+flac-output = { version = "0.1.0", path = "../flac-output" }
 drive-characterization = { version = "0.1.0", path = "../drive-characterization" }
 
 [dev-dependencies]

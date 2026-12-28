@@ -15,6 +15,7 @@ cover-art-fetch = { version = "0.1.0", path = "../cover-art-fetch" }
 cd-extraction = { version = "0.1.0", path = "../cd-extraction" }
 drive-characterization = { version = "0.1.0", path = "../drive-characterization" }
 drive-discovery = { version = "0.1.0", path = "../drive-discovery" }
+enhance = { version = "0.1.0", path = "../enhance" }
 flac-output = { version = "0.1.0", path = "../flac-output" }
 metadata = { version = "0.1.0", path = "../metadata" }
 mmc-transport = { version = "0.1.0", path = "../mmc-transport" }
@@ -25,3 +26,4 @@ secure-rip = { version = "0.1.0", path = "../secure-rip" }
 subchannel = { version = "0.1.0", path = "../subchannel" }
 workflow = { version = "0.1.0", path = "../workflow" }
 serde_json = "1.0.154"
+sha2 = "0.11.1"

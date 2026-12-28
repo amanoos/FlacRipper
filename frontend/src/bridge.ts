@@ -224,7 +224,52 @@ export interface StoppedEvent {
   message: string;
 }
 
+/** The ripped discs under the output folder, the last ripped one first. */
+export interface AlbumsView {
+  albums: Array<{ id: string; name: string; tracks: number }>;
+  unreadable: number;
+}
+
+export interface SoundProfilesView {
+  /** `neutral`: the profile changes nothing. */
+  profiles: Array<{ id: string; name: string; neutral: boolean }>;
+  /** The person's own files that cannot be used, with the engine's reason. */
+  invalid: Array<{ file: string; error: string }>;
+  folder: string;
+}
+
+/** What an export would do, before it starts. */
+export interface ExportPlanView {
+  destination: string;
+  tracks: number;
+  replaces: boolean;
+  missing_tracks: number[];
+}
+
+export interface ExportFinishedEvent {
+  event: "export_finished";
+  folder: string;
+  profile: string;
+  bits: number;
+  tracks: Array<{ number: number; file: string }>;
+  /** What is worth knowing about the result, in the engine's words. */
+  notes: string[];
+  took_seconds: number;
+}
+
+export interface ExportStoppedEvent {
+  event: "export_stopped";
+  kind: "cancelled" | "failed";
+  message: string;
+}
+
+export type ExportEvent =
+  | { event: "export_progress"; stage: string; track: number; track_percent: number; percent: number }
+  | ExportFinishedEvent
+  | ExportStoppedEvent;
+
 export type JobEvent =
+  | ExportEvent
   | { event: "track_start"; track: number; first_lba: number; last_lba: number; sectors: number }
   | { event: "progress"; track: number; pass: number; done: number; total: number }
   | { event: "retry"; track: number; lba: number }

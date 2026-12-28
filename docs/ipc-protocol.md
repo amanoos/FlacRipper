@@ -2,7 +2,7 @@
 
 Implemented by `crates/app-core/src/ipc.rs` (the engine side, with the tests) and `frontend/src/bridge.ts` (the page side). Spec: `SPEC-desktop-ui.md`.
 
-The page sends one JSON text per request through `window.ipc.postMessage`. The host answers each with exactly one JSON text, delivered to `window.__bridge_receive(text)`. The page can ask what the drives and disc are; it cannot do anything the command line cannot, and in this version the network requests it can cause are one MusicBrainz lookup and one Cover Art Archive lookup, each only after the confirmation described below. It can start one rip at a time and cancel it.
+The page sends one JSON text per request through `window.ipc.postMessage`. The host answers each with exactly one JSON text, delivered to `window.__bridge_receive(text)`. The page can ask what the drives and disc are; it cannot do anything the command line cannot, and in this version the network requests it can cause are one MusicBrainz lookup and one Cover Art Archive lookup, each only after the confirmation described below. It can start one rip or one export at a time and cancel it.
 
 ## Request
 ```json
@@ -33,13 +33,17 @@ The page sends one JSON text per request through `window.ipc.postMessage`. The h
 | `plan_cover` | `drive` | `{ "requests": [ { "host", "purpose" } ], "have_cover": bool, "notes": [text] }`. Sends nothing. `requests` holds the one Cover Art Archive lookup when names are chosen and no cover is saved for the disc yet; empty (with a note) when no names were chosen, and `have_cover` is true when a cover is already saved, with or without names |
 | `fetch_cover` | `drive`, `confirmed` | `{ "state": "saved" or "already_saved" or "none", "detail", "data_url" }`. **Refused unless `confirmed` is exactly `true`.** Gets the front cover of the chosen release now, apart from any rip, and saves it in the disc's folder; `none` means the Cover Art Archive has no front cover for the release; `data_url` is the picture (inline PNG or JPEG) when there is one to show. A cover already saved is used as it is and nothing is sent. Needs names chosen. A later rip uses the saved cover and sends no second request |
 | `plan_rip` | `drive`, `cover` (bool) | `{ "requests": [ { "host", "purpose" } ], "uses_names": bool, "notes": [ text ] }`. Sends nothing. `requests` holds the cover lookup when a cover is wanted, names were chosen and no cover is saved; a saved cover is used with or without names |
-| `start` | `drive`, `flac_level` (0 to 8), `cover`, `cue`, `subchannel` (bools), `confirmed` (optional bool) | `{ "started": true }` at once; the rip runs in the background and pushes events. **A start with `cover:true` is refused unless `confirmed` is exactly `true`.** Refused while another rip runs, and when a cover is wanted but no contact is saved. Never replaces existing output |
+| `start` | `drive`, `flac_level` (0 to 8), `cover`, `cue`, `subchannel` (bools), `confirmed` (optional bool) | `{ "started": true }` at once; the rip runs in the background and pushes events. **A start with `cover:true` is refused unless `confirmed` is exactly `true`.** Refused while another rip or an export runs, and when a cover is wanted but no contact is saved. Never replaces existing output |
 | `stage_cover` | `drive` | `{ "data_url", "media_type", "width", "height", "bytes", "has_current": bool, "current": data URL or null }`. Reads and checks the file last dropped on the window (one JPEG or PNG, at most 5 MB, judged by its bytes) for the disc in the drive. Writes and sends nothing. The page cannot name a file |
 | `apply_cover` | `drive`, `replace` (bool) | `{ "data_url" }`. Keeps the staged picture, exactly as staged, as the disc's `cover-<tag>.jpg` or `.png`, removing the other. **A cover already saved is replaced only with `replace:true`**, which the page sends only after showing both. Refused for another disc than the one staged for |
 | `discard_cover` | none | `{}`. Forgets the staged picture |
 | `remove_cover` | `drive` | `{ "removed": bool }`. Deletes this disc's saved cover (dropped or fetched). Sends nothing |
-| `cancel` | none | `{ "cancelled": bool }`; true when a rip was running and was asked to stop. The rip stops at the next safe point and reports how far it got |
-| `open_folder` | none | `{ "opened": path }`: shows the folder of the last finished rip in Windows Explorer. The page cannot name a path |
+| `list_albums` | none | `{ "albums": [ { "id", "name", "tracks" } ], "unreadable" }`: the disc folders under the output folder, the last ripped one first. `name` is the folder below the output folder, `tracks` the number of FLAC files, `unreadable` how many folders could not be looked into. `Enhanced\`, `.partial` and `.replaced` folders and earlier exports are left out, and links to other folders are not followed |
+| `list_sound_profiles` | none | `{ "profiles": [ { "id", "name", "neutral" } ], "invalid": [ { "file", "error" } ], "folder" }`. `neutral` is true when the profile changes nothing; `invalid` holds the person's own files that cannot be used, with the reason; `folder` is where their files go |
+| `plan_export` | `album` (an id from `list_albums`), `profile` (an id), `bits` (16 or 24) | `{ "destination", "tracks", "replaces": bool, "missing_tracks": [number] }`. Writes nothing. `replaces` is true when an earlier export is there; a destination that must not be replaced, or a disc that cannot be exported, is an error with the reason |
+| `start_export` | as `plan_export`, and `replace` (bool) | `{ "started": true }` at once; the export runs in the background and pushes the `export_` events. An earlier export is replaced only with `replace:true`, which the page sends only after asking. Refused while a rip or another export runs. Sends nothing over the network, and only reads the ripped files. **No export request carries a path** |
+| `cancel` | none | `{ "cancelled": bool }`; true when a rip or an export was running and was asked to stop. An export leaves nothing behind. The rip stops at the next safe point and reports how far it got |
+| `open_folder` | `export` (optional bool, default false) | `{ "opened": path }`: shows the folder of the last finished rip, or with `export:true` of the last finished export, in Windows Explorer. The page cannot name a path |
 
 ## Events
 
@@ -57,10 +61,13 @@ A running rip (and a drop on the window) pushes messages with an `event` field a
 | `dropped` | none. Not part of a rip: files were dropped on the window, and the page asks about them with `stage_cover`. The paths stay in the program |
 | `finished` | the end of a rip that produced a disc summary: `state`, `state_text` (fixed words from the workflow rules), `run_status` (`completed`, `cancelled`, `timed_out`, `output_failed`), `run_text` (a fixed sentence for a cancelled or timed-out run, otherwise null), `failed_tracks` (the tracks that did not come out, each `number` and `reason` in the engine's words; an empty list when every track came out), `exit_code`, `summary_path`, `album_dir`, `tracks` (`number`, `status`, `flac_ok`, `flac_check` (fixed words: `passed`, `FAILED`, or `not run (the track did not finish)` for a track still named `*.pcm.partial`), `database_match`, `file`), `steps`, `requests`, `offset_validated`, `note`, `activity` (what each finished track took, measured from the rip's own events: `tracks` of `number`, `audio_seconds`, `read_seconds` (both passes and re-reads), `encode_seconds` (making the FLAC file and decoding it again), `total_seconds`, `retries`, `speed_tenths` (seconds of audio per second of reading, in tenths of a CD multiple), `pcm_bytes`, `flac_bytes` (the file's size, null if it could not be measured), `ratio_permille` (FLAC size as thousandths of the audio's size); and `total` with the same fields for the whole rip) |
 | `stopped` | the end of a rip that wrote no summary: `kind` (`needs_choice` for existing output, else `failed`), `message` |
+| `export_progress` | `stage` (`measuring`, then `writing`), `track`, `track_percent`, `percent` (of the whole export, both stages); sent once per whole percent of a track |
+| `export_finished` | `folder`, `profile` (its name), `bits`, `tracks` (`number`, `file`), `notes` (sentences in the engine's words: attenuation, missing tracks, what 24 bits mean), `took_seconds` |
+| `export_stopped` | `kind` (`cancelled` or `failed`), `message`. No new folder was left, and an earlier export is still there |
 
-Every rip ends with exactly one `finished` or `stopped`. The page shows statuses and the state exactly as received and decides nothing from them.
+Every export ends with exactly one `export_finished` or `export_stopped`, and every rip ends with exactly one `finished` or `stopped`. The page shows statuses and the state exactly as received and decides nothing from them.
 
-`stage_cover`, `apply_cover` and `remove_cover` are refused while a rip runs: the FLAC check compares the embedded picture with the file.
+`stage_cover`, `apply_cover` and `remove_cover` are refused while a rip or an export runs: the FLAC check compares the embedded picture with the file.
 
 ## Reply
 ```json

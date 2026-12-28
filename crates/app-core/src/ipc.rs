@@ -8,10 +8,12 @@
 //!
 //! Protocol version 1: `list_drives`, `read_disc`, `get_settings`, `set_settings`, `plan_lookup`,
 //! `lookup`, `lookup_more`, `choose_names`, `plan_rip`, `start`, `cancel`, `open_folder`, `get_cover`,
-//! `get_profiles`, `rebuild_profiles` and `set_offset`; and the events a running job pushes to the
-//! page. See `docs/ipc-protocol.md`.
+//! `get_profiles`, `rebuild_profiles` and `set_offset`, and for the export `list_albums`,
+//! `list_sound_profiles`, `plan_export` and `start_export`; and the events a running job pushes to
+//! the page. See `docs/ipc-protocol.md`.
 
 use drive_discovery::Toc;
+use flac_output::BitDepth;
 use musicbrainz::Candidate;
 
 use crate::sources::{lookup_chain, Source, Sourced, ORDER};
@@ -20,10 +22,13 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::album_list::{list_albums, AlbumList};
 use crate::auto_cmd::{self, AutoArgs, AutoOutcome};
 use crate::cover_store::{Pending, StagedView};
+use crate::enhance_cmd;
 use crate::estimate::{self, Basis, History};
 use crate::events::{Event, EventSink};
+use crate::export_job::{self, ExportChoice, ExportPlanView};
 use crate::jobs::{throttled, JobRunner};
 use crate::live_eta::{EtaTracker, LiveEta};
 use crate::names;
@@ -340,10 +345,19 @@ pub trait Backend {
     /// Start the rip in the background and return at once; progress and the end arrive as
     /// events through `emit`. Refused while another rip runs.
     fn start_job(&self, options: JobOptions, emit: Emit) -> Result<(), String>;
-    /// Ask the running rip to stop. False when none is running.
+    /// The ripped discs under the output folder, the last ripped first.
+    fn albums(&self) -> Result<AlbumList, String>;
+    /// The sound profiles, unusable files with their reason, and the folder for the person's own.
+    fn sound_profiles(&self) -> (Vec<enhance::ListedProfile>, PathBuf);
+    /// What an export would do. Writes nothing.
+    fn plan_export(&self, choice: &ExportChoice) -> Result<ExportPlanView, String>;
+    /// Start an export in the background, as [`Backend::start_job`] does a rip. An earlier export
+    /// is replaced only with `replace`.
+    fn start_export(&self, choice: &ExportChoice, replace: bool, emit: Emit) -> Result<(), String>;
+    /// Ask the running rip or export to stop. False when none is running.
     fn cancel_job(&self) -> bool;
-    /// Show the last finished rip's folder to the person.
-    fn open_folder(&self) -> Result<String, String>;
+    /// Show the folder of the last finished rip, or of the last finished export, to the person.
+    fn open_folder(&self, export: bool) -> Result<String, String>;
     fn settings(&self) -> Result<Settings, String>;
     fn set_settings(&self, update: Update) -> Result<Settings, String>;
     /// Ask MusicBrainz about the disc in the drive (one request, or none if the answer is
@@ -620,6 +634,26 @@ fn only_keys(object: &Map<String, Value>, allowed: &[&str]) -> Result<(), String
         Some(k) => Err(format!("unknown field {k:?}")),
         None => Ok(()),
     }
+}
+
+/// The album, sound profile and bit depth of an export request.
+fn export_choice(object: &Map<String, Value>) -> Result<ExportChoice, String> {
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("{key} must be an id as text"))
+    };
+    Ok(ExportChoice {
+        album: text("album")?,
+        profile: text("profile")?,
+        bits: match object.get("bits").and_then(Value::as_u64) {
+            Some(16) => BitDepth::Sixteen,
+            Some(24) => BitDepth::TwentyFour,
+            _ => return Err("bits must be 16 or 24".to_string()),
+        },
+    })
 }
 
 /// Answer one request, with no way to push events (the job requests are refused to start
@@ -1192,11 +1226,58 @@ pub fn handle_with(backend: &dyn Backend, text: &str, emit: &Emit) -> String {
                 Err(e) => reply_err(Some(id), &e),
             }
         }
-        "open_folder" => {
+        "list_albums" => {
             if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
                 return reply_err(Some(id), &e);
             }
-            match backend.open_folder() {
+            match backend.albums() {
+                Ok(list) => reply_ok(id, export_job::albums_json(&list)),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "list_sound_profiles" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type"]) {
+                return reply_err(Some(id), &e);
+            }
+            let (list, dir) = backend.sound_profiles();
+            reply_ok(id, export_job::profiles_json(&list, &dir))
+        }
+        "plan_export" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "album", "profile", "bits"]) {
+                return reply_err(Some(id), &e);
+            }
+            match export_choice(&object).and_then(|c| backend.plan_export(&c)) {
+                Ok(plan) => reply_ok(id, export_job::plan_json(&plan)),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "start_export" => {
+            if let Err(e) = only_keys(
+                &object,
+                &["v", "id", "type", "album", "profile", "bits", "replace"],
+            ) {
+                return reply_err(Some(id), &e);
+            }
+            let Some(replace) = object.get("replace").and_then(Value::as_bool) else {
+                return reply_err(Some(id), "replace must be true or false");
+            };
+            match export_choice(&object)
+                .and_then(|c| backend.start_export(&c, replace, emit.clone()))
+            {
+                Ok(()) => reply_ok(id, json!({ "started": true })),
+                Err(e) => reply_err(Some(id), &e),
+            }
+        }
+        "open_folder" => {
+            if let Err(e) = only_keys(&object, &["v", "id", "type", "export"]) {
+                return reply_err(Some(id), &e);
+            }
+            let export = match object.get("export") {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return reply_err(Some(id), "export must be true or false"),
+            };
+            match backend.open_folder(export) {
                 Ok(path) => reply_ok(id, json!({ "opened": path })),
                 Err(e) => reply_err(Some(id), &e),
             }
@@ -1258,6 +1339,8 @@ pub struct DriveBackend {
     profile_store: ProfileStore,
     /// The folder of the last finished rip, for the "open folder" button.
     last_dir: Arc<Mutex<Option<PathBuf>>>,
+    /// The same for the last finished export.
+    last_export: Arc<Mutex<Option<PathBuf>>>,
     /// The dropped picture not yet kept. Holding it also orders everything that writes a cover.
     cover_pending: Mutex<Pending>,
 }
@@ -1323,6 +1406,7 @@ impl DriveBackend {
             history: History::standard(),
             profile_store: ProfileStore::standard(),
             last_dir: Arc::new(Mutex::new(None)),
+            last_export: Arc::new(Mutex::new(None)),
             cover_pending: Mutex::default(),
         }
     }
@@ -1394,7 +1478,9 @@ impl DriveBackend {
     /// the FLAC check compares the embedded picture with the file.
     fn cover_place(&self, letter: char) -> Result<(PathBuf, String), String> {
         if self.runner.is_running() {
-            return Err("a rip is running: cancel it or wait for it first".to_string());
+            return Err(
+                "a rip or an export is running: cancel it or wait for it first".to_string(),
+            );
         }
         let settings = self.store.load()?;
         let tag = self.tag_of(letter)?;
@@ -1476,7 +1562,10 @@ impl Backend for DriveBackend {
     fn eject(&self, letter: char) -> Result<(), String> {
         // Never while a rip runs: the disc being read must not be taken away.
         if self.runner.is_running() {
-            return Err("a rip is running: cancel it or wait for it before ejecting".to_string());
+            return Err(
+                "a rip or an export is running: cancel it or wait for it before ejecting"
+                    .to_string(),
+            );
         }
         mmc_transport::eject_media(letter).map_err(|e| e.to_string())
     }
@@ -1712,17 +1801,56 @@ impl Backend for DriveBackend {
         })
     }
 
+    fn albums(&self) -> Result<AlbumList, String> {
+        Ok(list_albums(std::path::Path::new(
+            &self.store.load()?.out_dir,
+        )))
+    }
+
+    fn sound_profiles(&self) -> (Vec<enhance::ListedProfile>, PathBuf) {
+        let dir = enhance_cmd::profiles_dir();
+        (enhance::list_profiles(&dir), dir)
+    }
+
+    fn plan_export(&self, choice: &ExportChoice) -> Result<ExportPlanView, String> {
+        let out_dir = PathBuf::from(self.store.load()?.out_dir);
+        export_job::plan(export_job::resolve(
+            choice,
+            &out_dir,
+            &enhance_cmd::profiles_dir(),
+            false,
+        )?)
+    }
+
+    fn start_export(&self, choice: &ExportChoice, replace: bool, emit: Emit) -> Result<(), String> {
+        let out_dir = PathBuf::from(self.store.load()?.out_dir);
+        let request = export_job::resolve(choice, &out_dir, &enhance_cmd::profiles_dir(), replace)?;
+        let last_export = self.last_export.clone();
+        self.runner.start(move |cancel| {
+            let (folder, end) = export_job::run(&request, &cancel, &|text| emit(text));
+            // Noted before the page hears of the end and can ask to see the folder.
+            if let (Some(folder), Ok(mut slot)) = (folder, last_export.lock()) {
+                *slot = Some(folder);
+            }
+            emit(end);
+        })
+    }
+
     fn cancel_job(&self) -> bool {
         self.runner.cancel()
     }
 
-    fn open_folder(&self) -> Result<String, String> {
-        let dir = self
-            .last_dir
+    fn open_folder(&self, export: bool) -> Result<String, String> {
+        let (slot, done) = if export {
+            (&self.last_export, "exported")
+        } else {
+            (&self.last_dir, "ripped")
+        };
+        let dir = slot
             .lock()
             .ok()
             .and_then(|slot| slot.clone())
-            .ok_or_else(|| "nothing has been ripped in this session yet".to_string())?;
+            .ok_or_else(|| format!("nothing has been {done} in this session yet"))?;
         std::process::Command::new("explorer")
             .arg(&dir)
             .spawn()
@@ -2025,6 +2153,8 @@ mod tests {
         release_chosen: RefCell<Vec<String>>,
         settings: RefCell<Settings>,
         started: RefCell<Vec<JobOptions>>,
+        /// The exports planned (no `replace`) and started.
+        exports: RefCell<Vec<(ExportChoice, Option<bool>)>>,
         cancels: Cell<u32>,
         cover: RefCell<Option<String>>,
         profiles: RefCell<Profiles>,
@@ -2082,6 +2212,7 @@ mod tests {
                 release_lookups: RefCell::new(Vec::new()),
                 release_chosen: RefCell::new(Vec::new()),
                 started: RefCell::new(Vec::new()),
+                exports: RefCell::new(Vec::new()),
                 cancels: Cell::new(0),
                 cover: RefCell::new(None),
                 settings: RefCell::new(Settings {
@@ -2185,7 +2316,37 @@ mod tests {
             self.cancels.set(self.cancels.get() + 1);
             !self.started.borrow().is_empty()
         }
-        fn open_folder(&self) -> Result<String, String> {
+        fn albums(&self) -> Result<AlbumList, String> {
+            Ok(AlbumList::default())
+        }
+        fn sound_profiles(&self) -> (Vec<enhance::ListedProfile>, PathBuf) {
+            let none = PathBuf::from("C:\\none");
+            (enhance::list_profiles(&none), none)
+        }
+        fn plan_export(&self, choice: &ExportChoice) -> Result<ExportPlanView, String> {
+            self.exports.borrow_mut().push((choice.clone(), None));
+            Ok(ExportPlanView {
+                destination: "C:\\Music\\Enhanced\\A [warm]".into(),
+                tracks: 3,
+                replaces: true,
+                missing_tracks: vec![2],
+            })
+        }
+        fn start_export(
+            &self,
+            choice: &ExportChoice,
+            replace: bool,
+            _emit: Emit,
+        ) -> Result<(), String> {
+            self.exports
+                .borrow_mut()
+                .push((choice.clone(), Some(replace)));
+            Ok(())
+        }
+        fn open_folder(&self, export: bool) -> Result<String, String> {
+            if export {
+                return Ok("C:\\Music\\Enhanced".into());
+            }
             Err("nothing has been ripped in this session yet".into())
         }
         fn settings(&self) -> Result<Settings, String> {
@@ -2986,6 +3147,290 @@ mod tests {
     }
 
     #[test]
+    fn export_requests_are_checked_before_anything_happens() {
+        let fake = Fake::new();
+        for (fields, reason) in [
+            (
+                r#""type":"plan_export","profile":"warm","bits":24"#,
+                "album",
+            ),
+            (r#""type":"plan_export","album":"a","bits":24"#, "profile"),
+            (
+                r#""type":"plan_export","album":7,"profile":"warm","bits":24"#,
+                "album",
+            ),
+            (
+                r#""type":"plan_export","album":"a","profile":"warm""#,
+                "bits",
+            ),
+            (
+                r#""type":"plan_export","album":"a","profile":"warm","bits":20"#,
+                "bits",
+            ),
+            (
+                r#""type":"plan_export","album":"a","profile":"warm","bits":"24""#,
+                "bits",
+            ),
+            (
+                r#""type":"plan_export","album":"a","profile":"warm","bits":24,"out":"C:\\x""#,
+                "out",
+            ),
+            (
+                r#""type":"start_export","album":"a","profile":"warm","bits":24"#,
+                "replace",
+            ),
+            (
+                r#""type":"start_export","album":"a","profile":"warm","bits":24,"replace":1"#,
+                "replace",
+            ),
+            (
+                r#""type":"start_export","album":"a","profile":"warm","bits":24,"replace":true,"path":"x""#,
+                "path",
+            ),
+            (r#""type":"list_albums","dir":"C:\\""#, "dir"),
+            (r#""type":"list_sound_profiles","dir":"C:\\""#, "dir"),
+            (r#""type":"open_folder","export":"C:\\""#, "export"),
+        ] {
+            let r = reply_with(&fake, &format!(r#"{{"v":1,"id":1,{fields}}}"#));
+            assert_eq!(r["ok"], false, "{fields}");
+            assert!(r["error"].as_str().unwrap().contains(reason), "{r}");
+        }
+        assert!(fake.exports.borrow().is_empty());
+    }
+
+    #[test]
+    fn export_requests_reach_the_engine_as_sent() {
+        let fake = Fake::new();
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":1,"type":"plan_export","album":"a1","profile":"warm","bits":24}"#,
+        );
+        assert_eq!(r["result"]["replaces"], true);
+        assert_eq!(r["result"]["missing_tracks"], json!([2]));
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":2,"type":"start_export","album":"a1","profile":"warm","bits":16,"replace":false}"#,
+        );
+        assert_eq!(r["result"]["started"], true);
+        let choice = |bits| ExportChoice {
+            album: "a1".into(),
+            profile: "warm".into(),
+            bits,
+        };
+        assert_eq!(
+            *fake.exports.borrow(),
+            [
+                (choice(BitDepth::TwentyFour), None),
+                (choice(BitDepth::Sixteen), Some(false))
+            ]
+        );
+        let r = reply_with(&fake, r#"{"v":1,"id":3,"type":"list_sound_profiles"}"#);
+        assert_eq!(r["result"]["profiles"][0]["id"], "reference");
+        assert_eq!(r["result"]["profiles"][0]["neutral"], true);
+        assert_eq!(r["result"]["profiles"][1]["neutral"], false);
+        let r = reply_with(
+            &fake,
+            r#"{"v":1,"id":4,"type":"open_folder","export":true}"#,
+        );
+        assert_eq!(r["result"]["opened"], "C:\\Music\\Enhanced");
+    }
+
+    /// The real backend on real files: no drive is touched by any of these requests.
+    struct ExportWindow {
+        folder: crate::album_list::tests::Folder,
+        backend: DriveBackend,
+        events: std::sync::mpsc::Receiver<Value>,
+        emit: Emit,
+    }
+
+    impl ExportWindow {
+        fn new(name: &str) -> ExportWindow {
+            let folder = crate::album_list::tests::Folder::new(name);
+            let rips = folder.0.join("Rips");
+            let store =
+                SettingsStore::new(folder.0.join("settings.json"), rips.display().to_string());
+            let (tx, events) = std::sync::mpsc::channel();
+            let tx = Mutex::new(tx);
+            ExportWindow {
+                backend: DriveBackend::new(store),
+                events,
+                emit: Arc::new(move |text| {
+                    let _ = tx
+                        .lock()
+                        .unwrap()
+                        .send(serde_json::from_str(&text).unwrap());
+                }),
+                folder,
+            }
+        }
+        fn ask(&self, mut request: Value) -> Value {
+            request["v"] = json!(1);
+            request["id"] = json!(1);
+            serde_json::from_str(&handle_with(
+                &self.backend,
+                &request.to_string(),
+                &self.emit,
+            ))
+            .unwrap()
+        }
+        fn export(&self, profile: &str, bits: u32, replace: bool) -> Value {
+            let album =
+                self.ask(json!({"type": "list_albums"}))["result"]["albums"][0]["id"].clone();
+            self.ask(json!({
+                "type": "start_export", "album": album, "profile": profile, "bits": bits,
+                "replace": replace,
+            }))
+        }
+        /// Every event up to the end of the export.
+        fn until_the_end(&self) -> Vec<Value> {
+            let mut all = Vec::new();
+            loop {
+                let e = self
+                    .events
+                    .recv_timeout(std::time::Duration::from_secs(60))
+                    .expect("an export always ends with an event");
+                let end = e["event"] != "export_progress";
+                all.push(e);
+                if end {
+                    break;
+                }
+            }
+            while self.backend.runner.is_running() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(self.events.try_recv().is_err(), "nothing follows the end");
+            all
+        }
+    }
+
+    #[test]
+    fn an_export_from_the_window_gives_the_audio_of_the_command_line() {
+        let w = ExportWindow::new("window");
+        let album = w.folder.disc("Rips\\Band\\Album", 3, &[]);
+        assert_eq!(w.export("warm", 24, false)["result"]["started"], true);
+        let events = w.until_the_end();
+
+        let end = events.last().unwrap();
+        assert_eq!(end["event"], "export_finished", "{end}");
+        assert_eq!(end["profile"], "Warm");
+        assert_eq!(end["tracks"][2]["file"], "03 - T.flac");
+        let steps: Vec<(String, u64)> = events[..events.len() - 1]
+            .iter()
+            .map(|e| {
+                (
+                    e["stage"].as_str().unwrap().to_string(),
+                    e["track"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        let mut order = steps.clone();
+        order.dedup();
+        let want: Vec<(String, u64)> = ["measuring", "writing"]
+            .iter()
+            .flat_map(|s| (1..=3).map(|t| (s.to_string(), t)))
+            .collect();
+        assert_eq!(order, want);
+        assert_eq!(events[events.len() - 2]["percent"], 100);
+
+        let made = PathBuf::from(end["folder"].as_str().unwrap());
+        let profile = enhance_cmd::find_profile("warm", std::path::Path::new("none")).unwrap();
+        let request = enhance_cmd::request(
+            &album,
+            &w.folder.0.join("Command line"),
+            profile,
+            BitDepth::TwentyFour,
+            false,
+        );
+        let hooks = enhance::Hooks {
+            progress: &|_| {},
+            stop: &|| false,
+        };
+        let other = enhance::export(&request, &hooks).unwrap();
+        for t in &other.manifest.tracks {
+            let read = |dir: &std::path::Path| {
+                let mut all = Vec::new();
+                flac_output::read_samples(&dir.join(&t.file), |b| {
+                    all.extend_from_slice(b);
+                    Ok::<(), flac_output::FlacError>(())
+                })
+                .unwrap();
+                all
+            };
+            assert!(read(&made) == read(&other.folder), "{}", t.file);
+        }
+
+        // The new folder is no album to export again, and is replaced only when that was said.
+        let albums = w.ask(json!({"type": "list_albums"}));
+        assert_eq!(albums["result"]["albums"].as_array().unwrap().len(), 1);
+        let id = &albums["result"]["albums"][0]["id"];
+        let plan =
+            w.ask(json!({"type": "plan_export", "album": id, "profile": "warm", "bits": 16}));
+        assert_eq!(plan["result"]["replaces"], true, "{plan}");
+        w.export("warm", 16, false);
+        let refused = w.until_the_end().pop().unwrap();
+        assert_eq!(refused["event"], "export_stopped");
+        assert_eq!(refused["kind"], "failed");
+        w.export("warm", 16, true);
+        assert_eq!(w.until_the_end().pop().unwrap()["bits"], 16);
+    }
+
+    #[test]
+    fn a_rip_and_an_export_exclude_each_other_and_cancel_reaches_the_export() {
+        let w = ExportWindow::new("busy");
+        w.folder.disc("Rips\\Band\\Album", 1, &[]);
+        w.backend
+            .runner
+            .start(|cancel| {
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+            .unwrap();
+        let refused = w.export("warm", 24, false);
+        assert!(refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("a rip or an export"));
+        assert_eq!(
+            w.ask(json!({"type": "cancel"}))["result"]["cancelled"],
+            true
+        );
+        while w.backend.runner.is_running() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // Stop at the first sign of life.
+        let out = w.folder.0.join("Rips");
+        let id = list_albums(&out).albums[0].id.clone();
+        let choice = ExportChoice {
+            album: id,
+            profile: "warm".into(),
+            bits: BitDepth::Sixteen,
+        };
+        let request =
+            export_job::resolve(&choice, &out, std::path::Path::new("none"), false).unwrap();
+        let cancel = mmc_transport::CancelToken::new();
+        let (folder, end) = export_job::run(&request, &cancel, &|_| cancel.cancel());
+        assert!(folder.is_none() && end.contains("\"cancelled\""), "{end}");
+        assert!(!out.join("Enhanced").exists());
+    }
+
+    #[test]
+    fn an_unknown_album_or_profile_starts_nothing() {
+        let w = ExportWindow::new("unknown");
+        w.folder.disc("Rips\\Band\\Album", 1, &[]);
+        assert!(w.export("nope", 24, false)["error"]
+            .as_str()
+            .unwrap()
+            .contains("no sound profile"));
+        let r = w.ask(json!({
+            "type": "start_export", "album": "..\\..", "profile": "warm", "bits": 24, "replace": false,
+        }));
+        assert!(r["error"].as_str().unwrap().contains("no longer"));
+        assert!(!w.backend.runner.is_running());
+    }
+
+    #[test]
     fn cancel_and_open_folder_pass_through() {
         let fake = Fake::new();
         let r = reply_with(&fake, r#"{"v":1,"id":1,"type":"cancel"}"#);
@@ -3260,7 +3705,7 @@ mod tests {
             backend.apply_cover('G', true).map(|_| ()),
             backend.remove_cover('G').map(|_| ()),
         ] {
-            assert!(said.unwrap_err().contains("rip is running"));
+            assert!(said.unwrap_err().contains("a rip or an export is running"));
         }
         let _ = release.send(());
     }
@@ -3298,7 +3743,7 @@ mod tests {
             })
             .unwrap();
         let err = backend.eject('G').unwrap_err();
-        assert!(err.contains("rip is running"), "{err}");
+        assert!(err.contains("a rip or an export is running"), "{err}");
         let _ = release.send(());
     }
 

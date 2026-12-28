@@ -1,12 +1,13 @@
 use app_core::{
-    accuraterip_cmd, auto_cmd, cover_cmd, ctdb_cmd, cue_cmd, encode_cmd, eta_cmd, metadata_cmd,
-    musicbrainz_cmd, probe, read_test, report_cmd, rip_cmd, subchannel_cmd,
+    accuraterip_cmd, auto_cmd, cover_cmd, ctdb_cmd, cue_cmd, encode_cmd, enhance_cmd, eta_cmd,
+    metadata_cmd, musicbrainz_cmd, probe, read_test, report_cmd, rip_cmd, subchannel_cmd,
 };
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use flac_output::BitDepth;
 
 /// Read-only optical drive capability discovery utility.
 #[derive(Parser)]
@@ -401,6 +402,30 @@ enum Cmd {
         /// Replace an existing FLAC file instead of refusing
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Make a processed copy of a ripped disc with a sound profile (gain and EQ), in a folder of
+    /// its own: `Enhanced` under the output folder. The ripped files are only read, never
+    /// changed. Needs no drive; makes no network request.
+    Enhance {
+        /// The disc's folder of ripped FLAC files
+        #[arg(long, required_unless_present = "list_profiles")]
+        album: Option<PathBuf>,
+        /// The id of the sound profile to use (see --list-profiles)
+        #[arg(long, required_unless_present = "list_profiles")]
+        profile: Option<String>,
+        /// Bits per sample of the new files. 24 keeps the precision of the processing; it adds no
+        /// detail that was not on the CD
+        #[arg(long, value_parser = ["16", "24"], default_value = "24")]
+        bits: String,
+        /// The output folder that gets the `Enhanced` folder (default: the window's output folder)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Replace an earlier export of the same disc and profile instead of refusing
+        #[arg(long)]
+        overwrite: bool,
+        /// List the sound profiles, built in and your own, and stop
+        #[arg(long, conflicts_with_all = ["album", "profile", "out", "overwrite"])]
+        list_profiles: bool,
     },
     /// Read one audio track securely (every sector read at least twice, cache flushed between
     /// the reads) and write raw PCM plus a rip log.
@@ -909,6 +934,41 @@ fn main() -> ExitCode {
             };
             match encode_cmd::run(&args) {
                 Ok(_) => ExitCode::SUCCESS,
+                Err(failure) => {
+                    eprintln!("error: {failure}");
+                    ExitCode::from(read_test::exit_code(&failure))
+                }
+            }
+        }
+        Cmd::Enhance {
+            album,
+            profile,
+            bits,
+            out,
+            overwrite,
+            list_profiles: _,
+        } => {
+            // clap lets neither be missing unless the list was asked for.
+            let (Some(album), Some(profile)) = (album, profile) else {
+                print!("{}", enhance_cmd::run_list());
+                return ExitCode::SUCCESS;
+            };
+            let bits = if bits == "16" {
+                BitDepth::Sixteen
+            } else {
+                BitDepth::TwentyFour
+            };
+            match enhance_cmd::run(&enhance_cmd::EnhanceArgs {
+                album,
+                profile,
+                bits,
+                out,
+                overwrite,
+            }) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
                 Err(failure) => {
                     eprintln!("error: {failure}");
                     ExitCode::from(read_test::exit_code(&failure))
