@@ -306,3 +306,12 @@ table.activity { width: 100%; font-size: 0.9em; }
 table.activity td, table.activity th { text-align: right; white-space: nowrap; }
 table.activity td:first-child, table.activity th:first-child { text-align: left; }
 table.activity tfoot td { font-weight: bold; }
+
+/* ---- the export ---- */
+fieldset { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+#export select { max-width: 100%; }
+#export-album { width: 100%; }
+.path { overflow-wrap: anywhere; }
+#export > div + div:not(:empty) { margin-top: 24px; }
+#export h3:focus { outline: none; }
+#export details + button { margin-top: 14px; }

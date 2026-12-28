@@ -47,7 +47,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
   - Acceptance: albums are listed by id, newest rip first, without `Enhanced\`, `.partial` folders or files with `DSP_` tags; unknown ids, unknown keys and bad values are refused, and no request carries a path; export and rip refuse to run together with wording that fits both; events arrive in order and end in exactly one `export_finished` or `export_stopped`; the PCM matches the command line's (SC9).
   - Verify: `cargo test -p app-core`.
   - Depends on: T8.
-- [ ] **T10. Export screen** (M, new `frontend/src/screens/export.ts`, `app.ts`, `bridge.ts`, `styles.css`, new `tests/export.test.ts`)
+- [x] **T10. Export screen** (done 2026-12-27; M, new `frontend/src/screens/export.ts`, `app.ts`, `bridge.ts`, `styles.css`, new `tests/export.test.ts`)
   - Acceptance: choose album, sound profile and bit depth, see the destination, export, watch per-track progress, cancel, and see files, attenuation, gaps or the error; replacing an earlier export needs a confirmation; empty list and invalid profile are explained; works by keyboard; a 24-bit choice says it adds no detail from the CD.
   - Verify: `npm --prefix frontend test`, `run lint`, `run build`; screenshots of each state against a mock bridge.
   - Depends on: T9.
