@@ -15,7 +15,7 @@ mod time;
 pub use album::{is_export, Album, Track};
 pub use commit::{destination, EXPORT_DIR, MAX_PATH_CHARS};
 pub use error::EnhanceError;
-pub use manifest::{Manifest, ManifestTrack, MANIFEST_FILE};
+pub use manifest::{Dither, Manifest, ManifestTrack, MANIFEST_FILE};
 pub use profile::{
     built_in_profiles, config_hash, list_profiles, Band, Filter, ListedProfile, Profile,
     ProfileError, CEILING_DBFS, MAX_BANDS, PROFILE_SCHEMA_VERSION,

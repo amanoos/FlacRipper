@@ -7,14 +7,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use audio_dsp::{db_to_gain, gain_to_db, peak, Chain, FilterKind, Quantizer};
 use flac_output::{read_samples, BitDepth, FlacError, FlacWriter, WriteOptions};
 use sha2::{Digest, Sha256};
 
 use crate::album::{file_name, Album, Track};
 use crate::commit::{check_destination, Staging};
-use crate::error::{refused, EnhanceError};
-use crate::manifest::{Manifest, ManifestTrack, MANIFEST_FILE};
-use crate::profile::{config_hash, Profile, CEILING_DBFS};
+use crate::error::EnhanceError;
+use crate::manifest::{Dither, Manifest, ManifestTrack, MANIFEST_FILE};
+use crate::profile::{config_hash, Filter, Profile, CEILING_DBFS};
 use crate::tags::{exported_comments, Provenance};
 use crate::time::format_utc;
 
@@ -74,7 +75,67 @@ pub struct Export {
 struct Measured {
     source_sha256: Vec<String>,
     pcm_sha256: Vec<String>,
+    /// All tracks as one stream.
+    disc_sha256: String,
+    /// Of the processed audio, 1.0 being full scale.
     peak: f64,
+}
+
+/// The processing of pass 2, which runs through the disc as one stream.
+struct Processor {
+    chain: Chain,
+    headroom: f64,
+    quantizer: Quantizer,
+}
+
+fn chain_of(profile: &Profile) -> Chain {
+    let bands: Vec<audio_dsp::Band> = profile
+        .eq
+        .iter()
+        .map(|b| audio_dsp::Band {
+            kind: match b.filter {
+                Filter::Peaking => FilterKind::Peaking,
+                Filter::LowShelf => FilterKind::LowShelf,
+                Filter::HighShelf => FilterKind::HighShelf,
+                Filter::LowPass => FilterKind::LowPass,
+                Filter::HighPass => FilterKind::HighPass,
+                Filter::Notch => FilterKind::Notch,
+                Filter::BandPass => FilterKind::BandPass,
+            },
+            frequency_hz: b.frequency_hz,
+            gain_db: b.gain_db,
+            q: b.q,
+        })
+        .collect();
+    Chain::new(
+        44_100.0,
+        profile.input_gain_db,
+        &bands,
+        profile.output_gain_db,
+    )
+}
+
+/// 16-bit samples as floating point, exactly; 1.0 is full scale.
+fn to_float(block: &[i32], out: &mut Vec<f32>) {
+    out.clear();
+    out.extend(block.iter().map(|&s| s as f32 / 32_768.0));
+}
+
+/// The headroom gain in decibels: enough to bring the peak down to the ceiling, never upwards.
+fn headroom_db(peak: f64) -> f64 {
+    if peak > db_to_gain(CEILING_DBFS) {
+        CEILING_DBFS - gain_to_db(peak)
+    } else {
+        0.0
+    }
+}
+
+/// The same audio and settings give the same noise, whatever the tracks and tags.
+fn dither_seed(disc_sha256: &str, config_hash: &str) -> u64 {
+    let hash = Sha256::digest(format!("{disc_sha256} {config_hash}"));
+    hash.iter()
+        .take(8)
+        .fold(0, |seed, &byte| (seed << 8) | u64::from(byte))
 }
 
 /// Make the copy. On any error, cancelling included, no folder is left at the destination, an
@@ -82,9 +143,6 @@ struct Measured {
 pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceError> {
     let profile = &request.profile;
     let processed = !profile.is_neutral();
-    if processed {
-        return refused("sound profiles that change the audio are not available yet");
-    }
     let album = Album::open(&request.album)?;
     check_destination(&album, &request.destination, request.overwrite)?;
 
@@ -94,7 +152,8 @@ pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceE
         done: 0,
         total: album.frames() * 2,
     };
-    let measured = measure(&album, &mut clock)?;
+    let mut chain = processed.then(|| chain_of(profile));
+    let measured = measure(&album, chain.as_mut(), &mut clock)?;
 
     let config_hash = config_hash(profile, request.bits, CEILING_DBFS);
     let now = SystemTime::now()
@@ -108,6 +167,18 @@ pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceE
         request.destination.display()
     )))[..32]
         .to_string();
+
+    let headroom_gain_db = if processed {
+        headroom_db(measured.peak)
+    } else {
+        0.0
+    };
+    let seed = dither_seed(&measured.disc_sha256, &config_hash);
+    let mut processor = processed.then(|| Processor {
+        chain: chain_of(profile),
+        headroom: db_to_gain(headroom_gain_db),
+        quantizer: Quantizer::new(request.bits.bits(), seed),
+    });
 
     let mut tracks = Vec::new();
     for (i, track) in album.tracks.iter().enumerate() {
@@ -131,12 +202,16 @@ pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceE
             pictures: track.info.pictures.clone(),
         };
         let out = staging.dir().join(&track.file);
+        if let Some(p) = processor.as_mut().filter(|_| !album.follows_on(i)) {
+            p.chain.reset();
+        }
         let output_pcm_sha256 = write_track(
             track,
             &measured.pcm_sha256[i],
             &out,
             request.bits,
             &options,
+            processor.as_mut(),
             &mut clock,
         )?;
         tracks.push(ManifestTrack {
@@ -177,10 +252,15 @@ pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceE
         config_hash,
         processed,
         output_bits: request.bits.bits(),
+        disc_pcm_sha256: measured.disc_sha256,
+        dither: processor.is_some().then(|| Dither {
+            kind: "tpdf".into(),
+            seed: format!("{seed:016x}"),
+        }),
         peak_dbfs: dbfs(measured.peak),
-        headroom_gain_db: 0.0,
+        headroom_gain_db,
         ceiling_dbfs: CEILING_DBFS,
-        clipped_samples: 0,
+        clipped_samples: processor.as_ref().map_or(0, |p| p.quantizer.clipped()),
         missing_tracks: album.missing(),
         tracks,
         copied,
@@ -244,10 +324,10 @@ impl From<FlacError> for Halt {
     }
 }
 
-/// Decode a source track, handing on each block, and return the SHA-256 of its PCM.
+/// Decode a source track, handing on each block as samples and as 16-bit PCM, and return the SHA-256 of its PCM.
 fn read_track(
     track: &Track,
-    mut sink: impl FnMut(&[i32], u64) -> Result<(), EnhanceError>,
+    mut sink: impl FnMut(&[i32], &[u8], u64) -> Result<(), EnhanceError>,
 ) -> Result<String, EnhanceError> {
     let mut hasher = Sha256::new();
     let mut bytes = Vec::new();
@@ -259,7 +339,7 @@ fn read_track(
         }
         hasher.update(&bytes);
         done += block.len() as u64 / 2;
-        sink(block, done).map_err(Halt::Ours)
+        sink(block, &bytes, done).map_err(Halt::Ours)
     });
     match read {
         Ok(frames) if frames == track.frames => Ok(hex(&hasher.finalize())),
@@ -273,25 +353,39 @@ fn read_track(
     }
 }
 
-fn measure(album: &Album, clock: &mut Clock) -> Result<Measured, EnhanceError> {
+fn measure(
+    album: &Album,
+    mut chain: Option<&mut Chain>,
+    clock: &mut Clock,
+) -> Result<Measured, EnhanceError> {
+    let mut disc = Sha256::new();
+    let mut samples = Vec::new();
     let mut measured = Measured {
         source_sha256: Vec::new(),
         pcm_sha256: Vec::new(),
+        disc_sha256: String::new(),
         peak: 0.0,
     };
-    for track in &album.tracks {
+    for (i, track) in album.tracks.iter().enumerate() {
+        if let Some(chain) = chain.as_mut().filter(|_| !album.follows_on(i)) {
+            chain.reset();
+        }
         measured
             .source_sha256
             .push(file_sha256(&track.path, clock.hooks)?);
-        let peak = &mut measured.peak;
-        let pcm = read_track(track, |block, done| {
-            for &sample in block {
-                *peak = peak.max(f64::from(sample).abs() / 32_768.0);
+        let highest = &mut measured.peak;
+        let pcm = read_track(track, |block, bytes, done| {
+            disc.update(bytes);
+            to_float(block, &mut samples);
+            if let Some(chain) = chain.as_mut() {
+                chain.process(&mut samples);
             }
+            *highest = highest.max(f64::from(peak(&samples)));
             clock.tick(Stage::Measuring, track, done, block.len() as u64 / 2)
         })?;
         measured.pcm_sha256.push(pcm);
     }
+    measured.disc_sha256 = hex(&disc.finalize());
     Ok(measured)
 }
 
@@ -301,6 +395,7 @@ fn write_track(
     out: &Path,
     bits: BitDepth,
     options: &WriteOptions,
+    mut processor: Option<&mut Processor>,
     clock: &mut Clock,
 ) -> Result<String, EnhanceError> {
     let failed = |stage| {
@@ -314,10 +409,17 @@ fn write_track(
         FlacWriter::create(out, bits, track.frames, options).map_err(failed("writing"))?;
     // The same value at the new depth: 16-bit samples move up 8 bits to become 24-bit ones.
     let shift = bits.bits() - 16;
-    let mut samples = Vec::new();
-    let pcm = read_track(track, |block, done| {
+    let (mut floats, mut samples) = (Vec::new(), Vec::new());
+    let pcm = read_track(track, |block, _, done| {
         samples.clear();
-        samples.extend(block.iter().map(|s| s << shift));
+        match processor.as_mut() {
+            None => samples.extend(block.iter().map(|s| s << shift)),
+            Some(p) => {
+                to_float(block, &mut floats);
+                p.chain.process(&mut floats);
+                p.quantizer.process(&floats, p.headroom, &mut samples);
+            }
+        }
         writer.write(&samples).map_err(failed("writing"))?;
         clock.tick(Stage::Writing, track, done, block.len() as u64 / 2)
     })?;
@@ -347,7 +449,7 @@ fn file_sha256(path: &Path, hooks: &Hooks) -> Result<String, EnhanceError> {
 
 /// `None` for silence, which has no level in decibels.
 fn dbfs(peak: f64) -> Option<f64> {
-    (peak > 0.0).then(|| 20.0 * peak.log10())
+    (peak > 0.0).then(|| gain_to_db(peak))
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

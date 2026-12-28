@@ -115,6 +115,20 @@ pub fn notes(done: &Export) -> Vec<String> {
     if !m.processed {
         lines.push("The profile changes nothing: the audio is the same as the original's.".into());
     }
+    if m.headroom_gain_db < 0.0 {
+        lines.push(format!(
+            "The processed audio peaked at {:+.1} dBFS, so every track was lowered by {:.1} dB to \
+             keep it from clipping.",
+            m.peak_dbfs.unwrap_or_default(),
+            -m.headroom_gain_db
+        ));
+    }
+    if m.clipped_samples > 0 {
+        lines.push(format!(
+            "{} sample(s) went past full scale and were held there.",
+            m.clipped_samples
+        ));
+    }
     if m.output_bits > 16 {
         lines.push(
             "24 bits keep the precision of the processing; they add no detail that was not on \

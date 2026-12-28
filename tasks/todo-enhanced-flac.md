@@ -28,15 +28,15 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
 
 **Checkpoint B: review with the owner (Reference export of a real album, originals unchanged)**
 
-- [ ] **T6. EQ and gain** (M, new crate `audio-dsp`: `Cargo.toml`, `src/{lib,biquad,chain}.rs`, `tests/response.rs`)
+- [x] **T6. EQ and gain** (done 2026-12-27; M, new crate `audio-dsp`: `Cargo.toml`, `src/{lib,biquad,chain}.rs`, `tests/response.rs`)
   - Acceptance: all seven filter types match independently computed cookbook coefficients and a measured sine response within 0.1 dB (SC2); stable at every parameter limit; output does not depend on block size; channels do not leak into each other.
   - Verify: `cargo test -p audio-dsp`.
   - Depends on: none.
-- [ ] **T7. Peak, dither and quantising** (S, `audio-dsp/src/{peak,dither}.rs`, `tests/dither.rs`)
+- [x] **T7. Peak, dither and quantising** (done 2026-12-27; S, `audio-dsp/src/{peak,dither}.rs`, `tests/dither.rs`)
   - Acceptance: TPDF noise has the expected mean, spread and range at 16 and 24 bits; a fixed seed gives a recorded fixed sequence; values past full scale are clamped and counted, never wrapped.
   - Verify: `cargo test -p audio-dsp`.
   - Depends on: T6.
-- [ ] **T8. Processed export** (M, `enhance/src/{render,manifest,tags}.rs`, `app-core/src/enhance_cmd.rs`, `enhance/tests/processed.rs`)
+- [x] **T8. Processed export** (done 2026-12-27; a 78-minute disc took 2 min 7 s; M, `enhance/src/{render,manifest,tags}.rs`, `app-core/src/enhance_cmd.rs`, `enhance/tests/processed.rs`)
   - Acceptance: a disc split into tracks equals the same audio in one piece, and state resets at a gap (SC3); a boost on full-scale audio stays under the ceiling with one gain for all tracks, reported and recorded (SC4); two runs give identical PCM, also after retagging a source (SC5); neutral profiles still behave as Reference.
   - Verify: `cargo test --workspace`; time a real album of about 60 minutes in a release build (SC8).
   - Depends on: T5, T7.

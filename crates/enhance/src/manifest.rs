@@ -25,7 +25,11 @@ pub struct Manifest {
     /// False when the profile changes nothing and the audio was copied as it is.
     pub processed: bool,
     pub output_bits: u32,
-    /// Highest sample peak of the disc before the headroom gain; none for digital silence.
+    /// The whole disc's 16-bit PCM as one stream; the dither depends on it.
+    pub disc_pcm_sha256: String,
+    /// The noise added before rounding; none when the audio is unchanged.
+    pub dither: Option<Dither>,
+    /// Highest sample peak of the processed disc before the headroom gain; none for digital silence.
     pub peak_dbfs: Option<f64>,
     /// 0 or less: applied to every track so that the peak stays under the ceiling.
     pub headroom_gain_db: f64,
@@ -36,6 +40,13 @@ pub struct Manifest {
     pub tracks: Vec<ManifestTrack>,
     /// Files copied unchanged.
     pub copied: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Dither {
+    pub kind: String,
+    /// Hexadecimal: a JSON number cannot hold every seed exactly.
+    pub seed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
