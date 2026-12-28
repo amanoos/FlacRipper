@@ -1,0 +1,81 @@
+//! `enhance.json`, the record of an export in its own folder. File names only, no full paths.
+
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::profile::Profile;
+
+pub const MANIFEST_FILE: &str = "enhance.json";
+const KIND: &str = "flacripper-enhanced-export";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Manifest {
+    pub kind: String,
+    pub schema_version: u32,
+    pub render_id: String,
+    pub export_date: String,
+    pub tool: String,
+    pub engine_version: String,
+    pub encoder: String,
+    pub decoder: String,
+    pub profile: Profile,
+    pub config_hash: String,
+    /// False when the profile changes nothing and the audio was copied as it is.
+    pub processed: bool,
+    pub output_bits: u32,
+    /// Highest sample peak of the disc before the headroom gain; none for digital silence.
+    pub peak_dbfs: Option<f64>,
+    /// 0 or less: applied to every track so that the peak stays under the ceiling.
+    pub headroom_gain_db: f64,
+    pub ceiling_dbfs: f64,
+    /// Samples limited to full scale when written (expected to be 0).
+    pub clipped_samples: u64,
+    pub missing_tracks: Vec<u32>,
+    pub tracks: Vec<ManifestTrack>,
+    /// Files copied unchanged.
+    pub copied: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ManifestTrack {
+    pub number: u32,
+    pub file: String,
+    pub frames: u64,
+    pub source_sha256: String,
+    pub source_pcm_sha256: String,
+    pub output_pcm_sha256: String,
+}
+
+impl Manifest {
+    pub(crate) fn kind() -> String {
+        KIND.to_string()
+    }
+}
+
+/// The part of a manifest needed to know which files are this tool's own.
+#[derive(Deserialize)]
+struct Owned {
+    kind: String,
+    tracks: Vec<OwnedTrack>,
+    copied: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OwnedTrack {
+    file: String,
+}
+
+/// The files an export put in `dir`, or `None` when the folder is not one of this tool's exports.
+pub(crate) fn owned_files(dir: &Path) -> Option<Vec<String>> {
+    let text = fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
+    let owned: Owned = serde_json::from_str(&text).ok()?;
+    if owned.kind != KIND {
+        return None;
+    }
+    let mut files: Vec<String> = owned.tracks.into_iter().map(|t| t.file).collect();
+    files.extend(owned.copied);
+    files.push(MANIFEST_FILE.to_string());
+    Some(files)
+}

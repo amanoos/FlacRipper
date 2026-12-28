@@ -37,3 +37,6 @@ opt-level = 3
 
 [profile.dev.package.flac-output]
 opt-level = 2
+
+[profile.dev.package.enhance]
+opt-level = 2

@@ -13,11 +13,11 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
 
 **Checkpoint A**
 
-- [ ] **T3. Reference export of a disc folder** (M, `enhance/src/{album,render,tags,manifest}.rs`, `tests/export.rs`)
+- [x] **T3. Reference export of a disc folder** (done 2026-12-27; M, `enhance/src/{album,render,tags,manifest}.rs`, `tests/export.rs`)
   - Acceptance: 16-bit output PCM hashes equal the source (SC1) and 24-bit is the source times 256; frame counts, tags and pictures follow the spec, the cover file and CUE are copied (SC6); `enhance.json` is complete and holds no full path; source file hashes are the same before and after.
   - Verify: `cargo test -p enhance` on generated discs.
   - Depends on: T1, T2.
-- [ ] **T4. Refusals, cancel and folder commit** (M, `enhance/src/{album,render}.rs`, new `commit.rs`, `tests/safety.rs`)
+- [x] **T4. Refusals, cancel and folder commit** (done 2026-12-27; M, `enhance/src/{album,render}.rs`, new `commit.rs`, `tests/safety.rs`)
   - Acceptance: every refusal in the spec, and a path that is too long, is reported before anything is written, including a destination that reaches the source through a junction; cancel and an injected failure at each stage leave no final or partial folder and unchanged sources (SC7); overwrite replaces only a folder with this tool's manifest and puts the old one back if the swap fails; a gap in track numbers is accepted and reported.
   - Verify: `cargo test -p enhance`.
   - Depends on: T3.
