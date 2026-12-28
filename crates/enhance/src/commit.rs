@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::album::{file_name, Album};
 use crate::error::{refused, EnhanceError};
-use crate::manifest::{owned_files, MANIFEST_FILE};
+use crate::manifest::{earlier_export, same_disc, MANIFEST_FILE};
 
 /// The folder under the output folder that holds every export.
 pub const EXPORT_DIR: &str = "Enhanced";
@@ -110,7 +110,8 @@ pub(crate) fn check_destination(
                 dest.display()
             ));
         }
-        check_replaceable(dest)?;
+        let lengths: Vec<_> = album.tracks.iter().map(|t| (t.number, t.frames)).collect();
+        check_replaceable(dest, &lengths)?;
     }
     if partial.exists() {
         check_leftover(&partial)?;
@@ -118,14 +119,22 @@ pub(crate) fn check_destination(
     Ok(())
 }
 
-/// Only a folder this tool made, with nothing of the person's own added to it, may be replaced.
-fn check_replaceable(dest: &Path) -> Result<(), EnhanceError> {
-    let Some(owned) = owned_files(dest) else {
+/// Only this tool's export of the same disc, with nothing of the person's own added to it, may be
+/// replaced. Discs from different folders can get the same destination, `Disc 1` for example.
+fn check_replaceable(dest: &Path, lengths: &[(u32, u64)]) -> Result<(), EnhanceError> {
+    let Some(earlier) = earlier_export(dest) else {
         return refused(format!(
             "{} was not made by this export, so it is not replaced",
             dest.display()
         ));
     };
+    if !same_disc(&earlier.lengths, lengths) {
+        return refused(format!(
+            "{} holds the export of another disc, so it is not replaced; choose another output \
+             folder",
+            dest.display()
+        ));
+    }
     let entries = fs::read_dir(dest)
         .map_err(|e| EnhanceError::io(format!("cannot read {}", dest.display()), e))?;
     for entry in entries {
@@ -134,7 +143,7 @@ fn check_replaceable(dest: &Path) -> Result<(), EnhanceError> {
         let name = entry.file_name().to_string_lossy().into_owned();
         // Files Windows makes by itself.
         let system = ["desktop.ini", "thumbs.db"].contains(&name.to_ascii_lowercase().as_str());
-        if !system && !owned.contains(&name) {
+        if !system && !earlier.files.contains(&name) {
             return refused(format!(
                 "{} holds something the export did not put there ({name}), so it is not replaced",
                 dest.display()
@@ -157,7 +166,7 @@ fn check_leftover(partial: &Path) -> Result<(), EnhanceError> {
             )),
         };
     }
-    if empty || owned_files(partial).is_some() {
+    if empty || earlier_export(partial).is_some() {
         return Ok(());
     }
     refused(format!(
@@ -231,7 +240,7 @@ impl Staging {
     /// Give the finished folder its name. An earlier export there is moved aside first and
     /// deleted last, so there is always one whole folder. Returns something worth telling the
     /// person, if anything.
-    pub fn commit(mut self) -> Result<Option<String>, EnhanceError> {
+    pub fn commit(mut self, overwrite: bool) -> Result<Option<String>, EnhanceError> {
         drop(self.marker.take());
         let marker = self.partial.join(MARKER_FILE);
         fs::remove_file(&marker)
@@ -249,9 +258,14 @@ impl Staging {
         let old = with_suffix(&self.dest, REPLACED);
         let replacing = self.dest.exists();
         if replacing {
-            check_replaceable(&self.dest)?;
+            let lengths = earlier_export(&self.partial).map_or(Vec::new(), |e| e.lengths);
+            check_replaceable(&self.dest, &lengths)?;
+            // It was not there when the export started, so nobody agreed to replacing it.
+            if !overwrite {
+                return refused(format!("{} was made meanwhile", self.dest.display()));
+            }
             if old.exists() {
-                check_replaceable(&old)?;
+                check_replaceable(&old, &lengths)?;
                 fs::remove_dir_all(&old)
                     .map_err(|e| EnhanceError::io(format!("cannot remove {}", old.display()), e))?;
             }

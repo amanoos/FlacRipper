@@ -279,7 +279,7 @@ pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceE
     if (hooks.stop)() {
         return Err(EnhanceError::Cancelled);
     }
-    let note = staging.commit()?;
+    let note = staging.commit(request.overwrite)?;
     Ok(Export {
         folder: request.destination.clone(),
         manifest,

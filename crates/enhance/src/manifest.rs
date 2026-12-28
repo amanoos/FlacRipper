@@ -75,18 +75,43 @@ struct Owned {
 
 #[derive(Deserialize)]
 struct OwnedTrack {
+    number: u32,
     file: String,
+    frames: u64,
 }
 
-/// The files an export put in `dir`, or `None` when the folder is not one of this tool's exports.
-pub(crate) fn owned_files(dir: &Path) -> Option<Vec<String>> {
+/// What the manifest of an earlier export says about it.
+pub(crate) struct Earlier {
+    /// The files the export put there.
+    pub files: Vec<String>,
+    /// Track numbers and their lengths, which tell one disc from another.
+    pub lengths: Vec<(u32, u64)>,
+}
+
+/// True when two lists can be of the same disc: every track number in both has one length. A new
+/// rip may have more or fewer tracks, but never other lengths.
+pub(crate) fn same_disc(a: &[(u32, u64)], b: &[(u32, u64)]) -> bool {
+    let mut shared = 0;
+    for (number, frames) in a {
+        match b.iter().find(|(n, _)| n == number) {
+            Some((_, other)) if other != frames => return false,
+            Some(_) => shared += 1,
+            None => {}
+        }
+    }
+    shared > 0
+}
+
+/// The export in `dir`, or `None` when the folder is not one of this tool's exports.
+pub(crate) fn earlier_export(dir: &Path) -> Option<Earlier> {
     let text = fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
     let owned: Owned = serde_json::from_str(&text).ok()?;
     if owned.kind != KIND {
         return None;
     }
+    let lengths = owned.tracks.iter().map(|t| (t.number, t.frames)).collect();
     let mut files: Vec<String> = owned.tracks.into_iter().map(|t| t.file).collect();
     files.extend(owned.copied);
     files.push(MANIFEST_FILE.to_string());
-    Some(files)
+    Some(Earlier { files, lengths })
 }

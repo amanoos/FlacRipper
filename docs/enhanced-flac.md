@@ -13,7 +13,7 @@ discovery.exe enhance --list-profiles
 discovery.exe enhance --album "D:\Rips\Artist\1999 - Album" --profile warm
 discovery.exe enhance --album "D:\Rips\Artist\1999 - Album" --profile warm --bits 16 --out E:\Other --overwrite
 ```
-`--bits` is 24 unless you say 16. `--out` is the output folder that gets the `Enhanced` folder; without it, the output folder in the window's settings is used. Ctrl+C stops it cleanly.
+`--bits` is 24 unless you say 16. `--out` is the output folder that gets the `Enhanced` folder; without it, the output folder in the window's settings is used. Ctrl+C stops it cleanly. An album outside the output folder is placed under its own folder name alone, without the artist, so two different discs both named `Disc 1` would share a folder; the second one is then refused, and needs another `--out`.
 
 ## What you get
 `<output folder>\Enhanced\<artist>\<album> [<profile id>]\`, with the file names of the original, its cover and CUE sheet, and `enhance.json`, the record of what was done: the profile, the peak, any attenuation, the dither, and hashes of the originals and of the new audio. Rip logs stay with the original.
@@ -24,7 +24,9 @@ discovery.exe enhance --album "D:\Rips\Artist\1999 - Album" --profile warm --bit
 - **Repeatable.** The same audio and settings always give the same samples, on the command line and in the window.
 - **Checked.** Every new file is decoded again, by another FLAC library than the one that wrote it, and compared with the audio that was made. The folder gets its final name only when everything is complete.
 
-An earlier export is replaced only if you say so (`--overwrite`, or the question in the window), and only if the folder holds nothing but that export's own files. A folder this program did not make is never replaced.
+An earlier export is replaced only if you say so (`--overwrite`, or the question in the window), and only if the folder is an export of the same disc and holds nothing but that export's own files. A folder this program did not make is never replaced.
+
+If the program is closed during an export, a folder ending in `.partial` stays behind. It is not a finished export; the next export of the same album and profile clears it, or you can delete it.
 
 ## Tags
 All tags and pictures of the original are kept, except that `COMMENT` says this is a processed copy (the original comment moves to `DSP_SOURCE_COMMENT`), `ENCODER` names this program, and `REPLAYGAIN_*` tags are dropped because they describe the old audio. `DSP_` tags are added: `DSP_PROCESSED` (1, or 0 when the profile changes nothing), `DSP_PROFILE`, `DSP_PROFILE_ID`, `DSP_ENGINE_VERSION`, `DSP_CONFIG_HASH`, `DSP_SOURCE_SHA256`, `DSP_SOURCE_FORMAT`, `DSP_OUTPUT_FORMAT`, `DSP_EXPORT_DATE` and `DSP_RENDER_ID`. A file with `DSP_` tags is not exported again.

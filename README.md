@@ -115,6 +115,7 @@ cargo test --workspace --exclude offset-fetch --features hardware --no-fail-fast
 |---|---|
 | `settings.json` | the output folder and, if you enter one, your own contact; made when you first save a setting |
 | `drives.json` | the profile of your optical drives, built the first time the program starts (what each drive reports about itself, and an optional read offset you set) |
+| `sound-profiles\` | your own sound profiles for the processed copy, if you make this folder |
 | `history.json` | per-drive speed numbers for the time estimate (numbers only) |
 | `WebView2Data\` | the window's cache |
 | `error.txt` | why the window could not start, only if it could not |

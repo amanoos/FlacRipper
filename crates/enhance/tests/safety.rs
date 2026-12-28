@@ -305,3 +305,49 @@ fn a_panic_leaves_no_folder_either() {
     assert!(end.is_err());
     assert_eq!(snapshot(&s.0), before);
 }
+
+#[test]
+fn overwriting_never_replaces_the_export_of_another_disc() {
+    let s = Scratch::new("otherdisc");
+    let (a, b) = (s.0.join("Rips/A/Disc 1"), s.0.join("Rips/B/Disc 1"));
+    write_track(&a, 1, &noise(5_000, 1));
+    write_track(&b, 1, &noise(6_000, 2));
+    let out = s.0.join("Other");
+    let to = |album: &Path| {
+        let mut r = request(album, &enhance::destination(&out, album, "reference"), B);
+        r.overwrite = true;
+        r
+    };
+    assert_eq!(
+        to(&a).destination,
+        to(&b).destination,
+        "the case this is about"
+    );
+    run(&to(&a)).unwrap();
+    let before = snapshot(&out);
+    let err = run(&to(&b)).unwrap_err().to_string();
+    assert!(err.contains("another disc"), "{err}");
+    assert_eq!(snapshot(&out), before);
+
+    // The same disc may, also after a new rip that got one more track.
+    write_track(&a, 2, &noise(5_500, 3));
+    assert_eq!(run(&to(&a)).unwrap().manifest.tracks.len(), 2);
+}
+
+#[test]
+fn an_export_that_appears_meanwhile_is_not_replaced_unasked() {
+    let s = Scratch::new("meanwhile");
+    make_album(&s.album());
+    let ready = s.0.join("Ready");
+    run(&request(&s.album(), &ready, B)).unwrap();
+    let before = snapshot(&ready);
+    let err = harmed(&s, Stage::Writing, &|| {
+        fs::create_dir_all(s.dest().parent().unwrap()).unwrap();
+        fs::rename(&ready, s.dest()).unwrap();
+    });
+    assert!(err.to_string().contains("was made meanwhile"), "{err}");
+    let names = |m: std::collections::BTreeMap<std::path::PathBuf, String>| {
+        m.into_values().collect::<Vec<_>>()
+    };
+    assert_eq!(names(snapshot(&s.dest())), names(before));
+}
