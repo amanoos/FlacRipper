@@ -40,3 +40,6 @@ opt-level = 2
 
 [profile.dev.package.enhance]
 opt-level = 2
+
+[profile.dev.package.audio-dsp]
+opt-level = 3
