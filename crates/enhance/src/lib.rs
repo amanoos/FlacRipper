@@ -20,7 +20,7 @@ pub use profile::{
     built_in_profiles, config_hash, list_profiles, Band, Filter, ListedProfile, Profile,
     ProfileError, CEILING_DBFS, MAX_BANDS, PROFILE_SCHEMA_VERSION,
 };
-pub use render::{export, Export, ExportRequest, Hooks, Progress, Stage};
+pub use render::{check, export, Export, ExportRequest, Hooks, Progress, Stage};
 
 /// Goes up whenever the same profile would give different audio than before.
 pub const ENGINE_VERSION: &str = "1";

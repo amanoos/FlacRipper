@@ -43,7 +43,7 @@ Spec: `SPEC-enhanced-flac.md`. Plan: `tasks/plan-enhanced-flac.md`. Tests first 
 
 **Checkpoint C: review with the owner (listen to Warm and Detail against the original, adjust the presets)**
 
-- [ ] **T9. IPC for export** (M, `app-core/src/{ipc,jobs}.rs`, new `album_list.rs`, `docs/ipc-protocol.md`)
+- [x] **T9. IPC for export** (done 2026-12-27; M, `app-core/src/{ipc,jobs}.rs`, new `album_list.rs`, `docs/ipc-protocol.md`)
   - Acceptance: albums are listed by id, newest rip first, without `Enhanced\`, `.partial` folders or files with `DSP_` tags; unknown ids, unknown keys and bad values are refused, and no request carries a path; export and rip refuse to run together with wording that fits both; events arrive in order and end in exactly one `export_finished` or `export_stopped`; the PCM matches the command line's (SC9).
   - Verify: `cargo test -p app-core`.
   - Depends on: T8.

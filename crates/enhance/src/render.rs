@@ -138,13 +138,19 @@ fn dither_seed(disc_sha256: &str, config_hash: &str) -> u64 {
         .fold(0, |seed, &byte| (seed << 8) | u64::from(byte))
 }
 
+/// Everything that can be refused before the audio is read, without writing anything.
+pub fn check(request: &ExportRequest) -> Result<Album, EnhanceError> {
+    let album = Album::open(&request.album)?;
+    check_destination(&album, &request.destination, request.overwrite)?;
+    Ok(album)
+}
+
 /// Make the copy. On any error, cancelling included, no folder is left at the destination, an
 /// earlier export there is still in place, and the source is untouched.
 pub fn export(request: &ExportRequest, hooks: &Hooks) -> Result<Export, EnhanceError> {
     let profile = &request.profile;
     let processed = !profile.is_neutral();
-    let album = Album::open(&request.album)?;
-    check_destination(&album, &request.destination, request.overwrite)?;
+    let album = check(request)?;
 
     let staging = Staging::create(&request.destination)?;
     let mut clock = Clock {

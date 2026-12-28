@@ -3,6 +3,7 @@
 //! desktop application are both front ends over it.
 
 pub mod accuraterip_cmd;
+pub mod album_list;
 pub mod auto_cmd;
 pub mod cover_cmd;
 pub mod cover_store;
@@ -14,6 +15,7 @@ pub mod enhance_cmd;
 pub mod estimate;
 pub mod eta_cmd;
 pub mod events;
+pub mod export_job;
 pub mod ipc;
 pub mod jobs;
 pub mod live_eta;
